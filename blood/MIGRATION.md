@@ -7,7 +7,7 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Area | Verified in Blood | Outstanding |
 | --- | --- | --- |
 | Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, live directory updates | Windows locale keys, protected attributes, link handling, drive eject and watcher recovery |
-| Explorer UI | Windows native window, editable local paths, Back and Forward history, background reads, cancellation, refresh, hidden toggle, paging and name-based multi-selection | Interrupting active OS reads, full rendering, tabs, panes, keyboard ranges, commands, accessibility and settings |
+| Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, background reads, cancellation, refresh, hidden toggle, paging and name-based multi-selection | Interrupting active OS reads, full rendering, tab gestures, panes, keyboard ranges, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
 | Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index and incremental branch updates | Persistent drive index, per-entry deltas, ranking, pinyin, accent normalization, fuzzy path matching, date, content and tag predicates |
 | Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, archive writes, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
@@ -15,7 +15,7 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
 Continue the [approved workspace rollout](../docs/designs/blood-workspace.md)
-with tabs and a window timeline, then split panes and checked transfers.
+with tab gestures, split panes and checked transfers.
 Persistent indexing and additional search predicates remain open.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 

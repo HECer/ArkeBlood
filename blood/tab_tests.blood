@@ -1,5 +1,47 @@
 namespace arke
 
+test "window Back and Forward cross a tab boundary only after successful enumeration" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.Fs.make_dir_all("/other/docs")?
+        let s = browser("/library")
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        new_tab(mut s, "/other", false)
+        let other = read_pending(mut s)
+        finish_read(mut s, move other)
+        handle(mut s, .OpenRow { index: 0, revision: s.revision })
+        let child = read_pending(mut s)
+        finish_read(mut s, move child)
+        handle(mut s, .Back)
+        let local = read_pending(mut s)
+        finish_read(mut s, move local)
+        assert s.path == "/other" && s.tabs.active == 1
+        tab_command(mut s, .Scope)
+        handle(mut s, .Back)
+        assert !s.loading
+        tab_command(mut s, .Scope)
+        std.sys.Fs.remove_tree("/library")?
+        handle(mut s, .Back)
+        let failed = read_pending(mut s)
+        finish_read(mut s, move failed)
+        assert s.path == "/other" && s.tabs.active == 1 && s.tabs.back.len() == 1
+        std.sys.Fs.make_dir_all("/library")?
+        handle(mut s, .Back)
+        let cross = read_pending(mut s)
+        finish_read(mut s, move cross)
+        assert s.path == "/library" && s.tabs.active == 0
+        handle(mut s, .Forward)
+        let retrace = read_pending(mut s)
+        finish_read(mut s, move retrace)
+        assert s.path == "/other" && s.tabs.active == 1
+        handle(mut s, .Forward)
+        let docs = read_pending(mut s)
+        finish_read(mut s, move docs)
+        assert s.path == child_path("/other", "docs")
+    }
+}
+
 test "switching tabs restores only current names and rejects late reads and stale row actions" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?

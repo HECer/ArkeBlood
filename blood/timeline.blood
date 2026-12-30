@@ -1,0 +1,74 @@
+namespace arke
+
+// Record a boundary only between tabs. Ordinary visits stay in the local
+// stacks, with their stable IDs identifying where a boundary applies.
+struct Boundary {
+    source: u64,
+    source_location: u64,
+    target: u64,
+    target_location: u64,
+}
+
+fn tab_index(t: Tabs, id: u64) -> u64 {
+    for i in 0..t.items.len() {
+        if t.items[i].id == id { return i }
+    }
+    t.items.len()
+}
+
+fn switched(mut t: Tabs, from: u64) {
+    let i = tab_index(t, from)
+    if i == t.items.len() || i == t.active { return }
+    t.back.push(Boundary {
+        source: from, source_location: t.items[i].location,
+        target: t.items[t.active].id, target_location: t.items[t.active].location,
+    })
+    t.ahead.clear()
+}
+
+fn history_tab(mut s: Browser, forward: bool) -> bool {
+    if s.tabs.local_only { return false }
+    let at = s.tabs.active
+    let current = s.tabs.items[at]
+    let edge = if forward {
+        if s.tabs.ahead.is_empty() { return false }
+        s.tabs.ahead[s.tabs.ahead.len()-1].clone()
+    } else {
+        if s.tabs.back.is_empty() { return false }
+        s.tabs.back[s.tabs.back.len()-1].clone()
+    }
+    let id = if forward { edge.target } else { edge.source }
+    let index = tab_index(s.tabs, id)
+    if index == s.tabs.items.len() { return false }
+    if forward {
+        if edge.source != current.id || edge.source_location != current.location ||
+            edge.target_location != s.tabs.items[index].location { return false }
+    } else if edge.target != current.id || edge.target_location != current.location ||
+        edge.source_location != s.tabs.items[index].location { return false }
+    let target = s.tabs.items[index].pane
+    s.generation += 1
+    s.loading = true
+    s.refreshing = false
+    s.status = "Loading ${target.path}"
+    s.queued = .Some(ReadRequest {
+        generation: s.generation, path: target.path.clone(), query: target.query.clone(),
+        options: target.options, first: target.first, action: .Cross { id: id, forward: forward },
+    })
+    true
+}
+
+fn commit_boundary(mut s: Browser, id: u64, forward: bool) -> bool {
+    let at = tab_index(s.tabs, id)
+    if at == s.tabs.items.len() { return false }
+    if forward {
+        let edge = try { s.tabs.ahead.pop()? } catch { std.NotFound {} => return false }
+        s.tabs.back.push(move edge)
+    } else {
+        let edge = try { s.tabs.back.pop()? } catch { std.NotFound {} => return false }
+        s.tabs.ahead.push(move edge)
+    }
+    save_active(mut s)
+    s.tabs.active = at
+    restore_active(mut s)
+    true
+}

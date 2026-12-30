@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Cross { id: u64, forward: bool },
     Chooser, FolderChoice { path: str }, PickFolders,
     Tab { cmd: TabCommand },
     Forward, EditPath, PathInput { text: str }, Visit, EscapePath, Recover,
@@ -179,7 +180,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
 }
 
 fn location(s: Browser) -> Location {
-    Location { path: s.path.clone(), query: s.query.clone(), first: s.first }
+    Location { path: s.path.clone(), query: s.query.clone(), first: s.first, id: s.tabs.items[s.tabs.active].location }
 }
 
 // Only commit history and options after a successful, still-current read.
@@ -198,17 +199,23 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         return
     }
     if move result.entries is .Some(entries) {
-        if result.request.action == .Back {
+        if result.request.action is .Cross { id, forward } {
+            if !commit_boundary(mut s, id, forward) { s.status = ""; return }
+        } else if result.request.action == .Back {
             s.forward.push(location(s))
-            let _ = s.history.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+            let last = s.history.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+            s.tabs.items[s.tabs.active].location = last.id
         } else if result.request.action == .Forward {
             s.history.push(location(s))
-            let _ = s.forward.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+            let last = s.forward.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+            s.tabs.items[s.tabs.active].location = last.id
         } else if result.request.action == .Recover {
             s.status = "Folder disappeared. Showing ${result.request.path}"
         } else if result.request.path != s.path || (result.request.action is .Choose { .. } && s.query.recursive) {
             s.history.push(location(s))
             s.forward.clear()
+            s.tabs.items[s.tabs.active].location = s.generation
+            s.tabs.ahead.clear()
         }
         // The next input may arrive before the loop requests the new watch.
         if s.path != result.request.path || s.query.recursive != result.request.query.recursive {
@@ -404,6 +411,7 @@ fn handle(mut s: Browser, action: Action) {
             if !parent.is_empty() { navigate(mut s, parent, action) }
         }
         .Forward => {
+            if history_tab(mut s, true) { return }
             if !s.forward.is_empty() {
                 let last = s.forward[s.forward.len()-1].path.clone()
                 navigate(mut s, last, action)
@@ -413,6 +421,8 @@ fn handle(mut s: Browser, action: Action) {
             if s.search_open {
                 let path = s.path.clone()
                 navigate(mut s, path, .EndSearch)
+            } else if history_tab(mut s, false) {
+                return
             } else if !s.history.is_empty() {
                 let last = s.history[s.history.len() - 1].path.clone()
                 navigate(mut s, last, action)
@@ -669,6 +679,13 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             if !s.transfer.busy { runner.invalidate_all() }
         }
         let tab_id = s.tabs.items[s.tabs.active].id
+        if !s.ready && watched_tab != 0 && tab_id != watched_tab {
+            if paths.try_send(WatchTarget { path: "", recursive: false, id: subscription + 1 }) is .Ok(_) {
+                subscription += 1
+                watched_tab = 0
+                watching = ""
+            }
+        }
         if s.ready && (tab_id != watched_tab || s.path != watching || recursive != s.query.recursive) {
             s.watch_ready = false
             let target = WatchTarget { path: s.path.clone(), recursive: s.query.recursive, id: subscription + 1 }
@@ -680,12 +697,13 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             }
         }
         while changes.try_recv() is .Ok(batch) {
-            if tab_id != watched_tab || s.path != watching { continue }
-            if batch.id == 0 {
+            if tab_id != watched_tab || s.path != watching || batch.id != subscription || recursive != s.query.recursive { continue }
+            if batch.failed {
+                if s.watch_ready { s.dirty = true }
                 s.watch_ready = false
                 s.index = .None
                 s.branches.clear()
-            } else if batch.id == subscription {
+            } else {
                 if !s.bundle.path.is_empty() { s.bundle.stale = true; runner.invalidate_all() }
                 if !s.preview.path.is_empty() {
                     s.preview_changed = true

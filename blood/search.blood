@@ -11,6 +11,7 @@ struct SearchSpec {
 }
 
 struct Location {
+    id: u64 = 0,
     path: str,
     query: SearchSpec,
     first: u64,

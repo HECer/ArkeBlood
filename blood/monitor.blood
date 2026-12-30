@@ -3,7 +3,7 @@ namespace arke
 struct WatchTarget { path: str, recursive: bool, id: u64 }
 
 // An empty set means a complete refresh, including on initial attachment.
-struct WatchBatch { id: u64, branches: Vec<str> = [] }
+struct WatchBatch { id: u64, branches: Vec<str> = [], failed: bool = false }
 
 fn branch_key(path: str) -> str {
     let end: u64 = 0
@@ -30,9 +30,15 @@ fn changed_branches(root: str, events: Vec<watch.Event>) -> Vec<str> {
 // replace it with a full refresh. If the UI wins the receive race, the full
 // refresh still covers the new batch. Never park the watcher on a send.
 fn publish_changes(changes: std.sync.Channel<WatchBatch>, id: u64, move branches: Vec<str>) {
-    if changes.try_send(WatchBatch { id: id, branches: move branches }) is .Err(_) {
+    publish_batch(changes, WatchBatch { id: id, branches: move branches })
+}
+
+fn publish_batch(changes: std.sync.Channel<WatchBatch>, move batch: WatchBatch) {
+    let id = batch.id
+    let failed = batch.failed
+    if changes.try_send(move batch) is .Err(_) {
         let _ = changes.try_recv()
-        let _ = changes.try_send(WatchBatch { id: id })
+        let _ = changes.try_send(WatchBatch { id: id, failed: failed })
     }
 }
 
@@ -41,16 +47,26 @@ fn publish_changes(changes: std.sync.Channel<WatchBatch>, id: u64, move branches
 fn monitor(paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>)
     needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
     let pending: Option<WatchTarget> = .None
+    let delay: u64 = 250000000
     loop {
         let path = if pending.take() is .Some(next) { move next } else {
             try { paths.recv()? } catch { std.sync.ChannelClosed {} => return }
         }
+        if path.path.is_empty() { delay = 250000000; continue }
         pending = try { watch_folder(path, paths, changes)? } catch {
-            std.sys.IoError { .. } => {
-                publish_changes(changes, 0, [])
-                .None
-            }
+            std.sys.IoError { .. } => .None
         }
+        if pending is .None {
+            publish_batch(changes, WatchBatch { id: path.id, failed: true })
+            match paths.recv_timeout(delay) {
+                .Ok(next) => { pending = .Some(next.clone()); delay = 250000000 }
+                .Err(.Closed) => return
+                .Err(.Timeout) => {
+                    if delay < 4000000000 { delay *= 2 }
+                    pending = .Some(move path)
+                }
+            }
+        } else { delay = 250000000 }
     }
 }
 

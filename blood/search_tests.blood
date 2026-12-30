@@ -43,6 +43,16 @@ test "a full watcher queue coalesces updates without waiting for the UI" {
     let ready = changes.try_recv()
     assert ready is .Ok(_)
     if ready is .Ok(update) { assert update.id == 8 && update.branches.is_empty() }
+    publish_changes(changes, 8, ["pending"])
+    publish_batch(changes, WatchBatch { id: 8, failed: true })
+    let failed = changes.try_recv()
+    assert failed is .Ok(_)
+    if failed is .Ok(update) { assert update.id == 8 && update.failed }
+    publish_batch(changes, WatchBatch { id: 8, failed: true })
+    publish_changes(changes, 9, [])
+    let attached = changes.try_recv()
+    assert attached is .Ok(_)
+    if attached is .Ok(update) { assert update.id == 9 && !update.failed }
     changes.close()
     publish_changes(changes, 8, ["closed"])
 }

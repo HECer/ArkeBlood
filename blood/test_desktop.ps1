@@ -160,6 +160,10 @@ public static class ArkeInput {
     Invoke-Control 'New tab here'
     Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
     Wait-Control '資料  /'
+    Invoke-Control Back
+    Wait-Control "● 1 $([System.IO.Path]::GetFileName($root))"
+    Invoke-Control Forward
+    Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
     Invoke-Control '資料  /'
     Wait-Control $child
     Invoke-Control Tabs

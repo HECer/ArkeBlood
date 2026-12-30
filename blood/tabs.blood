@@ -14,6 +14,7 @@ struct SavedPane {
 }
 
 struct Tab {
+    location: u64 = 0,
     id: u64 = 1,
     pinned: bool = false,
     pane: SavedPane = SavedPane {},
@@ -22,6 +23,9 @@ struct Tab {
 struct ClosedTab { tab: Tab, position: u64 }
 
 struct Tabs {
+    back: Vec<Boundary> = [],
+    ahead: Vec<Boundary> = [],
+    local_only: bool = false,
     active: u64 = 0,
     serial: u64 = 1,
     items: Vec<Tab> = [Tab {}],
@@ -77,6 +81,8 @@ fn insert_tab(mut t: Tabs, move tab: Tab, at: u64) {
 fn forget_tab(mut t: Tabs, at: u64) {
     if t.items.len() <= 1 || at >= t.items.len() { return }
     let tab = t.items.remove(at) ?? Tab {}
+    t.back.retain(|b| { b.source != tab.id && b.target != tab.id })
+    t.ahead.retain(|b| { b.source != tab.id && b.target != tab.id })
     if t.closed.len() == 20 { let _ = t.closed.remove(0) ?? ClosedTab { tab: Tab {}, position: 0 } }
     t.closed.push(ClosedTab { tab: move tab, position: at })
     if at < t.active || t.active >= t.items.len() { t.active -= 1 }
@@ -92,7 +98,7 @@ fn save_active(mut s: Browser) {
     s.tabs.items[s.tabs.active].pane = move pane
 }
 
-fn read_active(mut s: Browser) {
+fn restore_active(mut s: Browser) {
     let pane = s.tabs.items[s.tabs.active].pane.clone()
     s.tabs.items[s.tabs.active].pane = SavedPane {}
     s.revision += 1
@@ -114,27 +120,36 @@ fn read_active(mut s: Browser) {
     s.details.clear()
     s.notice = ""
     reveal_tab(mut s.tabs)
+}
+
+fn read_active(mut s: Browser) {
+    restore_active(mut s)
     let path = s.path.clone()
     navigate(mut s, path, .Refresh)
 }
 
 fn activate_tab(mut s: Browser, at: u64) {
     if at == s.tabs.active || at >= s.tabs.items.len() { return }
+    let from = s.tabs.items[s.tabs.active].id
     save_active(mut s)
     s.tabs.active = at
+    switched(mut s.tabs, from)
     read_active(mut s)
 }
 
 fn new_tab(mut s: Browser, path: str, duplicate: bool) {
+    let from = s.tabs.items[s.tabs.active].id
     save_active(mut s)
     let pane = if duplicate { s.tabs.items[s.tabs.active].pane.clone() } else { SavedPane { path: path.clone() } }
     let at = s.tabs.active + 1
     insert_tab(mut s.tabs, Tab { pane: move pane }, at)
+    switched(mut s.tabs, from)
     read_active(mut s)
 }
 
 @derive(Copy, Eq)
 enum TabCommand {
+    Scope,
     New, Duplicate, TogglePin, Close, CloseOthers, Reopen, Left, Right, Next, Previous,
     Select { id: u64 }, Number { index: u64 }, Earlier, Later, Menu,
 }
@@ -145,6 +160,7 @@ fn tab_command(mut s: Browser, cmd: TabCommand) {
     let pinned = s.tabs.items[at].pinned
     s.tab_menu = cmd == .Menu && !s.tab_menu
     match cmd {
+        .Scope => s.tabs.local_only = !s.tabs.local_only
         .Menu => {}
         .New | .Duplicate => {
             let path = s.path.clone()
@@ -180,8 +196,10 @@ fn tab_command(mut s: Browser, cmd: TabCommand) {
         .Reopen => {
             if !s.tabs.closed.is_empty() {
                 let closed = s.tabs.closed.pop() ?? ClosedTab { tab: Tab {}, position: 0 }
+                let from = s.tabs.items[s.tabs.active].id
                 save_active(mut s)
                 insert_tab(mut s.tabs, closed.tab.clone(), closed.position)
+                switched(mut s.tabs, from)
                 read_active(mut s)
             }
         }
@@ -230,7 +248,10 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
             v.button("others", "Close others", .Tab { cmd: .CloseOthers })
             if !t.closed.is_empty() { v.button("reopen", "Reopen", .Tab { cmd: .Reopen }) }
         }
-        if s.transfer.selected.len() > 0 { v.button("openFolders", "Open selected folders", .PickFolders) }
+        v.row("tabExtra", ui.Box { gap: 5.0 }) { mut v =>
+            v.button("scope", if t.local_only { "History in this tab" } else { "History across tabs" }, .Tab { cmd: .Scope })
+            if s.transfer.selected.len() > 0 { v.button("openFolders", "Open selected folders", .PickFolders) }
+        }
     }
 }
 
