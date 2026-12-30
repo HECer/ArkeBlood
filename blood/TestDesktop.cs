@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -35,12 +36,21 @@ public static class ArkeTestDesktop {
             current.ToString() == name;
     }
 
-    public static Process Launch(string name, string exe, string args) {
+    public static Process Launch(string name, string exe, string args, string diagnosticPath = null) {
         if (!name.StartsWith("ArkeTest-") || !Guid.TryParseExact(name.Substring(9), "N", out _))
             throw new ArgumentException("Expected a private desktop name");
         var startup = new Startup {size = Marshal.SizeOf<Startup>(), desktop = name};
+        using var log = diagnosticPath == null ? null : new FileStream(
+            diagnosticPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Inheritable);
+        using var input = diagnosticPath == null ? null : new FileStream(
+            diagnosticPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Inheritable);
+        if (log != null) {
+            startup.flags = 0x100; // STARTF_USESTDHANDLES
+            startup.input = input.SafeFileHandle.DangerousGetHandle();
+            startup.output = startup.error = log.SafeFileHandle.DangerousGetHandle();
+        }
         var cmd = new StringBuilder("\"" + exe + "\" " + args);
-        if (!CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000,
+        if (!CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, log != null, 0x08000000,
                            IntPtr.Zero, null, ref startup, out Info info))
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         try {

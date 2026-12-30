@@ -1,0 +1,126 @@
+namespace arke
+
+test "stray continuation bytes and low surrogates stay visible in hex" {
+    provide { std.sys.MemFs } {
+        let data = Vec.new<u8>()
+        for i in 0..4096 { data.push(65) }
+        data.push(128)
+        data.push(66)
+        std.sys.Fs.write("/bad", data)?
+        assert read_preview("/bad", 0, false)?.format == "UTF-8"
+        let tail = read_preview("/bad", PREVIEW_PAGE, false)?
+        assert tail.format == "Hex" && tail.rows[0].contains("80 42")
+        let wide = Vec.new<u8>()
+        for i in 0..2048 { wide.push_u16_be(65) }
+        wide.push_u16_be(56320)
+        std.sys.Fs.write("/bad16", wide)?
+        let surrogate = read_preview("/bad16", PREVIEW_PAGE, false)?
+        assert surrogate.format == "Hex" && surrogate.rows[0].contains("DC 00")
+    }
+}
+
+test "terminal split scalars consume the tail only in text mode" {
+    provide { std.sys.MemFs } {
+        let data = Vec.new<u8>()
+        for i in 0..4095 { data.push(65) }
+        data.push_str("📁")
+        std.sys.Fs.write("/tail", data)?
+        let page = read_preview("/tail", 0, false)?
+        assert page.end == page.size && page.size == 4099
+        let raw = read_preview("/tail", 4096, true)?
+        assert raw.start == 4096 && raw.end == 4099 && raw.rows.len() == 1
+        assert read_preview("/tail", 4096, false)?.offset == 0
+        let wide = Vec.new<u8>()
+        for i in 0..2047 { wide.push_u16_be(65) }
+        wide.push_u16_be(55357)
+        wide.push_u16_be(56513)
+        std.sys.Fs.write("/big", wide)?
+        let big = read_preview("/big", 0, false)?
+        assert big.end == 4098 && big.format == "UTF-16 BE"
+        assert big.rows[big.rows.len()-1].ends_with("📁")
+        wide.push_u16_be(66)
+        std.sys.Fs.write("/big", wide)?
+        let next = read_preview("/big", 4096, false)?
+        assert next.start == 4098 && next.rows[0] == "B"
+        std.sys.write_text("/big", "short")?
+        let short = read_preview("/big", 4096, false)?
+        assert short.offset == 0 && short.format == "UTF-8" && short.rows[0] == "short"
+    }
+}
+
+test "preview detects UTF-16 byte order, strips BOM and separates lines" {
+    let le: Vec<u8> = [255, 254, 65, 0, 13, 0, 10, 0, 66, 0]
+    let be: Vec<u8> = [0, 65, 0, 13, 0, 10, 0, 66]
+    assert detect_encoding(le) == .Little
+    assert detect_encoding(be) == .Big
+    assert decode_page(le, .Little, true, 0, le.len())? == "A\r\nB"
+    assert decode_page(be, .Big, true, 0, be.len())? == "A\r\nB"
+    let lines = preview_rows("a\rb\r\nc\nd")
+    assert lines.len() == 4 && lines[3] == "d"
+    let utf8: Vec<u8> = [239, 187, 191, 65]
+    assert decode_page(utf8, .Utf8, true, 0, utf8.len())? == "A"
+}
+
+test "preview preserves UTF-8 characters and UTF-16 surrogate pairs across pages" {
+    provide { std.sys.MemFs } {
+        let data = Vec.new<u8>()
+        for i in 0..4095 { data.push(97) }
+        data.push_str("📁end")
+        std.sys.Fs.write("/utf8", data)?
+        let a = read_preview("/utf8", 0, false)?
+        let b = read_preview("/utf8", PREVIEW_PAGE, false)?
+        assert a.rows[a.rows.len()-1].ends_with("📁")
+        assert b.rows.len() == 1 && b.rows[0] == "end"
+        let wide = Vec.new<u8>()
+        wide.push_u16_le(65279)
+        for i in 0..2046 { wide.push_u16_le(65) }
+        wide.push_u16_le(55357)
+        wide.push_u16_le(56513)
+        wide.push_u16_le(66)
+        std.sys.Fs.write("/wide", wide)?
+        let c = read_preview("/wide", 0, false)?
+        let d = read_preview("/wide", PREVIEW_PAGE, false)?
+        assert c.rows[c.rows.len()-1].ends_with("📁")
+        assert d.rows.len() == 1 && d.rows[0] == "B"
+    }
+}
+
+test "preview handles binary, malformed UTF-8, empty files, and links" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/raw", [0, 255, 65, 66])?
+        let raw = read_preview("/raw", 0, false)?
+        assert raw.format == "Hex" && raw.rows[0].contains("00 FF 41 42")
+        std.sys.Fs.write("/bad", [255, 255, 255])?
+        assert read_preview("/bad", 0, false)?.format == "Hex"
+        std.sys.write_text("/empty", "")?
+        assert read_preview("/empty", 0, false)?.format == "Empty file"
+        std.sys.Fs.symlink("/raw", "/link")?
+        assert read_preview("/link", 0, false)?.format == "Not a regular file"
+    }
+}
+
+test "preview dismiss cancels stale replies without changing the listing or selection" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/a.txt", "資料")?
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        let rev = s.revision
+        handle(mut s, .Toggle { index: 0, revision: rev })
+        handle(mut s, .Peek { index: 0, revision: 0 })
+        assert !s.loading
+        handle(mut s, .Peek { index: 0, revision: rev })
+        let late = read_pending(mut s)
+        handle(mut s, .Back)
+        finish_read(mut s, move late)
+        assert s.preview.path.is_empty() && s.transfer.selected.contains("a.txt")
+        assert s.history.is_empty() && s.entries.len() == 1
+        queue_preview(mut s, "/library/missing", 0, false)
+        let missing = read_pending(mut s)
+        finish_read(mut s, move missing)
+        assert s.preview.format == "Preview unavailable"
+        handle(mut s, .Back)
+        assert s.preview.path.is_empty() && !s.loading
+    }
+}

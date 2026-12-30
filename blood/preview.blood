@@ -1,0 +1,258 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+const PREVIEW_PAGE: u64 = 4096
+
+struct Preview {
+    path: str = "",
+    offset: u64 = 0,
+    start: u64 = 0,
+    end: u64 = 0,
+    size: u64 = 0,
+    format: str = "",
+    rows: Vec<str> = [],
+    hex: bool = false,
+}
+
+@derive(Eq)
+enum Encoding { Utf8, Little, Big, Binary }
+
+fn detect_encoding(head: Vec<u8>) -> Encoding {
+    if head.len() >= 2 {
+        if head[0] == 255 && head[1] == 254 { return .Little }
+        if head[0] == 254 && head[1] == 255 { return .Big }
+    }
+    if head.len() >= 3 && head[0] == 239 && head[1] == 187 && head[2] == 191 { return .Utf8 }
+    let pairs = head.len() / 2
+    let even: u64 = 0
+    let odd: u64 = 0
+    for i in 0..pairs {
+        if head[2*i] == 0 { even += 1 }
+        if head[2*i+1] == 0 { odd += 1 }
+    }
+    if pairs >= 4 {
+        if odd * 10 >= pairs * 4 && even * 20 <= pairs { return .Little }
+        if even * 10 >= pairs * 4 && odd * 20 <= pairs { return .Big }
+    }
+    if head.contains(0) { return .Binary }
+    .Utf8
+}
+
+// Only skip bytes proven to complete a scalar from the preceding page.
+fn crossing(left: [u8], right: [u8], encoding: Encoding) -> u64 {
+    if encoding == .Utf8 {
+        let n: u64 = 1
+        while n <= 3 && n <= left.len() {
+            let lead = left[left.len()-n]
+            if lead < 128 { return 0 }
+            if lead >= 192 {
+                let width: u64 = if lead < 224 { 2 } else if lead < 240 { 3 } else { 4 }
+                if width <= n || width - n > right.len() { return 0 }
+                let scalar = Vec.new<u8>()
+                for i in left.len()-n..left.len() { scalar.push(left[i]) }
+                for i in 0..width-n { scalar.push(right[i]) }
+                let valid = scalar.to_str() ?? ""
+                return if valid.is_empty() { 0 } else { width - n }
+            }
+            n += 1
+        }
+    } else if encoding != .Binary && left.len() >= 2 && right.len() >= 2 {
+        let hi = if encoding == .Little { std.bytes.load_u16_le(left, left.len()-2) }
+            else { std.bytes.load_u16_be(left, left.len()-2) }
+        let lo = if encoding == .Little { std.bytes.load_u16_le(right, 0) }
+            else { std.bytes.load_u16_be(right, 0) }
+        if std.utf16.is_high_surrogate(hi) && std.utf16.is_low_surrogate(lo) { return 2 }
+    }
+    0
+}
+
+fn decode_page(data: Vec<u8>, encoding: Encoding, first: bool, skip: u64, end: u64) -> str fails { std.Malformed } {
+    let start = skip
+    if encoding == .Utf8 {
+        if first && end >= 3 && data[0] == 239 && data[1] == 187 && data[2] == 191 { start = 3 }
+        return data.to_str_range(start, end)?
+    }
+    let units = Vec.new<u16>()
+    if end % 2 != 0 { fail std.Malformed { at: end-1 } }
+    while start + 1 < end {
+        let unit = if encoding == .Little { std.bytes.load_u16_le(data.view_of(), start) }
+            else { std.bytes.load_u16_be(data.view_of(), start) }
+        if start != 0 || !first || unit != 65279 {
+            units.push(unit)
+        }
+        start += 2
+    }
+    std.utf16.utf16_to_utf8_strict(units.view_of())?
+}
+
+fn preview_rows(text: str) -> Vec<str> {
+    let rows = Vec.new<str>()
+    let line = ""
+    let width: u64 = 0
+    let cr = false
+    for c in text.chars() {
+        if c == 10 && cr { cr = false; continue }
+        cr = c == 13
+        if cr || c == 10 || c == 133 || c == 8232 || c == 8233 {
+            rows.push(line.clone())
+            line = ""
+            width = 0
+            continue
+        }
+        if width >= 88 {
+            rows.push(line.clone())
+            line = ""
+            width = 0
+        }
+        if c == 9 { line.push("    "); width += 4 }
+        else { std.text.push_char(mut line, c); width += if c >= 4352 { 2 } else { 1 } }
+    }
+    if !line.is_empty() { rows.push(move line) }
+    rows
+}
+
+fn hex_rows(data: Vec<u8>, offset: u64) -> Vec<str> {
+    let rows = Vec.new<str>()
+    let i: u64 = 0
+    while i < data.len() && i < PREVIEW_PAGE {
+        let row = std.bytes.Bytes.new()
+        row.push_hex(offset + i, 8, .Upper)
+        row.push_str("   ")
+        let start = i
+        while i < data.len() && i < start + 16 {
+            row.push_hex(data[i].to_u64(), 2, .Upper)
+            row.push_byte(32)
+            i += 1
+        }
+        row.push_str("  ")
+        for j in start..i {
+            let b = data[j]
+            row.push_byte(if b >= 32 && b <= 126 { b } else { 46 })
+        }
+        rows.push(row.to_str() ?? "")
+    }
+    rows
+}
+
+fn read_preview(path: str, offset: u64, hex: bool) -> Preview needs { std.sys.Fs } fails { std.sys.IoError } {
+    let page = preview_at(path, offset, hex)?
+    if page.offset >= PREVIEW_PAGE && page.start == page.size {
+        // Switching from hex to text on a continuation-only tail.
+        return preview_at(path, page.offset - PREVIEW_PAGE, hex)?
+    }
+    page
+}
+
+fn preview_at(path: str, offset: u64, hex: bool) -> Preview needs { std.sys.Fs } fails { std.sys.IoError } {
+    let before = std.sys.Fs.lstat(path)?
+    if before.kind != .File { return Preview { path: path.clone(), format: "Not a regular file" } }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File || info.file_id() != before.file_id() {
+        return Preview { path: path.clone(), format: "File changed" }
+    }
+    let size = info.len
+    let at: u64 = if offset >= size { 0 } else { offset }
+    let limit = if size - at > PREVIEW_PAGE { PREVIEW_PAGE } else { size - at }
+    let result = Preview { path: path.clone(), offset: at, start: at, end: at+limit, size: size, hex: hex }
+    if size == 0 { result.format = "Empty file"; return result }
+    let length = if size - at > PREVIEW_PAGE + 3 { PREVIEW_PAGE + 3 } else { size - at }
+    let data = std.sys.Fs.read_exact_at(fd, at, length)?
+    let encoding = if hex { Encoding.Binary } else if size <= PREVIEW_PAGE { detect_encoding(data) } else {
+        let head = std.sys.Fs.read_exact_at(fd, 0, PREVIEW_PAGE)?
+        detect_encoding(head)
+    }
+    if encoding != .Binary {
+        let skip: u64 = if at >= 3 {
+            let before_page = std.sys.Fs.read_exact_at(fd, at-3, 3)?
+            crossing(before_page.view_of(), data.view_of(), encoding)
+        } else { 0 }
+        let tail = crossing(data.view_range(0, limit), data.view_range(limit, data.len()), encoding)
+        let text = try { decode_page(data, encoding, at == 0, skip, limit+tail)? } catch {
+            std.Malformed { .. } => {
+                result.format = "Hex"
+                result.rows = hex_rows(data, at)
+                return result
+            }
+        }
+        if !text.contains("\0") {
+            result.start += skip
+            result.end += tail
+            result.format = match encoding {
+                .Little => "UTF-16 LE"
+                .Big => "UTF-16 BE"
+                _ => "UTF-8"
+            }
+            result.rows = preview_rows(text)
+            return result
+        }
+    }
+    result.format = "Hex"
+    result.rows = hex_rows(data, at)
+    result
+}
+
+fn queue_preview(mut s: Browser, path: str, offset: u64, hex: bool) {
+    if s.refreshing { s.dirty = true }
+    s.refreshing = false
+    s.preview_changed = false
+    s.loading = true
+    s.generation += 1
+    s.preview = Preview { path: path.clone(), offset: offset, hex: hex }
+    s.queued = .Some(ReadRequest {
+        path: path.clone(), generation: s.generation, options: s.options,
+        action: .LoadPreview { offset: offset, hex: hex },
+    })
+}
+
+fn preview_action(mut s: Browser, action: Action) {
+    if action == .Back || action == .Cancel {
+        s.generation += 1
+        s.queued = .None
+        s.loading = false
+        s.preview = Preview {}
+        return
+    }
+    if s.loading { return }
+    let path = s.preview.path.clone()
+    let offset = s.preview.offset
+    let hex = s.preview.hex
+    match action {
+        .Refresh => queue_preview(mut s, path, offset, hex)
+        .ToggleHex => queue_preview(mut s, path, offset, !hex)
+        .Next => if s.preview.end < s.preview.size { queue_preview(mut s, path, offset + PREVIEW_PAGE, hex) }
+        .Previous => if offset >= PREVIEW_PAGE { queue_preview(mut s, path, offset - PREVIEW_PAGE, hex) }
+        _ => {}
+    }
+}
+
+fn draw_preview(s: Browser, mut v: ui.View<Action>) {
+    let p = s.preview
+    v.row("previewControls", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("closePreview", "Close preview", .Back)
+        if s.loading {
+            v.text("reading", "Reading file", ui.StyleId.none())
+        } else {
+            v.button("reload", "Reload", .Refresh)
+            v.button("hex", if p.hex { "Auto detect" } else { "Show hex" }, .ToggleHex)
+            if p.offset >= PREVIEW_PAGE { v.button("prevBytes", "Previous page", .Previous) }
+            if p.end < p.size { v.button("nextBytes", "Next page", .Next) }
+            v.text("encoding", p.format, ui.StyleId.none())
+        }
+    }
+    v.text("previewPath", p.path, ui.StyleId.none())
+    if s.loading { return }
+    if p.size > 0 {
+        v.text("position", "Bytes ${p.start+1}–${p.end} of ${p.size}", ui.StyleId.none())
+    }
+    v.text("live", "Each page reads the current file at this path.", ui.StyleId.none())
+    if s.preview_changed { v.text("changes", "Folder changed. Reload to check this file.", ui.StyleId.none()) }
+    v.scroll("preview${s.generation}", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..p.rows.len() {
+            v.text("line$i", if p.rows[i].is_empty() { " " } else { p.rows[i] }, ui.StyleId.none())
+        }
+    }
+}

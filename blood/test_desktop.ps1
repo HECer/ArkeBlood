@@ -11,6 +11,7 @@ if (!$IsolatedDesktop) {
         if ($Delayed) { $arguments += ' -Delayed' }
         $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments)
         if ($code -ne 0) { throw "Isolated desktop test exited $code. $(Get-Content -Raw -LiteralPath $logPath)" }
+        Get-Content -LiteralPath $logPath | Where-Object { $_ -like 'Preview link fixture*' }
         Write-Output 'Isolated desktop navigation passed'
     } finally {
         [System.IO.File]::Delete($logPath)
@@ -18,6 +19,8 @@ if (!$IsolatedDesktop) {
     return
 }
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Desktop isolation failed' }
+# Keep UI automation independent of the interactive session's graphics driver.
+$env:BLOOD_UI_FORCE_WARP = '1'
 $binary = if ($Delayed) { "delayed.exe" } else { "explorer.exe" }
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
@@ -28,7 +31,7 @@ try {
     foreach ($number in 1..101) {
         [System.IO.File]::WriteAllText((Join-Path $child "item$number.txt"), '')
     }
-    $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), ('"' + $root + '"'))
+    $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), ('"' + $root + '"'), $Log)
     for ($i = 0; $i -lt 100 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) {
         if ($p.HasExited) { throw "Window exited with $($p.ExitCode)" }
         Start-Sleep -Milliseconds 100
@@ -163,6 +166,11 @@ public static class ArkeInput {
     Set-NameField 'item101 type:doc size:empty' 'Search names'
     Invoke-Control 'Search subfolders'
     Wait-Control '資料\item101.txt'
+    Invoke-Control 'Preview 資料\item101.txt'
+    Wait-Control 'Empty file'
+    Invoke-Control 'Close preview'
+    Wait-Control '資料\item101.txt'
+    Wait-Control '1 item'
     Invoke-Control '資料\item101.txt'
     Wait-Control $child
     Invoke-Control Back
@@ -180,6 +188,57 @@ public static class ArkeInput {
     [System.IO.File]::SetLastWriteTimeUtc($last, [datetime]'2025-03-04T05:06:07Z')
     Wait-Control '7 bytes    2025-03-04 05:06:07 UTC'
     Wait-Control '101–101 of 101 items'
+    Invoke-Control 'Preview item101.txt'
+    Wait-Control 'UTF-8'
+    Wait-Control '1234567'
+    Invoke-Control 'Show hex'
+    Wait-Control 'Hex'
+    Invoke-Control 'Auto detect'
+    Wait-Control '1234567'
+    if ([IO.File]::ReadAllText($last) -cne '1234567') { throw 'Preview changed the original file' }
+    [System.IO.File]::WriteAllText($last, ('a' * 4095 + '📁end'))
+    Wait-Control 'Folder changed. Reload to check this file.'
+    Invoke-Control Reload
+    Wait-Control 'Next page'
+    Wait-Control 'Bytes 1–4099 of 4102'
+    if (Find-Control 'Folder changed. Reload to check this file.') { throw 'Stale preview notice' }
+    Invoke-Control 'Next page'
+    Wait-Control 'end'
+    Wait-Control 'Bytes 4100–4102 of 4102'
+    Invoke-Control 'Previous page'
+    Wait-Control 'Next page'
+    if ([IO.File]::ReadAllText($last) -cne ('a' * 4095 + '📁end')) { throw 'Paging changed the original file' }
+    $replacement = Join-Path $root 'replacement.txt'
+    [IO.File]::WriteAllText($replacement, 'Replaced', [Text.Encoding]::Unicode)
+    [IO.File]::Move($replacement, $last, $true)
+    Wait-Control 'Folder changed. Reload to check this file.'
+    Invoke-Control Reload
+    Wait-Control 'UTF-16 LE'
+    Wait-Control 'Replaced'
+    # When permitted by Windows, substitute a link while the viewer is open.
+    $link = Join-Path $root 'preview-link.txt'
+    try {
+        $null = [IO.File]::CreateSymbolicLink($link, (Join-Path $child 'item1.txt'))
+    } catch {
+        if ($_.Exception.GetBaseException().HResult -ne -2147023582) { throw }
+        Add-Content -LiteralPath $Log -Value 'Preview link fixture skipped because the host lacks symlink privileges'
+    }
+    if ([IO.File]::Exists($link)) {
+        try {
+            [IO.File]::Move($link, $last, $true)
+            Invoke-Control Reload
+            Wait-Control 'Not a regular file'
+            Add-Content -LiteralPath $Log -Value 'Preview link fixture passed'
+        } finally {
+            foreach ($candidate in $link, $last) {
+                if ([IO.FileInfo]::new($candidate).LinkTarget) { [IO.File]::Delete($candidate) }
+            }
+        }
+        [IO.File]::WriteAllText($last, 'Restored')
+    }
+    Invoke-Control 'Close preview'
+    Wait-Control '101–101 of 101 items'
+    Wait-Control 'item101.txt'
     [System.IO.File]::WriteAllText((Join-Path $child 'item102.txt'), 'x')
     Wait-Control 'item102.txt'
     Wait-Control '101–102 of 102 items'
@@ -335,7 +394,7 @@ public static class ArkeInput {
     Close-TestWindow
     Write-Output 'Desktop navigation passed'
 } catch {
-    $_ | Out-String | Set-Content -LiteralPath $Log
+    $_ | Out-String | Add-Content -LiteralPath $Log
     throw
 } finally {
     if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }

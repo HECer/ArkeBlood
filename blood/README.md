@@ -17,6 +17,26 @@ Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
+## File preview
+
+Choose **Preview** beside a file in a folder or search result. **Close
+preview** returns to the listing and preserves the page and selection.
+Choose **Show hex** for hexadecimal bytes with an ASCII column. **Auto
+detect** returns to encoding detection. UTF-8 and UTF-16 in either byte
+order are supported. BOM-less UTF-16 detection uses the distribution of
+zero bytes. Malformed text and files containing NULs can fall back to hex.
+
+**Previous page** and **Next page** move in 4 KiB steps. A worker reads
+the requested page with up to three adjacent bytes on each side and samples
+the first 4 KiB for encoding detection. A character crossing a page boundary
+belongs to its starting page. Hex pages remain byte-aligned. Each read
+closes the file. Paging or reloading opens the current file at the path,
+including any replacement. A page beyond the new end returns to the start.
+If the watched folder changes, **Reload** rereads the page and clears the
+notice. Closing the preview allows the pending folder refresh to run.
+The view is read-only. Legacy code pages, formatted documents, highlighting,
+images and video are still pending.
+
 ## Search
 
 Choose **Search**, enter a query, then choose **Filter** for this folder or
@@ -137,6 +157,12 @@ The runner starts the build and tests on a private desktop and fails if
 isolation is unavailable. It limits Blood to two jobs. The default suite
 checks the frozen package, runs native and listing tests, and exercises
 both release and delayed UI builds. Fetch dependencies before the first run.
+
+The private UI driver sets `BLOOD_UI_FORCE_WARP=1` for software rendering
+and captures application diagnostics on failure. This avoids dependence
+on the active graphics driver during tests. The release application uses
+its normal renderer when launched outside that driver. These UI runs
+cannot establish hardware rendering performance or compatibility.
 
 ```powershell
 blood pkg fetch

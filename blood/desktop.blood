@@ -2,12 +2,15 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Peek { index: u64, revision: u64 }, LoadPreview { offset: u64, hex: bool }, ToggleHex,
     Find, QueryInput { text: str }, Filter, SearchTree, EndSearch,
     AskRecycle, ConfirmRecycle, RestoreBin, NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
     Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Cut, UndoMove { revision: u64 }, RedoMove { revision: u64 }, Paste { keep_both: bool }, StopTransfer,
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    preview_changed: bool = false,
+    preview: Preview = Preview {},
     branches: Vec<str> = [],
     index: Option<SearchIndex> = .None,
     watch_ready: bool = false,
@@ -46,6 +49,7 @@ struct ReadRequest {
 }
 
 struct ReadResult {
+    preview: Preview = Preview {},
     notice: str = "",
     request: ReadRequest,
     entries: Option<Vec<Item>>,
@@ -93,6 +97,14 @@ fn navigate(mut s: Browser, path: str, action: Action) {
 }
 
 fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> ReadResult needs { std.sys.Fs } {
+    if request.action is .LoadPreview { offset, hex } {
+        let preview = if current.load(.Acquire) == request.generation {
+            try { read_preview(request.path, offset, hex)? } catch {
+                std.sys.IoError { .. } => Preview { path: request.path.clone(), format: "Preview unavailable" }
+            }
+        } else { Preview {} }
+        return ReadResult { request: move request, entries: .None, preview: move preview }
+    }
     if request.action == .Next || request.action == .Previous {
         let details = read_details(request.path, request.names, current, request.generation)
         return ReadResult { request: move request, entries: .None, details: move details }
@@ -142,6 +154,10 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
     if result.request.generation != s.generation { return }
     s.loading = false
     s.refreshing = false
+    if result.request.action is .LoadPreview { .. } {
+        s.preview = move result.preview
+        return
+    }
     if result.request.action == .Previous || result.request.action == .Next {
         s.first = result.request.first
         s.details = move result.details
@@ -208,6 +224,18 @@ fn handle(mut s: Browser, action: Action) {
     }
     if s.editor.open {
         edit_action(mut s, action)
+        return
+    }
+    if !s.preview.path.is_empty() {
+        preview_action(mut s, action)
+        return
+    }
+    if action is .Peek { index, revision } {
+        if revision != s.revision || index >= s.entries.len() || s.transfer.busy || (s.loading && !s.refreshing) { return }
+        if s.entries[index].kind == .File {
+            let path = child_path(s.path, s.entries[index].name)
+            queue_preview(mut s, path, 0, false)
+        }
         return
     }
     if s.query.recursive {
@@ -279,6 +307,10 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let end = if count < s.first + PAGE_SIZE { count } else { s.first + PAGE_SIZE }
     let summary = if count > PAGE_SIZE { "${s.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        if !s.preview.path.is_empty() {
+            draw_preview(s, mut v)
+            return
+        }
         if s.transfer.confirming {
             v.text("question", "Send ${s.transfer.confirm_names.len()} selected items to the Recycle Bin?", ui.StyleId.none())
             v.text("location", s.path, ui.StyleId.none())
@@ -339,6 +371,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                     }
                     if i - s.first < s.details.len() {
                         v.text("detail$i", s.details[i - s.first], ui.StyleId.none())
+                    }
+                    if item.kind == .File && !s.transfer.busy {
+                        v.button("preview$i", "Preview ${item.name}", .Peek { index: i, revision: s.revision })
                     }
                 }
             }
@@ -461,6 +496,10 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 s.index = .None
                 s.branches.clear()
             } else if batch.id == subscription {
+                if !s.preview.path.is_empty() {
+                    s.preview_changed = true
+                    runner.invalidate_all()
+                }
                 if s.watch_ready && !s.dirty && !s.loading && recursive && recursive == s.query.recursive && s.path == watching {
                     s.branches = move batch.branches
                 } else {
@@ -471,7 +510,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 if s.branches.is_empty() { s.index = .None }
             }
         }
-        if !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
+        if s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
             s.dirty = false
             handle(mut s, .Changed)
             s.branches.clear()
