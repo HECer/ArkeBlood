@@ -8,6 +8,8 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    index: Option<SearchIndex> = .None,
+    watch_ready: bool = false,
     editor: Editor = Editor {},
     transfer: Transfer = Transfer {},
     revision: u64 = 0,
@@ -31,6 +33,7 @@ struct Browser {
 }
 
 struct ReadRequest {
+    index: Option<SearchIndex> = .None,
     query: SearchSpec = SearchSpec {},
     generation: u64,
     path: str,
@@ -54,6 +57,8 @@ fn browser(path: str) -> Browser {
 }
 
 fn navigate(mut s: Browser, path: str, action: Action) {
+    let already_loading = s.loading
+    if action == .Changed || action == .Refresh { s.index = .None }
     let options = s.options
     if action == .Hidden { options.show_hidden = !options.show_hidden }
     s.generation += 1
@@ -73,7 +78,11 @@ fn navigate(mut s: Browser, path: str, action: Action) {
         query = s.query.clone()
         first = s.first
     }
+    // Transfer ownership across the worker channel, never copy the index.
+    let reuse = action == .SearchTree && s.query.recursive && query.recursive &&
+        path == s.path && s.watch_ready && !s.dirty && !already_loading
     s.queued = .Some(ReadRequest {
+        index: if reuse { s.index.take() } else { .None },
         first: first, query: move query,
         generation: s.generation, path: path.clone(), action: action.clone(), options: options,
     })
@@ -89,7 +98,10 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
         if current.load(.Acquire) != request.generation {
             .None
         } else if !request.query.text.is_empty() {
-            let found = search_folder(request.path, request.query, request.options, current, request.generation)?
+            let prior = request.index.take()
+            let found = search_folder(request.path, request.query, request.options, current, request.generation, true, move prior)?
+            request.index = move found.index
+            if found.reused { notice = "Indexed results" }
             if found.similar { notice = "Similar names" }
             if found.capped { notice = "Limited to $SEARCH_LIMIT results" }
             if found.skipped > 0 { notice = "$notice  Skipped ${found.skipped} folders" }
@@ -131,6 +143,11 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         } else if result.request.path != s.path || (result.request.action is .Choose { .. } && s.query.recursive) {
             s.history.push(Location { path: s.path.clone(), query: s.query.clone(), first: s.first })
         }
+        // The next input may arrive before the loop requests the new watch.
+        if s.path != result.request.path || s.query.recursive != result.request.query.recursive {
+            s.watch_ready = false
+        }
+        s.index = move result.request.index
         s.query = move result.request.query
         s.notice = move result.notice
         match result.request.action {
@@ -334,8 +351,8 @@ pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     defer std.sync.Channel.release(move results)
     let current = std.sync.Atomic.new<u64>(0)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
-    let paths = std.sync.Channel.new<str>(1)
-    let changes = std.sync.Channel.new<bool>(1)
+    let paths = std.sync.Channel.new<WatchTarget>(1)
+    let changes = std.sync.Channel.new<u64>(1)
     defer std.sync.Channel.release(move paths)
     defer std.sync.Channel.release(move changes)
     let code: u8 = 0
@@ -371,7 +388,7 @@ fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     else if s.ready { sh.every("changes", std.time.millis(250), .Poll) }
 }
 
-fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
+fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<u64>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
     let edits = std.sync.Channel.new<NameEdit>(1)
     let replies = std.sync.Channel.new<str>(1)
     defer std.sync.Channel.release(move edits)
@@ -398,7 +415,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     code
 }
 
-fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>,
+fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<u64>,
     jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>) -> u8 needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<u64, Action>()
@@ -406,6 +423,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     // A worker can discard a cancelled request before sorting a large directory.
     defer current.store(0, .Release)
     let watching = ""
+    let recursive = false
+    let subscription: u64 = 0
     let active: u64 = 0
     loop {
         if s.editor.busy {
@@ -416,10 +435,25 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             process_transfer(mut s, jobs, reports, stop)
             if !s.transfer.busy { runner.invalidate_all() }
         }
-        if s.ready && s.path != watching {
-            if paths.try_send(s.path.clone()) is .Ok(_) { watching = s.path.clone() }
+        if s.ready && (s.path != watching || recursive != s.query.recursive) {
+            s.watch_ready = false
+            let target = WatchTarget { path: s.path.clone(), recursive: s.query.recursive, id: subscription + 1 }
+            if paths.try_send(move target) is .Ok(_) {
+                watching = s.path.clone()
+                recursive = s.query.recursive
+                subscription += 1
+            }
         }
-        if changes.try_recv() is .Ok(_) { s.dirty = true }
+        while changes.try_recv() is .Ok(id) {
+            if id == subscription {
+                s.watch_ready = true
+                s.dirty = true
+                s.index = .None
+            } else if id == 0 {
+                s.watch_ready = false
+                s.index = .None
+            }
+        }
         if !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
             s.dirty = false
             handle(mut s, .Changed)

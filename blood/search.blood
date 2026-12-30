@@ -179,6 +179,8 @@ fn skip_tree(key: str) -> bool {
 }
 
 struct SearchResults {
+    index: Option<SearchIndex> = .None,
+    reused: bool = false,
     unavailable: u64 = 0,
     items: Vec<Item> = [],
     skipped: u64 = 0,
@@ -186,10 +188,59 @@ struct SearchResults {
     similar: bool = false,
 }
 
+// Only complete scans are reusable. Bound the total rows and UTF-8 payload
+// separately so a very deep tree cannot consume the desktop's entire heap.
+struct SearchIndex {
+    rows: Vec<Item> = [],
+    bytes: u64 = 0,
+}
+
+fn record_name(mut index: SearchIndex, name: str, key: str, kind: std.sys.FileKind, hidden: bool) -> bool {
+    index.bytes += name.len() + key.len()
+    if index.rows.len() >= 200000 || index.bytes > 33554432 { return false }
+    index.rows.push(Item { name: name.clone(), key: key.clone(), kind: kind, hidden: hidden })
+    true
+}
+
+// Keep size predicates fresh even when the name index is reused.
+fn size_matches(root: str, name: str, range: SizeRange, mut result: SearchResults) -> bool needs { std.sys.Fs } {
+    let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
+        std.sys.IoError { .. } => { result.unavailable += 1; return false }
+    }
+    info.kind == .File && info.len >= range.low && info.len <= range.high
+}
+
+fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.Atomic<u64>, generation: u64)
+    -> SearchResults needs { std.sys.Fs } {
+    let result = SearchResults { reused: true }
+    for row in index.rows {
+        if current.load(.Acquire) != generation { return SearchResults {} }
+        if !accepts(terms, row.key, row.kind, false) { continue }
+        if terms.size is .Some(range) {
+            if !size_matches(root, row.name, range, mut result) { continue }
+        }
+        if result.items.len() == SEARCH_LIMIT {
+            result.capped = true
+            break
+        }
+        result.items.push(row.clone())
+    }
+    result
+}
+
 fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
-                 current: std.sync.Atomic<u64>, generation: u64) -> SearchResults
+                 current: std.sync.Atomic<u64>, generation: u64, build_index: bool, move prior: Option<SearchIndex>) -> SearchResults
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let terms = clauses(spec.text)
+    if move prior is .Some(index) {
+        let hits = query_index(root, terms, index, current, generation)
+        if !hits.reused { return SearchResults {} }
+        hits.index = .Some(move index)
+        if options.folders_first { hits.items.sort_by(by_folder) } else { hits.items.sort_by(by_name) }
+        return hits
+    }
+    let building = spec.recursive && build_index
+    let index = SearchIndex {}
     let result = SearchResults {}
     let fallback = Vec.new<Item>()
     let queue: Vec<str> = [""]
@@ -214,8 +265,12 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
             let descend = spec.recursive && entry.kind == .Dir && !skip_tree(key)
             let exact = accepts(terms, key, entry.kind, false)
             let fuzzy = !spec.recursive && !exact && result.items.is_empty() && accepts(terms, key, entry.kind, true)
-            if !descend && !exact && !fuzzy { continue }
+            if !building && !descend && !exact && !fuzzy { continue }
             let name = if relative.is_empty() { entry.name.clone() } else { child_path(relative, entry.name) }
+            if building && !record_name(mut index, name, key, entry.kind, hidden) {
+                building = false
+                index = SearchIndex {}
+            }
             if descend {
                 let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
                     std.sys.IoError { .. } => { result.skipped += 1; continue }
@@ -224,10 +279,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
             }
             if !exact && !fuzzy { continue }
             if terms.size is .Some(range) {
-                let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
-                    std.sys.IoError { .. } => { result.unavailable += 1; continue }
-                }
-                if info.kind != .File || info.len < range.low || info.len > range.high { continue }
+                if !size_matches(root, name, range, mut result) { continue }
             }
             if spec.recursive && result.items.len() == SEARCH_LIMIT {
                 result.capped = true
@@ -236,6 +288,9 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
             let item = Item { name: move name, key: move key, kind: entry.kind, hidden: hidden }
             if exact { result.items.push(move item) } else { fallback.push(move item) }
         }
+    }
+    if building && !result.capped && result.skipped == 0 && current.load(.Acquire) == generation {
+        result.index = .Some(move index)
     }
     if result.items.is_empty() && !fallback.is_empty() {
         result.similar = true

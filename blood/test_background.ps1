@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','Bin','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','Bin','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -33,6 +33,10 @@ try {
     }
     Invoke-Checked blood --frozen check
     if ($Suite -in 'Native','All') { Invoke-Checked blood test }
+    if ($Suite -eq 'SearchBench') {
+        Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
+        Invoke-Checked python bench_search.py
+    }
     if ($Suite -in 'Listing','Comparison','All') {
         Invoke-Checked blood build arke.main --release -o arke.exe
         Invoke-Checked python test_listing.py

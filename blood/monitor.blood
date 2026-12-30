@@ -1,30 +1,35 @@
 namespace arke
 
+struct WatchTarget { path: str, recursive: bool, id: u64 }
+
 // One watcher owns its native handles. A new path closes the old watch before
 // attaching the next one. Coalesce bursts into a single pending refresh.
-fn monitor(paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>)
+fn monitor(paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<u64>)
     needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
-    let pending: Option<str> = .None
+    let pending: Option<WatchTarget> = .None
     loop {
         let path = if pending.take() is .Some(next) { move next } else {
             try { paths.recv()? } catch { std.sync.ChannelClosed {} => return }
         }
         pending = try { watch_folder(path, paths, changes)? } catch {
-            std.sys.IoError { .. } => .None
+            std.sys.IoError { .. } => {
+                let _ = changes.send(0)
+                .None
+            }
         }
     }
 }
 
-fn watch_folder(path: str, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>) -> Option<str>
+fn watch_folder(target: WatchTarget, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<u64>) -> Option<WatchTarget>
     needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
-    let rules: Vec<str> = ["/*/*"]
+    let rules: Vec<str> = if target.recursive { [] } else { ["/*/*"] }
     let w = watch.Watch.open(watch.Config { ignore: move rules, coalesce_ms: 75, gitignore: false })?
     defer watch.Watch.close(move w)
-    if w.attach(path) is .None { return .None }
+    if w.attach(target.path) is .None { return .None }
     let events = Vec.new<watch.Event>()
     let overflow = Vec.new<watch.Overflow>()
     // Close the race between the initial enumeration and attaching the watch.
-    let _ = changes.try_send(true)
+    if changes.send(target.id) is .Err(_) { return .None }
     loop {
         match paths.try_recv() {
             .Err(.Closed) => return .None
@@ -33,7 +38,7 @@ fn watch_folder(path: str, paths: std.sync.Channel<str>, changes: std.sync.Chann
         }
         let count = w.next_batch(mut events, 100)?
         if w.take_overflow(mut overflow) > 0 || count > 0 {
-            let _ = changes.try_send(true)
+            let _ = changes.try_send(target.id)
         }
         events.clear()
         overflow.clear()

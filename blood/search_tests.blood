@@ -1,5 +1,78 @@
 namespace arke
 
+test "index covers nonmatches and refreshes size metadata for the next query" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.write_text("/library/docs/paper.txt", "")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .QueryInput { text: "missing" })
+        s.watch_ready = true
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert !s.watch_ready
+        assert s.entries.is_empty() && s.index is .Some(_)
+        s.watch_ready = true
+        std.sys.write_text("/library/docs/paper.txt", "abc")?
+        handle(mut s, .QueryInput { text: "paper size:3" })
+        handle(mut s, .SearchTree)
+        assert s.index is .None
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.notice == "Indexed results"
+        std.sys.write_text("/library/docs/paper2.txt", "123")?
+        handle(mut s, .Changed)
+        settle_search(mut s)
+        assert s.entries.len() == 2 && s.notice.is_empty()
+        handle(mut s, .Refresh)
+        settle_search(mut s)
+        assert s.entries.len() == 2 && s.notice.is_empty()
+        handle(mut s, .EndSearch)
+        settle_search(mut s)
+        assert s.index is .None && !s.watch_ready
+    }
+}
+
+test "no reuse without watcher or after a cancelled search" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .QueryInput { text: "file:" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        std.sys.write_text("/library/docs/new.txt", "abc")?
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.notice.is_empty()
+        s.watch_ready = true
+        handle(mut s, .SearchTree)
+        let late = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move late)
+        assert s.index is .None && s.entries.len() == 1
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.notice.is_empty()
+        handle(mut s, .Hidden)
+        settle_search(mut s)
+        assert s.notice.is_empty()
+    }
+}
+
+test "index respects the payload budget and cancellation during reuse" {
+    let index = SearchIndex { bytes: 33554431 }
+    assert !record_name(mut index, "a", "a", .File, false)
+    assert index.rows.is_empty()
+    index = SearchIndex {}
+    assert record_name(mut index, "a", "a", .File, false)
+    let current = std.sync.Atomic.new<u64>(4)
+    defer { let _ = std.sync.Atomic.into_inner(move current) }
+    provide { std.sys.MemFs } {
+        let result = query_index("/library", clauses("a"), index, current, 3)
+        assert !result.reused && result.items.is_empty()
+    }
+}
+
 test "binary sizes decimals boundaries saturation and malformed values" {
     assert byte_count("1.5kb") is .Some(1536)
     assert byte_count(".125m") is .Some(131072)

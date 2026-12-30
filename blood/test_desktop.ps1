@@ -148,6 +148,20 @@ public static class ArkeInput {
     Wait-Control '0 items'
     Invoke-Control 'Search subfolders'
     Wait-Control '資料\item101.txt'
+    # A nested change must invalidate the index. The next narrower query
+    # should reuse the replacement index and see the newly added name.
+    $added = Join-Path $child 'item101 copy.txt'
+    [System.IO.File]::WriteAllText($added, '')
+    Wait-Control '資料\item101 copy.txt'
+    Set-NameField 'copy' 'Search names'
+    Invoke-Control 'Search subfolders'
+    Wait-Control 'Indexed results'
+    Wait-Control '1 item'
+    [System.IO.File]::Delete($added)
+    Wait-Control '0 items'
+    Set-NameField 'item101 type:doc size:empty' 'Search names'
+    Invoke-Control 'Search subfolders'
+    Wait-Control '資料\item101.txt'
     Invoke-Control '資料\item101.txt'
     Wait-Control $child
     Invoke-Control Back

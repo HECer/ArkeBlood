@@ -19,8 +19,8 @@ pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
     defer std.sync.Channel.release(move results)
     let current = std.sync.Atomic.new<u64>(0)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
-    let paths = std.sync.Channel.new<str>(1)
-    let changes = std.sync.Channel.new<bool>(1)
+    let paths = std.sync.Channel.new<WatchTarget>(1)
+    let changes = std.sync.Channel.new<u64>(1)
     defer std.sync.Channel.release(move paths)
     defer std.sync.Channel.release(move changes)
     let code: u8 = 0

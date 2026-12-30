@@ -43,8 +43,17 @@ point conversion for very large numbers.
 Recursive results show relative paths. Choose a folder to enter it or a file
 to visit its containing folder. **Back** restores the query and page. Recursive
 results are read-only. The scan stops after detecting more than 5,000 matches
-and reports skipped directories. Refresh to see changes deep in the tree.
-This scan has no persistent index or content search.
+and reports skipped directories. Recursive searches watch the subtree for
+changes. Once the watcher is attached, a complete scan can serve later
+queries from memory. **Indexed results** indicates reuse. A change or
+manual Refresh triggers a fresh scan. Size filters recheck file metadata.
+Use Refresh if the filesystem misses a notification.
+
+The index covers the active folder and its visible descendants. It holds
+up to 200,000 entries and 32 MiB of UTF-8 paths and lowercase keys, plus
+container overhead. Larger, capped or incomplete scans still return results
+without retaining a partial index. Leaving recursive search drops the index.
+The app has no persistent drive index or content search yet.
 
 ## Create and rename
 
@@ -128,6 +137,8 @@ both release and delayed UI builds. Fetch dependencies before the first run.
 ```powershell
 blood pkg fetch
 ./test_background.ps1
+# Blood search engine with fresh scans and with index reuse.
+./test_background.ps1 -Suite SearchBench
 # Separate checks using disposable files in the real Windows Recycle Bin.
 ./test_background.ps1 -Suite Bin
 # Component comparisons require Rust 1.100.0.
@@ -147,6 +158,25 @@ process launch, pipes, parsing, matching and output. Sorting is disabled for
 timings. No filesystem, UI or indexer performance is measured.
 
 ## Windows x64 sample results
+
+### Recursive search in Blood
+
+On December 30, 2026, `SearchBench` ran 20 distinct filename queries over
+4,096 empty files in 32 nested folders. Each query matched one file per
+folder. The Python driver checked all 640 relative paths in order for each
+process. After an untimed warmup per mode it alternated order for six trials.
+
+| Release workload | Median per batch | Six trials in ms |
+| --- | ---: | --- |
+| 20 fresh scans, indexing off | 259.29 ms | 218.60, 250.49, 294.14, 268.09, 341.78, 242.29 |
+| One index build and 19 reuses | 38.31 ms | 32.02, 36.67, 37.82, 44.17, 43.68, 38.80 |
+
+This 6.8× speedup applies to repeated Blood searches on an unchanged
+fixture. Timing includes process startup and output. It excludes fixture
+creation, the UI, watcher setup, updates and metadata rendering. The machine
+was in use. Rust desktop timings remain outstanding.
+
+### Wildcard component
 
 With the versions above, the initial six Blood tests passed on the VM and native
 backend. All four original Rust wildcard tests passed. Both differential
