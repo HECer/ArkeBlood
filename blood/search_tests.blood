@@ -1,5 +1,30 @@
 namespace arke
 
+test "folder terms match the full parent in both scans and a reused index" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/Pictures/古")?
+        std.sys.Fs.make_dir_all("/library/Old Docs")?
+        std.sys.write_text("/library/Pictures/古/report-cover.png", "abc")?
+        std.sys.write_text("/library/Old Docs/report.txt", "abc")?
+        std.sys.write_text("/library/pictures-report.txt", "abc")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .QueryInput { text: "pict\\report" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.entries[0].key == "report-cover.png"
+        s.watch_ready = true
+        handle(mut s, .QueryInput { text: "ext:txt \"old docs\"/report size:3" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.notice == "Indexed results" && s.entries.len() == 1 && s.entries[0].key == "report.txt"
+        handle(mut s, .QueryInput { text: "library/Pictures\\古/ ext:png" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.entries[0].key == "report-cover.png"
+    }
+}
+
 test "a full watcher queue coalesces updates without waiting for the UI" {
     let changes = std.sync.Channel.new<WatchBatch>(1)
     defer std.sync.Channel.release(move changes)

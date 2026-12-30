@@ -154,7 +154,11 @@ public static class ArkeInput {
     $added = Join-Path $child 'item101 copy.txt'
     [System.IO.File]::WriteAllText($added, '')
     Wait-Control '資料\item101 copy.txt'
-    Set-NameField 'copy' 'Search names'
+    Set-NameField 'absent-folder\copy' 'Search names'
+    Invoke-Control 'Search subfolders'
+    Wait-Control 'Indexed results'
+    Wait-Control '0 items'
+    Set-NameField '資料\copy' 'Search names'
     Invoke-Control 'Search subfolders'
     Wait-Control 'Indexed results'
     Wait-Control '1 item'

@@ -66,6 +66,11 @@ with report and excludes draft names. Also supported are `folder:`, `file:`,
 wildcards, a trailing `$` for suffixes and a leading apostrophe for a literal
 substring. Folder filtering tries letters in order if no literal matches exist.
 
+Use `docs\report ext:pdf` to find PDF names containing "report" anywhere
+under a folder whose full path contains "docs". The last slash or backslash
+separates the folder and name terms. A trailing slash filters by folder
+alone. Both fresh scans and cached searches use the full containing path.
+
 Use double quotes to match a phrase such as `"annual report"`. Combine
 `type:document,image` with `size:1.5mb..10mb` for documents or images in
 that inclusive byte range. Repeated type or extension terms add alternatives.
