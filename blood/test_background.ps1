@@ -10,11 +10,24 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath +
             '" -Suite ' + $Suite + ' -Log "' + $output + '"'
-        $timeout = if ($Suite -eq 'RustBaseline') { 7200000 } else { 1200000 }
-        $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments, $timeout)
+        # All includes four separately bounded private desktop sessions.
+        $timeout = switch ($Suite) {
+            'RustBaseline' { 7200000 }
+            'Clean' { 3600000 }
+            'All' { 3000000 }
+            default { 1200000 }
+        }
+        try {
+            $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments, $timeout)
+        } catch {
+            throw "$_ Last $Suite output: $(Get-Content -LiteralPath $output -Tail 10)"
+        }
         Get-Content -LiteralPath $output
         if ($code) { throw "Background suite $Suite exited $code" }
-    } finally { [IO.File]::Delete($output) }
+    } finally {
+        try { [IO.File]::Delete($output) }
+        catch { Write-Warning "Retained background log $output. $_" }
+    }
     return
 }
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Desktop isolation failed' }
@@ -148,10 +161,12 @@ try {
     }
     if ($Suite -in 'Release','All') {
         Invoke-Checked blood build --release -o explorer.exe
+        & "$PSScriptRoot/test_desktop.ps1" -WorkspaceOnly *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" *>> $Log
     }
     if ($Suite -in 'Delayed','All') {
         Invoke-Checked blood build arke.delayed.main -o delayed.exe
+        & "$PSScriptRoot/test_desktop.ps1" -WorkspaceOnly -Delayed *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -Delayed *>> $Log
     }
 } catch {

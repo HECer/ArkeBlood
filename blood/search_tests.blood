@@ -12,21 +12,21 @@ test "folder terms match the full parent in both scans and a reused index" {
         handle(mut s, .QueryInput { text: "pict\\report" })
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.entries[0].key == "report-cover.png"
-        s.watch_ready = true
+        assert s.pane.entries.len() == 1 && s.pane.entries[0].key == "report-cover.png"
+        s.pane.watch_ready = true
         handle(mut s, .QueryInput { text: "ext:txt \"old docs\"/report size:3" })
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.notice == "Indexed results" && s.entries.len() == 1 && s.entries[0].key == "report.txt"
-        s.watch_ready = true
+        assert s.pane.notice == "Indexed results" && s.pane.entries.len() == 1 && s.pane.entries[0].key == "report.txt"
+        s.pane.watch_ready = true
         handle(mut s, .QueryInput { text: "library$$/report" })
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.notice == "Indexed results" && s.entries.len() == 1 && s.entries[0].key == "pictures-report.txt"
+        assert s.pane.notice == "Indexed results" && s.pane.entries.len() == 1 && s.pane.entries[0].key == "pictures-report.txt"
         handle(mut s, .QueryInput { text: "library/Pictures\\古/ ext:png" })
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.entries[0].key == "report-cover.png"
+        assert s.pane.entries.len() == 1 && s.pane.entries[0].key == "report-cover.png"
     }
 }
 
@@ -81,19 +81,19 @@ test "partial index refresh preserves siblings and matches a full rescan" {
         handle(mut s, .QueryInput { text: "ext:txt" })
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        s.watch_ready = true
+        s.pane.watch_ready = true
         std.sys.Fs.make_dir_all("/library/Docs/new")?
         std.sys.write_text("/library/Docs/new/報.txt", "")?
         std.sys.write_text("/library/root.txt", "")?
-        s.branches = ["docs", "root.txt"]
+        s.pane.branches = ["docs", "root.txt"]
         handle(mut s, .Changed)
         settle_search(mut s)
-        assert s.notice == "Index updated" && s.entries.len() == 4
-        let names = page_names(s.entries, 0)
+        assert s.pane.notice == "Index updated" && s.pane.entries.len() == 4
+        let names = page_names(s.pane.entries, 0)
         handle(mut s, .Refresh)
         settle_search(mut s)
-        assert s.entries.len() == names.len()
-        for i in 0..names.len() { assert s.entries[i].name == names[i] }
+        assert s.pane.entries.len() == names.len()
+        for i in 0..names.len() { assert s.pane.entries[i].name == names[i] }
     }
 }
 
@@ -124,28 +124,28 @@ test "index covers nonmatches and refreshes size metadata for the next query" {
         let s = browser("/library")
         settle_search(mut s)
         handle(mut s, .QueryInput { text: "missing" })
-        s.watch_ready = true
+        s.pane.watch_ready = true
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert !s.watch_ready
-        assert s.entries.is_empty() && s.index is .Some(_)
-        s.watch_ready = true
+        assert !s.pane.watch_ready
+        assert s.pane.entries.is_empty() && s.pane.index is .Some(_)
+        s.pane.watch_ready = true
         std.sys.write_text("/library/docs/paper.txt", "abc")?
         handle(mut s, .QueryInput { text: "paper size:3" })
         handle(mut s, .SearchTree)
-        assert s.index is .None
+        assert s.pane.index is .None
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.notice == "Indexed results"
+        assert s.pane.entries.len() == 1 && s.pane.notice == "Indexed results"
         std.sys.write_text("/library/docs/paper2.txt", "123")?
         handle(mut s, .Changed)
         settle_search(mut s)
-        assert s.entries.len() == 2 && s.notice.is_empty()
+        assert s.pane.entries.len() == 2 && s.pane.notice.is_empty()
         handle(mut s, .Refresh)
         settle_search(mut s)
-        assert s.entries.len() == 2 && s.notice.is_empty()
+        assert s.pane.entries.len() == 2 && s.pane.notice.is_empty()
         handle(mut s, .EndSearch)
         settle_search(mut s)
-        assert s.index is .None && !s.watch_ready
+        assert s.pane.index is .None && !s.pane.watch_ready
     }
 }
 
@@ -160,19 +160,19 @@ test "no reuse without watcher or after a cancelled search" {
         std.sys.write_text("/library/docs/new.txt", "abc")?
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.notice.is_empty()
-        s.watch_ready = true
+        assert s.pane.entries.len() == 1 && s.pane.notice.is_empty()
+        s.pane.watch_ready = true
         handle(mut s, .SearchTree)
         let late = read_pending(mut s)
         handle(mut s, .Cancel)
         finish_read(mut s, move late)
-        assert s.index is .None && s.entries.len() == 1
+        assert s.pane.index is .None && s.pane.entries.len() == 1
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.notice.is_empty()
+        assert s.pane.notice.is_empty()
         handle(mut s, .Hidden)
         settle_search(mut s)
-        assert s.notice.is_empty()
+        assert s.pane.notice.is_empty()
     }
 }
 
@@ -247,14 +247,14 @@ test "size filters count bytes and ignore directories in both search modes" {
         handle(mut s, .QueryInput { text: "size:empty" })
         handle(mut s, .Filter)
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.entries[0].name == "b.txt"
+        assert s.pane.entries.len() == 1 && s.pane.entries[0].name == "b.txt"
         let values = ["3..4", "<4", ">3", ">=3", "<=3", "=4", "1kb", "tiny"]
         let counts: Vec<u64> = [2, 2, 1, 2, 2, 1, 0, 2]
         for i in 0..values.len() {
             handle(mut s, .QueryInput { text: "type:document size:${values[i]}" })
             handle(mut s, .SearchTree)
             settle_search(mut s)
-            assert s.entries.len() == counts[i]
+            assert s.pane.entries.len() == counts[i]
         }
     }
 }
@@ -287,22 +287,22 @@ test "filter fallback and recursive navigation keep nested hits read only" {
         handle(mut s, .QueryInput { text: "dcs" })
         handle(mut s, .Filter)
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.notice == "Similar names"
+        assert s.pane.entries.len() == 1 && s.pane.notice == "Similar names"
         handle(mut s, .QueryInput { text: "report" })
         handle(mut s, .SearchTree)
         settle_search(mut s)
-        assert s.entries.len() == 1 && s.entries[0].name == child_path("docs", "report.txt")
+        assert s.pane.entries.len() == 1 && s.pane.entries[0].name == child_path("docs", "report.txt")
         handle(mut s, .SelectAll)
         handle(mut s, .Rename)
         assert s.transfer.selected.is_empty() && !s.editor.open
         handle(mut s, .Choose { index: 0 })
         settle_search(mut s)
-        assert !s.search_open && s.path.ends_with("docs")
+        assert !s.pane.search_open && s.pane.path.ends_with("docs")
         handle(mut s, .Back)
         settle_search(mut s)
-        assert s.query.recursive && s.draft == "report"
+        assert s.pane.query.recursive && s.pane.draft == "report"
         handle(mut s, .EndSearch)
         settle_search(mut s)
-        assert !s.query.recursive && !s.search_open
+        assert !s.pane.query.recursive && !s.pane.search_open
     }
 }

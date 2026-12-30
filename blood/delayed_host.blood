@@ -2,12 +2,12 @@ namespace arke
 
 // The UI automation host holds the startup reply until a second request arrives.
 // No sleeps or test-only switches are needed in the release executable.
-fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>) needs { std.sys.Fs } {
+fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs } {
     let first = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
     let second = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
     if results.send(read_folder(move second, current)) is .Err(_) { return }
     if results.send(ReadResult { request: move first, entries: .None }) is .Err(_) { return }
-    worker(requests, results, current)
+    worker(requests, results, current, right)
 }
 
 pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
@@ -17,6 +17,8 @@ pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
     let results = std.sync.Channel.new<ReadResult>(2)
     defer std.sync.Channel.release(move requests)
     defer std.sync.Channel.release(move results)
+    let right = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move right) }
     let current = std.sync.Atomic.new<u64>(0)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
     let paths = std.sync.Channel.new<WatchTarget>(1)
@@ -27,9 +29,9 @@ pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
     provide { RenameWin, ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
         scope {
             let watcher = fork { monitor(paths, changes) }
-            let task = fork { delayed_start(requests, results, current) }
+            let task = fork { delayed_start(requests, results, current, right) }
             let timing = StartupTiming {}
-            code = run_browser(browser(args[0]), requests, results, current, paths, changes, mut timing)
+            code = run_browser(browser(args[0]), requests, results, current, right, paths, changes, mut timing)
             paths.close()
             changes.close()
             requests.close()

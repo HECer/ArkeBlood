@@ -33,14 +33,14 @@ fn reconcile_selection(mut t: Transfer, entries: Vec<Item>, changed_folder: bool
 fn transfer_action(mut s: Browser, action: Action) {
     match action {
         .Toggle { index, revision } => {
-            if revision != s.revision || index >= s.entries.len() { return }
-            let name = s.entries[index].name
+            if revision != s.pane.revision || index >= s.pane.entries.len() { return }
+            let name = s.pane.entries[index].name
             if !s.transfer.selected.remove(name) {
                 let _ = s.transfer.selected.insert(name.clone())
             }
         }
         .SelectAll => {
-            for entry in s.entries {
+            for entry in s.pane.entries {
                 if entry.kind == .File || entry.kind == .Dir {
                     let _ = s.transfer.selected.insert(entry.name.clone())
                 }
@@ -52,20 +52,20 @@ fn transfer_action(mut s: Browser, action: Action) {
         .Copy | .Cut => {
             if s.transfer.selected.len() == 0 || s.transfer.busy { return }
             s.transfer.cut = action == .Cut
-            s.transfer.source = s.path.clone()
+            s.transfer.source = s.pane.path.clone()
             s.transfer.names = Vec.new<str>()
-            for entry in s.entries {
+            for entry in s.pane.entries {
                 if s.transfer.selected.contains(entry.name) { s.transfer.names.push(entry.name.clone()) }
             }
             s.transfer.message = ""
         }
         .Paste { keep_both } => {
-            if s.transfer.busy || s.transfer.names.is_empty() || (s.loading && !s.refreshing) { return }
-            if s.transfer.cut && s.transfer.source == s.path { return }
+            if s.transfer.busy || s.transfer.names.is_empty() || (s.pane.loading && !s.pane.refreshing) { return }
+            if s.transfer.cut && s.transfer.source == s.pane.path { return }
             s.transfer.operation = if s.transfer.cut { .Move } else { .Copy }
             s.transfer.job = .Some(TransferBatch {
                 operation: s.transfer.operation,
-                source: s.transfer.source.clone(), destination: s.path.clone(),
+                source: s.transfer.source.clone(), destination: s.pane.path.clone(),
                 names: s.transfer.names.clone(), keep_both: keep_both,
             })
             s.transfer.busy = true
@@ -92,10 +92,10 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
         if !t.busy && !t.bin.is_empty() { v.button("restore", "Restore recycled", .RestoreBin) }
         if t.busy {
             v.button("stop", if t.operation == .Copy { "Stop copy" } else { "Stop operation" }, .StopTransfer)
-        } else if !t.names.is_empty() && (!t.cut || t.source != s.path) {
+        } else if !t.names.is_empty() && (!t.cut || t.source != s.pane.path) {
             let verb = if t.cut { "Move here" } else { "Paste" }
             v.button("paste", "$verb (${t.names.len()})", .Paste { keep_both: false })
-            if t.source != s.path {
+            if t.source != s.pane.path {
                 v.button("both", if t.cut { "Move keeping both" } else { "Paste keeping both" }, .Paste { keep_both: true })
             }
         }
@@ -145,7 +145,7 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
             } else if s.transfer.operation != .Copy { settle_moves(mut s.transfer, move r) }
             s.transfer.busy = false
             s.transfer.stopping = false
-            s.dirty = true
+            s.pane.dirty = true
         }
     }
 }

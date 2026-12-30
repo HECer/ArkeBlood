@@ -81,16 +81,16 @@ test "ZIP cancellation ignores stale pages and preserves the outer selection" {
         let s = browser("/library")
         let first = read_pending(mut s)
         finish_read(mut s, move first)
-        let revision = s.revision
+        let revision = s.pane.revision
         handle(mut s, .Toggle { index: 0, revision: revision })
         handle(mut s, .BrowseZip { index: 0, revision: revision })
-        let serial = s.generation
+        let serial = s.pane.generation
         handle(mut s, .NewFolder)
-        assert !s.editor.open && s.loading
+        assert !s.editor.open && s.pane.loading
         handle(mut s, .Cancel)
         handle(mut s, .BrowseZip { index: 0, revision: revision })
         finish_zip(mut s, ZipReply { op: .Open, serial: serial, error: "obsolete" })
-        assert s.loading && s.bundle.error.is_empty()
+        assert s.pane.loading && s.bundle.error.is_empty()
         handle(mut s, .CloseZip)
         assert s.bundle.path.is_empty() && s.transfer.selected.contains("a.zip")
         let current = std.sync.Atomic.new<u64>(1)

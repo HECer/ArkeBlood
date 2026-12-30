@@ -1,15 +1,20 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
+param([switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
 if (!$IsolatedDesktop) {
     $logPath = [System.IO.Path]::GetTempFileName()
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
+        if ($WorkspaceOnly) { $arguments += ' -WorkspaceOnly' }
         if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
         if ($Delayed) { $arguments += ' -Delayed' }
-        $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments)
+        try {
+            $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments, 480000)
+        } catch {
+            throw "$_ Last desktop steps: $(Get-Content -LiteralPath $logPath -Tail 6)"
+        }
         if ($code -ne 0) { throw "Isolated desktop test exited $code. $(Get-Content -Raw -LiteralPath $logPath)" }
         Get-Content -LiteralPath $logPath | Where-Object { $_ -like 'Preview link fixture*' }
         Write-Output 'Isolated desktop navigation passed'
@@ -26,6 +31,7 @@ $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
 $p = $null
 try {
+    Add-Content -LiteralPath $Log -Value "Fixture $root"
     $child = Join-Path $root '資料'
     [void][System.IO.Directory]::CreateDirectory($child)
     foreach ($number in 1..101) {
@@ -57,6 +63,7 @@ try {
         $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
     }
     function Invoke-Control([string]$name) {
+        Add-Content -LiteralPath $Log -Value "Invoke $name"
         $control=Find-Control $name
         $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     }
@@ -141,44 +148,74 @@ public static class ArkeInput {
         }
         throw "Editor did not accept $text, got $($value.Current.Value)"
     }
-    Invoke-Control 'Edit path'
-    Set-NameField 'relative' 'Folder path'
-    Invoke-Control Go
-    Wait-Control 'Enter an absolute local folder path'
-    Invoke-Control 'Cancel edit'
-    Wait-Control $root
-    Invoke-Control 'Edit path'
-    Set-NameField $child 'Folder path'
-    Invoke-Control Go
-    Wait-Control $child
-    Invoke-Control Back
-    Wait-Control $root
-    Invoke-Control Forward
-    Wait-Control $child
-    Invoke-Control Back
-    Wait-Control '資料  /'
-    Invoke-Control 'New tab here'
-    Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
-    Wait-Control '資料  /'
-    Invoke-Control Back
-    Wait-Control "● 1 $([System.IO.Path]::GetFileName($root))"
-    Invoke-Control Forward
-    Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
-    Invoke-Control '資料  /'
-    Wait-Control $child
-    Invoke-Control Tabs
-    Wait-Control Pin
-    Invoke-Control Pin
-    Wait-Control '● ★ 1 資料'
-    Invoke-Control 'Close tab'
-    Wait-Control '資料  /'
-    Invoke-Control Tabs
-    Wait-Control Reopen
-    Invoke-Control Reopen
-    Wait-Control '● ★ 1 資料'
-    Wait-Control 'Select item1.txt'
-    Invoke-Control 'Close tab'
-    Wait-Control '資料  /'
+    if ($WorkspaceOnly) {
+        Invoke-Control 'Edit path'
+        Set-NameField 'relative' 'Folder path'
+        Invoke-Control Go
+        Wait-Control 'Enter an absolute local folder path'
+        Invoke-Control 'Cancel edit'
+        Wait-Control $root
+        Invoke-Control 'Edit path'
+        Set-NameField $child 'Folder path'
+        Invoke-Control Go
+        Wait-Control $child
+        Invoke-Control Back
+        Wait-Control $root
+        Invoke-Control Forward
+        Wait-Control $child
+        Invoke-Control Back
+        Wait-Control '資料  /'
+        Invoke-Control 'New tab here'
+        Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
+        Wait-Control '資料  /'
+        Invoke-Control Back
+        Wait-Control "● 1 $([System.IO.Path]::GetFileName($root))"
+        Invoke-Control Forward
+        Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
+        Invoke-Control '資料  /'
+        Wait-Control $child
+        Invoke-Control Tabs
+        Wait-Control Pin
+        Invoke-Control Pin
+        Wait-Control '● ★ 1 資料'
+        Invoke-Control 'Close tab'
+        Wait-Control '資料  /'
+        Invoke-Control Tabs
+        Wait-Control Reopen
+        Invoke-Control Reopen
+        Wait-Control '● ★ 1 資料'
+        Wait-Control 'Select item1.txt'
+        Invoke-Control 'Close tab'
+        Wait-Control '資料  /'
+        Invoke-Control Split
+        Wait-Control 'Left pane active'
+        Wait-Control 'Right 資料  /'
+        Invoke-Control 'Other pane'
+        Wait-Control 'Right item1.txt'
+        Wait-Control 'Left 資料  /'
+        $leftFile = Join-Path $root 'added-left.txt'
+        $rightFile = Join-Path $child 'added-right.txt'
+        [IO.File]::WriteAllText($leftFile, 'left')
+        [IO.File]::WriteAllText($rightFile, 'right')
+        Wait-Control 'Left added-left.txt'
+        Wait-Control 'Right added-right.txt'
+        Invoke-Control 'Select Right added-right.txt'
+        Wait-Control 'Right pane active'
+        Wait-Control 'Deselect Right added-right.txt'
+        Invoke-Control 'Focus Left pane'
+        Wait-Control 'Left pane active'
+        if (Find-Control 'Copy (1)') { throw 'Selection leaked between panes' }
+        Invoke-Control 'Focus Right pane'
+        Wait-Control 'Copy (1)'
+        Invoke-Control 'Close pane'
+        Wait-Control '資料  /'
+        Wait-Control 'Select added-left.txt'
+        [IO.File]::Delete($leftFile)
+        [IO.File]::Delete($rightFile)
+        Wait-Control '1 item'
+        Close-TestWindow
+        return
+    }
     . "$PSScriptRoot/archive_checks.ps1"
     Test-ArchiveViewer $root
     Invoke-Control Search

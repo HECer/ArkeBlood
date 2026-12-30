@@ -1,0 +1,93 @@
+namespace arke
+
+test "split view owns two independent locations and restores the active side" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.Fs.make_dir_all("/other/books")?
+        let s = browser("/library")
+        let root = read_pending(mut s)
+        finish_read(mut s, move root)
+        handle(mut s, .Toggle { index: 0, revision: s.pane.revision })
+        open_side(mut s, "/other")
+        let first = s.pane.id
+        let second = s.other.id
+        assert first != second && s.other.loading && s.pane.ready
+        focus_side(mut s, second)
+        let right = read_pending(mut s)
+        finish_read(mut s, move right)
+        assert s.pane.path == "/other" && s.transfer.selected.len() == 0
+        assert s.other.selected.contains("docs")
+        handle(mut s, .OpenRow { index: 0, revision: s.pane.revision })
+        let books = read_pending(mut s)
+        finish_read(mut s, move books)
+        assert s.pane.history.len() == 1 && s.other.history.is_empty()
+        handle(mut s, .Resize { percent: 90 })
+        assert s.divider == 75
+        tab_command(mut s, .Duplicate)
+        assert s.split && s.pane.right && s.divider == 75
+        assert s.pane.id != second && s.other.id != first
+        assert s.pane.history.len() == 1 && s.other.path == "/library"
+        tab_command(mut s, .Previous)
+        assert s.pane.id == second && s.other.id == first
+        assert s.pane.loading && s.other.loading
+        tab_command(mut s, .Close)
+        assert !s.split && !s.quit && s.pane.id == first && s.transfer.selected.contains("docs")
+        assert s.other.entries.is_empty() && s.other.index is .None
+    }
+}
+
+test "a stalled side cannot take both worker slots or change the survivor after close" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        open_side(mut s, "/library/docs")
+        let slots = ReadSlots {}
+        let requests = std.sync.Channel.new<ReadRequest>(2)
+        defer std.sync.Channel.release(move requests)
+        assert dispatch(mut s.pane, mut slots, true, requests)
+        let stalled = requests.recv()?
+        let path = s.pane.path.clone()
+        navigate(mut s, path, .Refresh)
+        assert dispatch(mut s.pane, mut slots, true, requests)
+        assert s.pane.queued is .Some(_) && slots.left == 1
+        assert dispatch(mut s.other, mut slots, true, requests)
+        let ready = requests.recv()?
+        assert ready.right && slots.right == 1
+        let token = std.sync.Atomic.new<u64>(ready.generation)
+        defer { let _ = std.sync.Atomic.into_inner(move token) }
+        let reply = read_folder(move ready, token)
+        route_read(mut s, move reply)
+        assert s.other.ready && s.pane.loading
+        let survivor = s.other.id
+        close_side(mut s, true)
+        route_read(mut s, ReadResult { request: move stalled, entries: .None })
+        assert s.pane.id == survivor && s.pane.ready && s.pane.status.is_empty()
+    }
+}
+
+test "watch failures and coalescing stay with their own pane and subscription" {
+    let a = Pane { path: "a", id: 1, ready: true }
+    let b = Pane { path: "b", id: 2, ready: true }
+    let left = Subscription { path: "a", pane: 1, id: 4 }
+    let right = Subscription { path: "b", pane: 2, id: 4 }
+    let paths = std.sync.Channel.new<WatchTarget>(1)
+    let one = std.sync.Channel.new<WatchBatch>(1)
+    let two = std.sync.Channel.new<WatchBatch>(1)
+    defer std.sync.Channel.release(move paths)
+    defer std.sync.Channel.release(move one)
+    defer std.sync.Channel.release(move two)
+    publish_changes(one, 4, ["a"])
+    publish_changes(two, 4, ["b"])
+    publish_changes(one, 4, ["c"])
+    publish_changes(two, 4, ["d"])
+    assert watch_pane(mut a, mut left, paths, one)
+    assert watch_pane(mut b, mut right, paths, two)
+    assert a.dirty && b.dirty && a.branches.is_empty() && b.branches.is_empty()
+    publish_batch(one, WatchBatch { id: 3, failed: true })
+    assert !watch_pane(mut a, mut left, paths, one) && a.watch_ready
+    publish_batch(two, WatchBatch { id: 4, failed: true })
+    assert !watch_pane(mut b, mut right, paths, two) && !b.watch_ready && a.watch_ready
+    paths.close()
+    one.close()
+    two.close()
+}

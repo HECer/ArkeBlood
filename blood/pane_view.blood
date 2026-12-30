@@ -1,0 +1,70 @@
+namespace arke
+
+fn draw_side(s: Browser, p: Pane, width: ui.Sizing, mut v: ui.View<Action>) {
+    let key = if p.right { "right" } else { "left" }
+    let side = if p.right { "Right" } else { "Left" }
+    let active = p.id == s.pane.id
+    let label = if active { "$side pane active" } else { "Focus $side pane" }
+    v.col(key, ui.Box { w: width, h: .Fill, gap: 5.0 }) { mut v =>
+        v.row("heading", ui.Box { gap: 6.0 }) { mut v =>
+            v.button("focus", label, .FocusSide { id: p.id })
+            if p.right {
+                let left = if active { s.other.id } else { s.pane.id }
+                v.on_key(.Tab, ui.Mods { shift: true }, .FocusSide { id: left })
+                v.on_key(.Tab, ui.Mods {}, .LeavePanes)
+            } else {
+                let right = if active { s.other.id } else { s.pane.id }
+                v.on_key(.Tab, ui.Mods {}, .FocusSide { id: right })
+            }
+            v.text("folder", p.path, ui.StyleId.none())
+        }
+        let count = p.entries.len()
+        let end = if count < p.first + PAGE_SIZE { count } else { p.first + PAGE_SIZE }
+        v.scroll("items${p.first}${p.path}", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
+            for i in p.first..end {
+                let item = p.entries[i]
+                let selected = if active { s.transfer.selected.contains(item.name) } else { p.selected.contains(item.name) }
+                v.row("entry$i", ui.Box { gap: 6.0 }) { mut v =>
+                    if !p.query.recursive && (item.kind == .Dir || item.kind == .File) {
+                        let pick = if selected { "Deselect" } else { "Select" }
+                        let toggle = if active { Action.Toggle { index: i, revision: p.revision } }
+                            else { Action.SideRow { id: p.id, index: i, revision: p.revision, select: true } }
+                        v.button("pick$i", "$pick $side ${item.name}", move toggle)
+                    }
+                    let open = if active { Action.OpenRow { index: i, revision: p.revision } }
+                        else { Action.SideRow { id: p.id, index: i, revision: p.revision, select: false } }
+                    let title = if item.kind == .Dir { "$side ${item.name}  /" } else { "$side ${item.name}" }
+                    v.button("item$i", title, move open)
+                    if active && item.kind == .Dir {
+                        v.button("other$i", "Other pane", .OtherFolder { index: i, revision: p.revision })
+                    }
+                    if active && item.kind == .File && !s.transfer.busy {
+                        v.button("peek$i", "Preview", .Peek { index: i, revision: p.revision })
+                        if item.key.ends_with(".zip") { v.button("zip$i", "ZIP", .BrowseZip { index: i, revision: p.revision }) }
+                    }
+                }
+            }
+        }
+        if !active { v.text("info", "$count items  ${p.status}", ui.StyleId.none()) }
+    }
+}
+
+fn draw_split(s: Browser, mut v: ui.View<Action>) {
+    let width = v.width()
+    let span = if width > 100.0 { width - 100.0 } else { 1.0 }
+    let left = ui.Sizing.Fixed { pt: span * s.divider.to_f32() / 100.0 }
+    v.row("panes", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
+        if s.pane.right { draw_side(s, s.other, left, mut v) } else { draw_side(s, s.pane, left, mut v) }
+        v.button_box("divider", "↔", .Fixed { pt: 42.0 }, .Fill, ui.StyleId.none(), .Resize { percent: 50 })
+        v.on_key(.Left, ui.Mods {}, .Resize { percent: s.divider - 5 })
+        v.on_key(.Right, ui.Mods {}, .Resize { percent: s.divider + 5 })
+        v.on_drag(|event| {
+            if event.kind == .Move {
+                let pos = if event.x > 40.0 { event.x - 40.0 } else { 0.0 }
+                return .Some(Action.Resize { percent: (100.0 * pos / span).to_u64() })
+            }
+            .None
+        })
+        if s.pane.right { draw_side(s, s.pane, .Fill, mut v) } else { draw_side(s, s.other, .Fill, mut v) }
+    }
+}

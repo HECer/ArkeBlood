@@ -87,7 +87,7 @@ fn apply_name(edit: NameEdit) -> str needs { std.sys.Fs, RenameWin } {
 fn edit_action(mut s: Browser, action: Action) {
     if s.editor.busy { return }
     match action {
-        .NewFolder => s.editor = Editor { open: true, draft: suggested_folder(s.entries) }
+        .NewFolder => s.editor = Editor { open: true, draft: suggested_folder(s.pane.entries) }
         .Rename => {
             if s.transfer.selected.len() != 1 { return }
             let name = s.transfer.selected.items_view()[0]
@@ -103,7 +103,7 @@ fn edit_action(mut s: Browser, action: Action) {
             if !s.editor.error.is_empty() { return }
             s.editor.busy = true
             s.editor.queued = .Some(NameEdit {
-                parent: s.path.clone(), original: s.editor.original.clone(), name: s.editor.draft.clone(),
+                parent: s.pane.path.clone(), original: s.editor.original.clone(), name: s.editor.draft.clone(),
             })
         }
         _ => {}
@@ -113,7 +113,7 @@ fn edit_action(mut s: Browser, action: Action) {
 fn draw_editor(s: Browser, mut v: ui.View<Action>) {
     let title = if s.editor.original.is_empty() { "New folder" } else { "Rename ${s.editor.original}" }
     v.text("editTitle", title, ui.StyleId.none())
-    v.text("editPath", s.path, ui.StyleId.none())
+    v.text("editPath", s.pane.path, ui.StyleId.none())
     if s.editor.busy {
         v.text("saving", "Saving…", ui.StyleId.none())
     } else {
@@ -148,9 +148,9 @@ fn process_name(mut s: Browser, edits: std.sync.Channel<NameEdit>, replies: std.
         }
         s.transfer.selected = Set.new<str>()
         let _ = s.transfer.selected.insert(s.editor.draft.clone())
-        s.status = s.editor.draft.clone()
+        s.pane.status = s.editor.draft.clone()
         s.editor = Editor {}
-        s.dirty = true
+        s.pane.dirty = true
     }
 }
 

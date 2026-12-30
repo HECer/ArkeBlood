@@ -99,8 +99,8 @@ fn bin_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<bo
 }
 
 fn queue_bin(mut s: Browser, op: Operation) {
-    if s.transfer.busy || !s.ready { return }
-    let job = TransferBatch { operation: op, names: [], source: s.path.clone(), destination: "", keep_both: false }
+    if s.transfer.busy || !s.pane.ready { return }
+    let job = TransferBatch { operation: op, names: [], source: s.pane.path.clone(), destination: "", keep_both: false }
     if op == .Restore {
         if s.transfer.bin.is_empty() { return }
         job.bin = s.transfer.bin[s.transfer.bin.len() - 1].entries.clone()
@@ -111,7 +111,7 @@ fn queue_bin(mut s: Browser, op: Operation) {
         s.transfer.confirm_names = []
         s.transfer.identities = []
     } else {
-        for entry in s.entries {
+        for entry in s.pane.entries {
             if s.transfer.selected.contains(entry.name) { job.names.push(entry.name.clone()) }
         }
         if job.names.is_empty() { return }
@@ -126,8 +126,8 @@ fn queue_bin(mut s: Browser, op: Operation) {
 
 test "recycle requires confirmation and a matching identity for every name" {
     let s = browser("home")
-    s.ready = true
-    s.loading = false
+    s.pane.ready = true
+    s.pane.loading = false
     s.transfer.confirm_names.push("data.txt")
     handle(mut s, .ConfirmRecycle)
     assert !s.transfer.busy
@@ -142,7 +142,7 @@ test "recycle requires confirmation and a matching identity for every name" {
 
 test "restore outside a recycle session submits no writes" {
     let s = browser("home")
-    s.ready = true
+    s.pane.ready = true
     handle(mut s, .RestoreBin)
     assert !s.transfer.busy
     assert s.transfer.job is .None

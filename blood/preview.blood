@@ -200,27 +200,27 @@ fn render_page(move result: Preview, data: Vec<u8>, encoding: Encoding, previous
 }
 
 fn queue_preview(mut s: Browser, path: str, offset: u64, hex: bool) {
-    if s.refreshing { s.dirty = true }
-    s.refreshing = false
+    if s.pane.refreshing { s.pane.dirty = true }
+    s.pane.refreshing = false
     s.preview_changed = false
-    s.loading = true
-    s.generation += 1
+    s.pane.loading = true
+    advance_read(mut s)
     s.preview = Preview { path: path.clone(), offset: offset, hex: hex }
-    s.queued = .Some(ReadRequest {
-        path: path.clone(), generation: s.generation, options: s.options,
+    s.pane.queued = .Some(ReadRequest {
+        path: path.clone(), generation: s.pane.generation, options: s.pane.options,
         action: .LoadPreview { offset: offset, hex: hex },
     })
 }
 
 fn preview_action(mut s: Browser, action: Action) {
     if action == .Back || action == .Cancel {
-        s.generation += 1
-        s.queued = .None
-        s.loading = false
+        advance_read(mut s)
+        s.pane.queued = .None
+        s.pane.loading = false
         s.preview = Preview {}
         return
     }
-    if s.loading { return }
+    if s.pane.loading { return }
     let path = s.preview.path.clone()
     let offset = s.preview.offset
     let hex = s.preview.hex
@@ -237,7 +237,7 @@ fn draw_preview(s: Browser, mut v: ui.View<Action>) {
     let p = s.preview
     v.row("previewControls", ui.Box { gap: 8.0 }) { mut v =>
         v.button("closePreview", "Close preview", .Back)
-        if s.loading {
+        if s.pane.loading {
             v.text("reading", "Reading file", ui.StyleId.none())
         } else {
             if s.bundle.path.is_empty() { v.button("reload", "Reload", .Refresh) }
@@ -248,7 +248,7 @@ fn draw_preview(s: Browser, mut v: ui.View<Action>) {
         }
     }
     v.text("previewPath", p.path, ui.StyleId.none())
-    if s.loading { return }
+    if s.pane.loading { return }
     if p.size > 0 {
         v.text("position", "Bytes ${p.start+1}–${p.end} of ${p.size}", ui.StyleId.none())
     }
@@ -258,7 +258,7 @@ fn draw_preview(s: Browser, mut v: ui.View<Action>) {
     } else {
         v.text("snapshot", "Read-only ZIP snapshot", ui.StyleId.none())
     }
-    v.scroll("preview${s.generation}", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+    v.scroll("preview${s.pane.generation}", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
         for i in 0..p.rows.len() {
             v.text("line$i", if p.rows[i].is_empty() { " " } else { p.rows[i] }, ui.StyleId.none())
         }

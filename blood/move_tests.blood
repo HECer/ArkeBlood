@@ -38,7 +38,7 @@ test "partial undo keeps conflicts separate from successful redo records" {
 
 test "cutting into the same folder never submits a job" {
     let s = browser("home")
-    s.loading = false
+    s.pane.loading = false
     s.transfer.cut = true
     s.transfer.source = "home"
     s.transfer.names.push("report")

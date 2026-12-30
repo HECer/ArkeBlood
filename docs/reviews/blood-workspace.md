@@ -17,3 +17,31 @@ verify code behavior. No runtime tests were part of the reviews.
   pane histories, pin protection, restored positions, split shortcuts,
   background opening and selection of arrivals. Test against the historical
   workspace cases. Keep persistence and additional providers on the parity list.
+
+## Windows validation
+
+The navigation and tabs changes through `f5d6fc86` passed a clean Blood
+build without Cargo or rustc on PATH, 57 native tests, NTFS extraction,
+CLI and startup checks and both private desktop workflows.
+
+The split view adds three native cases. They exercise independent histories
+and selection, duplicate and restore, late replies after closing a side,
+one outstanding read per side, coalescing both watcher channels and stale
+subscription failures. The stalled read test holds a request outside the
+worker and completes the other one first. It does not simulate a blocked
+kernel call. The private desktop fixture opens two real folders, creates
+a file in each, verifies both live updates and switches focus twice before
+closing the active side. The workspace and longer file operation workflows
+run in separate private windows with separate disposable directories.
+
+Local validation passed 60 native tests, NTFS extraction, startup, CLI
+listing and both workspace and regression workflows in release and delayed
+builds. The original combined UI driver exceeded five minutes. After
+separating the workflows, the outer 20-minute timer expired during the
+last delayed regression. That workflow passed separately with the same
+binary. The outer timer now accommodates all four bounded UI runs and
+the runner reports the last steps on failure.
+
+Outstanding verification includes keyboard and pointer traversal, a
+20-tab resource check, split overhead, transfer identity races, conflicts
+and shutdown while writing.

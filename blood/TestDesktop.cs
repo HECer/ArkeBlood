@@ -97,6 +97,7 @@ public static class ArkeTestDesktop {
             using var driver = Launch(name, shell, args + " -IsolatedDesktop " + name);
             if (!driver.WaitForExit(timeoutMs)) {
                 driver.Kill(true);
+                driver.WaitForExit(15000);
                 throw new TimeoutException("Desktop test exceeded its time limit");
             }
             return driver.ExitCode;

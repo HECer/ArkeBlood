@@ -14,7 +14,7 @@ test "selection follows names across refreshes and clears on navigation" {
         let s = browser("/library")
         let initial = read_pending(mut s)
         finish_read(mut s, move initial)
-        let revision = s.revision
+        let revision = s.pane.revision
         handle(mut s, .Toggle { index: 1, revision: revision })
         std.sys.write_text("/library/a", "before")?
         handle(mut s, .Changed)

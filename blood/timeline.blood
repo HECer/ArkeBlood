@@ -46,12 +46,12 @@ fn history_tab(mut s: Browser, forward: bool) -> bool {
     } else if edge.target != current.id || edge.target_location != current.location ||
         edge.source_location != s.tabs.items[index].location { return false }
     let target = s.tabs.items[index].pane
-    s.generation += 1
-    s.loading = true
-    s.refreshing = false
-    s.status = "Loading ${target.path}"
-    s.queued = .Some(ReadRequest {
-        generation: s.generation, path: target.path.clone(), query: target.query.clone(),
+    advance_read(mut s)
+    s.pane.loading = true
+    s.pane.refreshing = false
+    s.pane.status = "Loading ${target.path}"
+    s.pane.queued = .Some(ReadRequest {
+        generation: s.pane.generation, path: target.path.clone(), query: target.query.clone(),
         options: target.options, first: target.first, action: .Cross { id: id, forward: forward },
     })
     true

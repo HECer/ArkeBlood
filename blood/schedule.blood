@@ -1,0 +1,75 @@
+namespace arke
+
+struct Subscription {
+    pane: u64 = 0,
+    id: u64 = 0,
+    path: str = "",
+    recursive: bool = false,
+}
+
+// Each visible side has its own one-slot coalescing queue. Never let a
+// full queue or an interrupted attachment on one side hide the other.
+fn watch_pane(mut p: Pane, mut sub: Subscription, paths: std.sync.Channel<WatchTarget>,
+    changes: std.sync.Channel<WatchBatch>) -> bool {
+    if !p.ready && sub.pane != 0 && p.id != sub.pane {
+        if paths.try_send(WatchTarget { path: "", recursive: false, id: sub.id + 1 }) is .Ok(_) {
+            sub.id += 1
+            sub.pane = 0
+            sub.path = ""
+        }
+    }
+    if p.ready && (p.id != sub.pane || p.path != sub.path || sub.recursive != p.query.recursive) {
+        p.watch_ready = false
+        let target = WatchTarget { path: p.path.clone(), recursive: p.query.recursive, id: sub.id + 1 }
+        if paths.try_send(move target) is .Ok(_) {
+            sub.pane = p.id
+            sub.path = p.path.clone()
+            sub.recursive = p.query.recursive
+            sub.id += 1
+        }
+    }
+    let changed = false
+    while changes.try_recv() is .Ok(batch) {
+        if p.id != sub.pane || p.path != sub.path || batch.id != sub.id || sub.recursive != p.query.recursive { continue }
+        if batch.failed {
+            if p.watch_ready { p.dirty = true }
+            p.watch_ready = false
+            p.index = .None
+            p.branches.clear()
+        } else {
+            changed = true
+            if p.watch_ready && !p.dirty && !p.loading && sub.recursive {
+                p.branches = move batch.branches
+            } else {
+                p.branches.clear()
+            }
+            p.watch_ready = true
+            p.dirty = true
+            if p.branches.is_empty() { p.index = .None }
+        }
+    }
+    changed
+}
+
+fn refresh_dirty(mut s: Browser) {
+    if !s.pane.loading && s.pane.dirty {
+        s.pane.dirty = false
+        let path = s.pane.path.clone()
+        navigate(mut s, path, .Changed)
+        s.pane.branches.clear()
+    }
+}
+
+struct ReadSlots { left: u64 = 0, right: u64 = 0 }
+
+fn dispatch(mut p: Pane, mut slots: ReadSlots, split: bool, requests: std.sync.Channel<ReadRequest>) -> bool {
+    if slots.left + slots.right >= 2 { return true }
+    if split && (if p.right { slots.right } else { slots.left }) > 0 { return true }
+    if p.queued.take() is .Some(request) {
+        request.pane_id = p.id
+        request.right = p.right
+        if requests.try_send(move request) is .Err(_) { return false }
+        if p.right { slots.right += 1 } else { slots.left += 1 }
+    }
+    true
+}

@@ -38,38 +38,38 @@ test "extraction rejects Windows device aliases and invalid components" {
 
 test "ZIP confirmation and stop preserve the terminal reply and invalidate old actions" {
     let s = browser("C:/books")
-    s.queued = .None
-    s.loading = false
+    s.pane.queued = .None
+    s.pane.loading = false
     s.bundle = ZipView { version: 7, path: "C:/books/a.zip",
         page: ZipPage { extractable: true, files: 100 } }
-    let first = s.generation
+    let first = s.pane.generation
     handle(mut s, .AskExtract { serial: first })
     assert s.bundle.confirming
-    let old = s.generation
+    let old = s.pane.generation
     handle(mut s, .Dismiss)
     handle(mut s, .AskExtract { serial: first })
     assert !s.bundle.confirming
-    let next = s.generation
+    let next = s.pane.generation
     handle(mut s, .AskExtract { serial: next })
-    let approved = s.generation
+    let approved = s.pane.generation
     handle(mut s, .ConfirmExtract { serial: old, version: 7 })
     handle(mut s, .ConfirmExtract { serial: approved, version: 6 })
     assert s.bundle.confirming && s.bundle.queued is .None
     handle(mut s, .ConfirmExtract { serial: approved, version: 7 })
-    let running = s.generation
-    assert s.loading && s.bundle.extracting
+    let running = s.pane.generation
+    assert s.pane.loading && s.bundle.extracting
     if s.bundle.queued.take() is .Some(job) {
         assert job.op == .Extract && job.serial == running && job.version == 7
     } else { assert false }
     for action in [Action.CloseZip, .Cancel, .Back, .Refresh, .StopExtract, .StopExtract] {
         handle(mut s, action)
-        assert s.generation == running && s.bundle.extracting
+        assert s.pane.generation == running && s.bundle.extracting
     }
     assert s.bundle.stopping && s.bundle.queued is .None
     finish_zip(mut s, ZipReply { op: .Extract, serial: old, outcome: "obsolete" })
     assert s.bundle.extracting
     finish_zip(mut s, ZipReply { op: .Extract, serial: running, outcome: "done" })
-    assert s.dirty && !s.loading && !s.bundle.extracting && s.bundle.outcome == "done"
+    assert s.pane.dirty && !s.pane.loading && !s.bundle.extracting && s.bundle.outcome == "done"
     handle(mut s, .StopExtract)
     assert !s.bundle.stopping
 }

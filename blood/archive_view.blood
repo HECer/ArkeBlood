@@ -16,28 +16,28 @@ struct ZipView {
 }
 
 fn queue_zip(mut s: Browser, op: ZipOp, move trail: Vec<ZipPlace>, offset: u64, hex: bool) {
-    if s.refreshing { s.dirty = true }
-    s.refreshing = false
-    s.queued = .None
-    s.generation += 1
-    s.loading = op != .Close && op != .Release
+    if s.pane.refreshing { s.pane.dirty = true }
+    s.pane.refreshing = false
+    s.pane.queued = .None
+    advance_read(mut s)
+    s.pane.loading = op != .Close && op != .Release
     s.bundle.error = ""
     s.bundle.outcome = ""
-    s.bundle.queued = .Some(ZipJob { serial: s.generation, version: s.bundle.version,
+    s.bundle.queued = .Some(ZipJob { serial: s.pane.generation, version: s.bundle.version,
         op: op.clone(), path: s.bundle.path.clone(), trail: move trail, member: s.bundle.member,
         offset: offset, hex: hex })
 }
 
 fn finish_zip(mut s: Browser, move reply: ZipReply) {
-    if reply.serial != s.generation || reply.op == .Close || reply.op == .Release { return }
-    s.loading = false
+    if reply.serial != s.pane.generation || reply.op == .Close || reply.op == .Release { return }
+    s.pane.loading = false
     if reply.op == .Extract {
         s.bundle.extracting = false
         s.bundle.stopping = false
         s.bundle.outcome = move reply.outcome
-        s.dirty = true
-        s.branches.clear()
-        s.index = .None
+        s.pane.dirty = true
+        s.pane.branches.clear()
+        s.pane.index = .None
         return
     }
     if !reply.error.is_empty() {
@@ -68,9 +68,9 @@ fn archive_action(mut s: Browser, action: Action) {
     if s.bundle.confirming {
         if action == .Dismiss || action == .Back || action == .Cancel {
             s.bundle.confirming = false
-            s.generation += 1
+            advance_read(mut s)
         } else if action is .ConfirmExtract { serial, version } {
-            if serial != s.generation || version != s.bundle.version { return }
+            if serial != s.pane.generation || version != s.bundle.version { return }
             s.bundle.confirming = false
             s.bundle.extracting = true
             s.bundle.done = 0
@@ -85,7 +85,7 @@ fn archive_action(mut s: Browser, action: Action) {
         else { queue_zip(mut s, .Release, [], 0, false) }
         return
     }
-    if s.loading || action == .Poll { return }
+    if s.pane.loading || action == .Poll { return }
     if !s.preview.path.is_empty() {
         let offset = s.preview.offset
         let hex = s.preview.hex
@@ -98,9 +98,9 @@ fn archive_action(mut s: Browser, action: Action) {
         return
     }
     if action is .AskExtract { serial } {
-        if serial == s.generation && s.bundle.version != 0 && s.bundle.page.extractable {
+        if serial == s.pane.generation && s.bundle.version != 0 && s.bundle.page.extractable {
             s.bundle.confirming = true
-            s.generation += 1
+            advance_read(mut s)
         }
         return
     }
@@ -115,7 +115,7 @@ fn archive_action(mut s: Browser, action: Action) {
     if trail.is_empty() { return }
     let last = trail.len()-1
     if action is .ZipChoose { index, serial } {
-        if serial != s.generation || index >= s.bundle.page.rows.len() { return }
+        if serial != s.pane.generation || index >= s.bundle.page.rows.len() { return }
         let row = s.bundle.page.rows[index]
         if row.folder {
             trail.push(ZipPlace { id: row.id, name: row.name.clone() })
@@ -148,38 +148,38 @@ fn draw_archive(s: Browser, mut v: ui.View<Action>) {
             v.text("partial", "Stopping keeps completed files and folders.", ui.StyleId.none())
             v.row("confirmZip", ui.Box { gap: 8.0 }) { mut v =>
                 v.button("dismiss", "Cancel", .Dismiss)
-                v.button("confirm", "Extract snapshot", .ConfirmExtract { serial: s.generation, version: a.version })
+                v.button("confirm", "Extract snapshot", .ConfirmExtract { serial: s.pane.generation, version: a.version })
             }
         }
         return
     }
     v.row("zipControls", ui.Box { gap: 8.0 }) { mut v =>
         v.button("zipClose", "Close ZIP", .CloseZip)
-        if s.loading { v.button("zipCancel", "Cancel", .Cancel) }
+        if s.pane.loading { v.button("zipCancel", "Cancel", .Cancel) }
         else {
             v.button("zipBack", "Back", .Back)
             v.button("zipUp", "Up", .Up)
             v.button("zipRefresh", "Refresh ZIP", .Refresh)
-            if a.page.extractable { v.button("extract", "Extract all", .AskExtract { serial: s.generation }) }
+            if a.page.extractable { v.button("extract", "Extract all", .AskExtract { serial: s.pane.generation }) }
         }
     }
     let location = a.path.clone()
     for part in a.page.trail { location.push("/"); location.push(part.name) }
     v.text("zipPath", location, ui.StyleId.none())
     if !a.outcome.is_empty() { v.text("result", a.outcome, ui.StyleId.none()) }
-    if !s.loading && a.version != 0 && !a.page.extractable {
+    if !s.pane.loading && a.version != 0 && !a.page.extractable {
         v.text("readonly", "Browse only. Extraction requires a verified local NTFS folder and readable download zone.", ui.StyleId.none())
     }
     if !a.error.is_empty() { v.text("zipError", a.error, ui.StyleId.none()) }
     if a.stale { v.text("zipStale", "Snapshot may be outdated. Refresh ZIP to reload.", ui.StyleId.none()) }
-    if s.loading || a.page.trail.is_empty() { return }
+    if s.pane.loading || a.page.trail.is_empty() { return }
     let first = a.page.trail[a.page.trail.len()-1].first
-    v.scroll("zipList${s.generation}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+    v.scroll("zipList${s.pane.generation}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
         for i in 0..a.page.rows.len() {
             let item = a.page.rows[i]
             v.row("zipRow$i", ui.Box { gap: 12.0 }) { mut v =>
                 let title = if item.folder { "${item.name}  /" } else { "View ${item.name}" }
-                v.button("zipItem$i", title, .ZipChoose { index: i, serial: s.generation })
+                v.button("zipItem$i", title, .ZipChoose { index: i, serial: s.pane.generation })
                 if !item.folder { v.text("zipSize$i", "${item.size} bytes", ui.StyleId.none()) }
             }
         }

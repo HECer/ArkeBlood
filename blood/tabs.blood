@@ -1,7 +1,9 @@
 namespace arke
 
-// Only the active pane owns a listing, search index and watcher.
+// Inactive tabs retain locations and selection, never listings or indexes.
 struct SavedPane {
+    id: u64 = 0,
+    right: bool = false,
     path: str = "",
     query: SearchSpec = SearchSpec {},
     first: u64 = 0,
@@ -14,6 +16,9 @@ struct SavedPane {
 }
 
 struct Tab {
+    second: Option<SavedPane> = .None,
+    other_location: u64 = 0,
+    divider: u64 = 50,
     location: u64 = 0,
     id: u64 = 1,
     pinned: bool = false,
@@ -73,6 +78,11 @@ fn insert_tab(mut t: Tabs, move tab: Tab, at: u64) {
         else if at > end { end } else { at }
     t.serial += 1
     tab.id = t.serial
+    tab.pane.id = 0
+    if tab.second.take() is .Some(side) {
+        side.id = 0
+        tab.second = .Some(move side)
+    }
     t.items.push(move tab)
     t.active = end
     shift_tab(mut t, position)
@@ -90,41 +100,40 @@ fn forget_tab(mut t: Tabs, at: u64) {
 }
 
 fn save_active(mut s: Browser) {
-    let pane = SavedPane {
-        path: s.path.clone(), query: s.query.clone(), first: s.first,
-        draft: s.draft.clone(), search_open: s.search_open, options: s.options,
-        history: s.history.clone(), forward: s.forward.clone(), selected: s.transfer.selected.clone(),
-    }
-    s.tabs.items[s.tabs.active].pane = move pane
+    let i = s.tabs.active
+    s.tabs.items[i].pane = save_pane(s.pane, s.transfer.selected)
+    s.tabs.items[i].second = if s.split { .Some(save_pane(s.other, s.other.selected)) } else { .None }
+    s.tabs.items[i].other_location = s.other_location
+    s.tabs.items[i].divider = s.divider
 }
 
 fn restore_active(mut s: Browser) {
-    let pane = s.tabs.items[s.tabs.active].pane.clone()
-    s.tabs.items[s.tabs.active].pane = SavedPane {}
-    s.revision += 1
-    s.path = move pane.path
-    s.history = move pane.history
-    s.forward = move pane.forward
-    s.options = pane.options
-    s.query = move pane.query
-    s.search_open = pane.search_open
-    s.draft = move pane.draft
-    s.first = pane.first
-    s.transfer.selected = move pane.selected
-    s.editing_path = false
-    s.watch_ready = false
-    s.dirty = false
-    s.branches.clear()
-    s.ready = false
-    s.entries.clear()
-    s.details.clear()
-    s.notice = ""
+    let i = s.tabs.active
+    let pane = std.mem.replace(mut s.tabs.items[i].pane, SavedPane {})
+    let second = s.tabs.items[i].second.take()
+    s.divider = s.tabs.items[i].divider
+    s.other_location = s.tabs.items[i].other_location
+    s.other = Pane {}
+    s.split = false
+    let active = live_pane(mut s, move pane)
+    s.pane = move active
+    s.transfer.selected = std.mem.replace(mut s.pane.selected, Set.new<str>())
+    advance_view(mut s)
+    if move second is .Some(saved) {
+        let other = live_pane(mut s, move saved)
+        s.other = move other
+        s.split = true
+        exchange_panes(mut s)
+        let path = s.pane.path.clone()
+        navigate(mut s, path, .Refresh)
+        exchange_panes(mut s)
+    }
     reveal_tab(mut s.tabs)
 }
 
 fn read_active(mut s: Browser) {
     restore_active(mut s)
-    let path = s.path.clone()
+    let path = s.pane.path.clone()
     navigate(mut s, path, .Refresh)
 }
 
@@ -142,7 +151,10 @@ fn new_tab(mut s: Browser, path: str, duplicate: bool) {
     save_active(mut s)
     let pane = if duplicate { s.tabs.items[s.tabs.active].pane.clone() } else { SavedPane { path: path.clone() } }
     let at = s.tabs.active + 1
-    insert_tab(mut s.tabs, Tab { pane: move pane }, at)
+    let copy = if duplicate { s.tabs.items[s.tabs.active].clone() } else { Tab {} }
+    copy.pinned = false
+    copy.pane = move pane
+    insert_tab(mut s.tabs, move copy, at)
     switched(mut s.tabs, from)
     read_active(mut s)
 }
@@ -163,7 +175,7 @@ fn tab_command(mut s: Browser, cmd: TabCommand) {
         .Scope => s.tabs.local_only = !s.tabs.local_only
         .Menu => {}
         .New | .Duplicate => {
-            let path = s.path.clone()
+            let path = s.pane.path.clone()
             new_tab(mut s, path, cmd == .Duplicate)
         }
         .TogglePin => toggle_pin(mut s.tabs)
@@ -180,8 +192,9 @@ fn tab_command(mut s: Browser, cmd: TabCommand) {
         .Earlier => if s.tabs.start > 0 { s.tabs.start -= 1 }
         .Later => if s.tabs.start + 4 < n { s.tabs.start += 1 }
         .Close | .CloseOthers => {
-            if s.transfer.busy { s.status = "Wait for the transfer or stop it first"; return }
+            if s.transfer.busy { s.pane.status = "Wait for the transfer or stop it first"; return }
             if cmd == .Close {
+                if s.split { close_side(mut s, true); return }
                 if n == 1 { s.quit = true; return }
                 save_active(mut s)
                 forget_tab(mut s.tabs, at)
@@ -211,7 +224,7 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
     let ctrl = ui.Mods { cmd: true }
     let shift = ui.Mods { cmd: true, shift: true }
     v.key(.Char { ch: 116 }, ctrl, .Chooser)
-    if !s.editing_path && !s.search_open { v.key(.Enter, ctrl, .PickFolders) }
+    if !s.pane.editing_path && !s.pane.search_open { v.key(.Enter, ctrl, .PickFolders) }
     v.key(.Tab, ctrl, .Tab { cmd: .Next })
     v.key(.Tab, shift, .Tab { cmd: .Previous })
     v.key(.PageDown, ctrl, .Tab { cmd: .Next })
@@ -228,15 +241,16 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
         for i in t.start..t.items.len() {
             if i >= t.start + 4 { break }
             let tab = t.items[i]
-            let path = if i == t.active { s.path.clone() } else { tab.pane.path.clone() }
+            let path = if i == t.active { s.pane.path.clone() } else { tab.pane.path.clone() }
             let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
             let pin = if tab.pinned { "★ " } else { "" }
             let active = if i == t.active { "● " } else { "" }
             v.button("tab${tab.id}", "$active$pin${i+1} $name", .Tab { cmd: .Select { id: tab.id } })
         }
         if t.start + 4 < t.items.len() { v.button("later", "Later", .Tab { cmd: .Later }) }
+        v.button("split", if s.split { "Unsplit" } else { "Split" }, .Split)
         v.button("newTab", "New tab here", .Tab { cmd: .New })
-        v.button("closeTab", "Close tab", .Tab { cmd: .Close })
+        v.button("closeTab", if s.split { "Close pane" } else { "Close tab" }, .Tab { cmd: .Close })
     }
     if s.tab_menu {
         v.row("tabMenu", ui.Box { gap: 5.0 }) { mut v =>
@@ -257,20 +271,20 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
 
 fn remember_path(mut s: Browser) {
     for i in 0..s.recent.len() {
-        if s.recent[i] == s.path { let _ = s.recent.remove(i) ?? ""; break }
+        if s.recent[i] == s.pane.path { let _ = s.recent.remove(i) ?? ""; break }
     }
     if s.recent.len() >= 20 { let _ = s.recent.remove(0) ?? "" }
-    s.recent.push(s.path.clone())
+    s.recent.push(s.pane.path.clone())
 }
 
 fn choose_folder(mut s: Browser, path: str) {
     let flavor = std.path.host_flavor()
-    if !local_address(path, flavor) { s.status = "Enter an absolute local folder path"; return }
+    if !local_address(path, flavor) { s.pane.status = "Enter an absolute local folder path"; return }
     let target = std.path.normalize_in(flavor, path)
     s.chooser = false
     s.tab_menu = false
-    s.status = ""
-    if s.path == target { return }
+    s.pane.status = ""
+    if s.pane.path == target { return }
     for i in 0..s.tabs.items.len() {
         if s.tabs.items[i].pane.path == target { activate_tab(mut s, i); return }
     }
@@ -280,30 +294,32 @@ fn choose_folder(mut s: Browser, path: str) {
 fn open_selected(mut s: Browser) {
     let paths = Vec.new<str>()
     let count: u64 = 0
-    for item in s.entries {
+    for item in s.pane.entries {
         if item.kind == .Dir && s.transfer.selected.contains(item.name) {
             count += 1
-            if count <= 8 { paths.push(child_path(s.path, item.name)) }
+            if count <= 8 { paths.push(child_path(s.pane.path, item.name)) }
         }
     }
     s.tab_menu = false
-    if paths.is_empty() { s.status = "Select folders first"; return }
+    if paths.is_empty() { s.pane.status = "Select folders first"; return }
     for path in paths { new_tab(mut s, path, false) }
     if count > 8 { s.excess = count - 8 }
 }
 
 fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
-    v.field("choosePath", "Go to folder", s.address, ui.FieldSpec {}, |move value| { Action.PathInput { text: move value } })
+    v.field("choosePath", "Go to folder", s.pane.address, ui.FieldSpec {}, |move value| { Action.PathInput { text: move value } })
     v.on_key(.Enter, ui.Mods {}, .Visit)
+    v.on_key(.Enter, ui.Mods { shift: true }, .ChooseSplit)
     v.key(.Escape, ui.Mods {}, .EscapePath)
     v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
         v.button("chooseFolder", "Open folder", .Visit)
+        v.button("chooseSplit", "Open in split", .ChooseSplit)
         v.button("cancelFolder", "Cancel", .EscapePath)
-        v.text("choiceStatus", s.status, ui.StyleId.none())
+        v.text("choiceStatus", s.pane.status, ui.StyleId.none())
     }
     v.scroll("places", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
         for i in 0..s.tabs.items.len() {
-            let path = if i == s.tabs.active { s.path.clone() } else { s.tabs.items[i].pane.path.clone() }
+            let path = if i == s.tabs.active { s.pane.path.clone() } else { s.tabs.items[i].pane.path.clone() }
             v.button("open$i", "Tab ${i+1}  $path", .FolderChoice { path: path.clone() })
         }
         for i in 0..s.recent.len() {

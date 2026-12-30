@@ -1,0 +1,105 @@
+namespace arke
+
+// Window-wide counters avoid reusing a revision or a cancellation token
+// when a pane is swapped, closed, restored, or assigned to another worker.
+fn advance_read(mut s: Browser) {
+    s.sequence += 1
+    s.pane.generation = s.sequence
+}
+
+fn advance_view(mut s: Browser) {
+    s.view_sequence += 1
+    s.pane.revision = s.view_sequence
+}
+
+fn exchange_panes(mut s: Browser) {
+    std.mem.swap(mut s.pane.selected, mut s.transfer.selected)
+    std.mem.swap(mut s.pane, mut s.other)
+    std.mem.swap(mut s.pane.selected, mut s.transfer.selected)
+    let i = s.tabs.active
+    let location = s.tabs.items[i].location
+    s.tabs.items[i].location = s.other_location
+    s.other_location = location
+}
+
+fn save_pane(p: Pane, selected: Set<str>) -> SavedPane {
+    SavedPane {
+        path: p.path.clone(), query: p.query.clone(), first: p.first,
+        draft: p.draft.clone(), search_open: p.search_open, options: p.options,
+        history: p.history.clone(), forward: p.forward.clone(), selected: selected.clone(),
+        id: p.id, right: p.right,
+    }
+}
+
+fn live_pane(mut s: Browser, move saved: SavedPane) -> Pane {
+    if saved.id == 0 { s.serial += 1; saved.id = s.serial }
+    Pane {
+        id: saved.id, right: saved.right, path: move saved.path, query: move saved.query,
+        first: saved.first, draft: move saved.draft, search_open: saved.search_open,
+        options: saved.options, history: move saved.history, forward: move saved.forward,
+        selected: move saved.selected,
+    }
+}
+
+fn open_side(mut s: Browser, path: str) {
+    if s.split { return }
+    s.serial += 1
+    s.other = Pane { id: s.serial, right: true, path: path.clone(), options: s.pane.options }
+    s.other_location = 0
+    s.split = true
+    s.divider = 50
+    exchange_panes(mut s)
+    navigate(mut s, path, .Refresh)
+    exchange_panes(mut s)
+}
+
+fn close_side(mut s: Browser, active: bool) {
+    if !s.split || s.transfer.busy { return }
+    if active { exchange_panes(mut s) }
+    s.other = Pane {}
+    s.other_location = 0
+    s.split = false
+    s.pane.right = false
+    // A surviving right-side read must move to the remaining cancellation channel.
+    if s.pane.loading {
+        let path = s.pane.path.clone()
+        navigate(mut s, path, .Refresh)
+    }
+}
+
+fn focus_side(mut s: Browser, id: u64) {
+    if !s.split || id != s.other.id { return }
+    if s.pane.queued is .Some(request) {
+        if request.action is .Cross { .. } { handle(mut s, .Cancel) }
+    }
+    exchange_panes(mut s)
+}
+
+fn open_other(mut s: Browser, path: str) {
+    if !s.split { open_side(mut s, path); return }
+    if s.tabs.items[s.tabs.active].pinned && path != s.other.path {
+        new_tab(mut s, path, false)
+        return
+    }
+    exchange_panes(mut s)
+    navigate(mut s, path, .Visit)
+    exchange_panes(mut s)
+}
+
+fn route_read(mut s: Browser, move reply: ReadResult) {
+    if reply.request.pane_id == s.pane.id {
+        finish_read(mut s, move reply)
+    } else if s.split && reply.request.pane_id == s.other.id {
+        // A window history action loses authority when its pane loses focus.
+        if reply.request.action is .Cross { .. } {
+            if s.other.generation == reply.request.generation {
+                s.other.loading = false
+                s.other.status = ""
+            }
+            return
+        }
+        exchange_panes(mut s)
+        finish_read(mut s, move reply)
+        exchange_panes(mut s)
+    }
+}

@@ -106,21 +106,21 @@ test "preview dismiss cancels stale replies without changing the listing or sele
         let s = browser("/library")
         let initial = read_pending(mut s)
         finish_read(mut s, move initial)
-        let rev = s.revision
+        let rev = s.pane.revision
         handle(mut s, .Toggle { index: 0, revision: rev })
         handle(mut s, .Peek { index: 0, revision: 0 })
-        assert !s.loading
+        assert !s.pane.loading
         handle(mut s, .Peek { index: 0, revision: rev })
         let late = read_pending(mut s)
         handle(mut s, .Back)
         finish_read(mut s, move late)
         assert s.preview.path.is_empty() && s.transfer.selected.contains("a.txt")
-        assert s.history.is_empty() && s.entries.len() == 1
+        assert s.pane.history.is_empty() && s.pane.entries.len() == 1
         queue_preview(mut s, "/library/missing", 0, false)
         let missing = read_pending(mut s)
         finish_read(mut s, move missing)
         assert s.preview.format == "Preview unavailable"
         handle(mut s, .Back)
-        assert s.preview.path.is_empty() && !s.loading
+        assert s.preview.path.is_empty() && !s.pane.loading
     }
 }
