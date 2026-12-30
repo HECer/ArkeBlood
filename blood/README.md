@@ -1,7 +1,15 @@
-# Arke filename utilities in Blood
+# Arke desktop migration in Blood
 
-This package implements the Explorer-style wildcard matcher and the fallback
-natural comparator from arke-core. The desktop explorer still runs on Rust.
+The default entry opens a native desktop browser. Run `./explorer.exe` for the
+home folder or pass an absolute directory path. Choose a directory to enter it.
+Back, Up, Refresh and Show hidden operate on the current view. Selecting a file
+displays its path. File launching and editing are still pending.
+
+The browser displays up to 100 entries per page. It reads and sorts the entire
+folder synchronously, so a slow folder can block interaction. See
+[MIGRATION.md](MIGRATION.md) for the remaining work.
+
+## Filename utilities
 Run `arke.exe --list DIRECTORY [PATTERN]` to list one folder with directories first.
 This mode marks directory names with a trailing slash, skips OS-hidden entries,
 and uses simple Unicode lowercase keys for natural ordering. Dot names are
@@ -17,13 +25,18 @@ locale-specific sort keys are outside this package.
 ## Reproduce on Windows x64
 
 Run from this directory in a Visual Studio x64 developer shell with Blood
-0.0.26, Clang 20.1.8, the Windows SDK, Rust 1.100.0 and Python 3.12 on PATH.
+0.0.26, Clang 20.1.8, the Windows SDK, and Python 3.12 on PATH.
+Only the comparison steps starting with rustc need Rust 1.100.0.
 
 ```powershell
+blood pkg fetch
 blood check
 blood test --engine vm -k "Explorer fallback order"
 blood test
-blood build --release -o arke.exe
+blood build --release -o explorer.exe
+# Use PowerShell 7.4+ in an interactive Windows desktop session.
+./test_desktop.ps1
+blood build arke.main --release -o arke.exe
 "*.png", "file10.PNG", "file2.png", "readme" | ./arke.exe --sort
 rustc --test ../crates/core/src/wildcard.rs -o tests.exe
 ./tests.exe
