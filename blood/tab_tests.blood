@@ -1,0 +1,61 @@
+namespace arke
+
+test "switching tabs restores only current names and rejects late reads and stale row actions" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.Fs.make_dir_all("/other")?
+        let s = browser("/library")
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        handle(mut s, .Toggle { index: 0, revision: 1 })
+        handle(mut s, .Copy)
+        handle(mut s, .Refresh)
+        let late = read_pending(mut s)
+        new_tab(mut s, "/other", false)
+        finish_read(mut s, move late)
+        assert s.loading && s.path == "/other" && s.entries.is_empty()
+        assert s.transfer.selected.len() == 0 && s.transfer.names.len() == 1
+        let other = read_pending(mut s)
+        finish_read(mut s, move other)
+        handle(mut s, .Tab { cmd: .Next })
+        let again = read_pending(mut s)
+        finish_read(mut s, move again)
+        assert s.path == "/library" && s.transfer.selected.contains("docs")
+        handle(mut s, .OpenRow { index: 0, revision: 1 })
+        assert !s.loading
+        handle(mut s, .Tab { cmd: .Previous })
+        assert s.path == "/other"
+    }
+}
+
+test "tab groups preserve pinned order, reopen position and never reuse ids" {
+    let s = browser("/library")
+    new_tab(mut s, "/a", false)
+    new_tab(mut s, "/b", false)
+    tab_command(mut s, .TogglePin)
+    assert s.tabs.active == 0 && s.tabs.items[0].id == 3
+    tab_command(mut s, .Right)
+    assert s.tabs.active == 0
+    tab_command(mut s, .Duplicate)
+    assert s.tabs.active == 1 && !s.tabs.items[1].pinned
+    tab_command(mut s, .Right)
+    assert s.tabs.active == 2
+    tab_command(mut s, .CloseOthers)
+    assert s.tabs.items.len() == 2 && s.tabs.items[0].pinned
+    tab_command(mut s, .Number { index: 0 })
+    tab_command(mut s, .Close)
+    tab_command(mut s, .Reopen)
+    assert s.tabs.active == 0 && s.tabs.items[0].id == 5 && s.tabs.items[0].pinned
+    navigate(mut s, "/new", .Up)
+    assert s.tabs.items.len() == 3 && s.tabs.items[0].pane.path == "/b"
+    for i in 0..25 {
+        new_tab(mut s, "/folder$i", false)
+        tab_command(mut s, .Close)
+    }
+    assert s.tabs.closed.len() == 20
+    tab_command(mut s, .Reopen)
+    assert s.path == "/folder24"
+    s.transfer.busy = true
+    tab_command(mut s, .Close)
+    assert s.path == "/folder24" && !s.quit
+}

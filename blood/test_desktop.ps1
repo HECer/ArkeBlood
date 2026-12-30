@@ -157,6 +157,24 @@ public static class ArkeInput {
     Wait-Control $child
     Invoke-Control Back
     Wait-Control '資料  /'
+    Invoke-Control 'New tab here'
+    Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
+    Wait-Control '資料  /'
+    Invoke-Control '資料  /'
+    Wait-Control $child
+    Invoke-Control Tabs
+    Wait-Control Pin
+    Invoke-Control Pin
+    Wait-Control '● ★ 1 資料'
+    Invoke-Control 'Close tab'
+    Wait-Control '資料  /'
+    Invoke-Control Tabs
+    Wait-Control Reopen
+    Invoke-Control Reopen
+    Wait-Control '● ★ 1 資料'
+    Wait-Control 'Select item1.txt'
+    Invoke-Control 'Close tab'
+    Wait-Control '資料  /'
     . "$PSScriptRoot/archive_checks.ps1"
     Test-ArchiveViewer $root
     Invoke-Control Search

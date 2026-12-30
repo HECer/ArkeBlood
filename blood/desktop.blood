@@ -2,6 +2,8 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Chooser, FolderChoice { path: str }, PickFolders,
+    Tab { cmd: TabCommand },
     Forward, EditPath, PathInput { text: str }, Visit, EscapePath, Recover,
     OpenRow { index: u64, revision: u64 },
     AskExtract { serial: u64 }, ConfirmExtract { serial: u64, version: u64 }, StopExtract,
@@ -13,6 +15,12 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    tabs: Tabs = Tabs {},
+    tab_menu: bool = false,
+    chooser: bool = false,
+    recent: Vec<str> = [],
+    excess: u64 = 0,
+    quit: bool = false,
     bundle: ZipView = ZipView {},
     preview_changed: bool = false,
     preview: Preview = Preview {},
@@ -72,6 +80,10 @@ fn browser(path: str) -> Browser {
 }
 
 fn navigate(mut s: Browser, path: str, action: Action) {
+    if s.tabs.items[s.tabs.active].pinned && path != s.path && action != .Recover {
+        new_tab(mut s, path, false)
+        return
+    }
     let already_loading = s.loading
     let incremental = action == .Changed && !s.branches.is_empty() && s.watch_ready && s.query.recursive
     if (action == .Changed && !incremental) || action == .Refresh { s.index = .None }
@@ -217,11 +229,16 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.revision += 1
         s.ready = true
         s.path = result.request.path.clone()
+        if result.request.action != .Changed { remember_path(mut s) }
         s.entries = move entries
         s.options = result.request.options
         s.first = page_start(result.request.first, s.entries.len())
         s.details = move result.details
         if result.request.action != .Changed && result.request.action != .Recover { s.status = "" }
+        if s.excess > 0 {
+            s.status = "Opened eight tabs. Skipped ${s.excess} folders"
+            s.excess = 0
+        }
     } else {
         let action = result.request.action
         if result.missing && !s.transfer.busy && !s.editor.open && !s.transfer.confirming &&
@@ -268,6 +285,31 @@ fn handle(mut s: Browser, action: Action) {
     if !s.preview.path.is_empty() {
         preview_action(mut s, action)
         return
+    }
+    if s.chooser {
+        if action == .EscapePath { s.chooser = false; s.status = ""; return }
+        if action is .PathInput { text } { s.address = text.clone(); return }
+        if action is .FolderChoice { path } { choose_folder(mut s, path); return }
+        if action == .Visit {
+            let target = s.address.trim().clone()
+            choose_folder(mut s, target)
+        }
+        if action != .Changed { return }
+    }
+    if action == .Chooser && !s.transfer.busy {
+        s.chooser = true
+        s.editing_path = false
+        s.address = ""
+        s.status = ""
+        return
+    }
+    if action is .Tab { cmd } { tab_command(mut s, cmd); return }
+    if action == .PickFolders && s.ready && !s.loading { open_selected(mut s); return }
+    if !s.ready && s.tabs.serial > 1 {
+        match action {
+            .Cancel | .Refresh | .EditPath | .EscapePath | .PathInput { .. } | .Visit | .StopTransfer | .Poll | .Up => {}
+            _ => return
+        }
     }
     if action is .OpenRow { index, revision } {
         if revision == s.revision && (!s.loading || s.refreshing) {
@@ -427,6 +469,8 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             draw_editor(s, mut v)
             return
         }
+        if s.chooser { draw_chooser(s, mut v); return }
+        draw_tabs(s, mut v)
         v.key(.Char { ch: 108 }, ui.Mods { cmd: true }, .EditPath)
         v.key(.Char { ch: 100 }, ui.Mods { opt: true }, .EditPath)
         v.key(.Left, ui.Mods { opt: true }, .Back)
@@ -606,6 +650,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     defer current.store(0, .Release)
     let watching = ""
     let recursive = false
+    let watched_tab: u64 = 0
     let subscription: u64 = 0
     let active: u64 = 0
     let archive_busy = false
@@ -623,16 +668,19 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             process_transfer(mut s, jobs, reports, stop)
             if !s.transfer.busy { runner.invalidate_all() }
         }
-        if s.ready && (s.path != watching || recursive != s.query.recursive) {
+        let tab_id = s.tabs.items[s.tabs.active].id
+        if s.ready && (tab_id != watched_tab || s.path != watching || recursive != s.query.recursive) {
             s.watch_ready = false
             let target = WatchTarget { path: s.path.clone(), recursive: s.query.recursive, id: subscription + 1 }
             if paths.try_send(move target) is .Ok(_) {
+                watched_tab = tab_id
                 watching = s.path.clone()
                 recursive = s.query.recursive
                 subscription += 1
             }
         }
         while changes.try_recv() is .Ok(batch) {
+            if tab_id != watched_tab || s.path != watching { continue }
             if batch.id == 0 {
                 s.watch_ready = false
                 s.index = .None
@@ -698,6 +746,10 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             |_id, state, mut v| { draw_browser(state, mut v) },
             |mut state, move msg, mut cmds| {
                 handle(mut state, msg)
+                if state.quit { cmds.quit() }
+                if msg == .Chooser && state.chooser {
+                    cmds.focus(ui.Id.root().child("root").child("choosePath"))
+                }
                 if msg == .EditPath && state.editing_path {
                     cmds.focus(ui.Id.root().child("root").child("address").child("addressInput"))
                 }
