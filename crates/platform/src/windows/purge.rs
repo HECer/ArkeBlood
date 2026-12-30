@@ -657,9 +657,13 @@ mod tests {
             r"E:\$RECYCLE.BIN\$RABC\$RDEF.txt"
         )));
         assert!(!super::bin_entry(Path::new(r"E:\Data\$RABC.txt")));
-        assert!(super::volume_gone(Path::new(
-            r"Q:\$RECYCLE.BIN\$RU1O20G.txt"
-        )));
+        let sandbox = Sandbox::new("gone");
+        let volume = sandbox.0.join("volume");
+        let entry = volume.join(r"$RECYCLE.BIN\$RU1O20G.txt");
+        fs::create_dir(&volume).unwrap();
+        assert!(!super::volume_gone(&entry));
+        fs::remove_dir(volume).unwrap();
+        assert!(super::volume_gone(&entry));
     }
 
     /// Creates a junction (no admin rights needed).

@@ -3728,9 +3728,22 @@ mod tests {
 
     #[test]
     fn a_missing_optical_drive_does_not_hold_the_list_up() {
-        // A drive that doesn't exist answers "not ready" or "not found" at once.
+        // Any drive letter can be mounted. Use an unassigned one, falling back
+        // to a missing path on machines with every letter assigned.
+        // SAFETY: GetLogicalDrives takes no arguments and returns a bit mask.
+        let drives = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+        assert_ne!(drives, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let missing = ('D'..='Z')
+            .rev()
+            .find(|&letter| drives & (1 << (letter as u32 - 'A' as u32)) == 0)
+            .map_or_else(
+                || dir.path().join("missing"),
+                |letter| PathBuf::from(format!(r"{letter}:\")),
+            );
+        let root = wide(missing);
         let started = std::time::Instant::now();
-        assert_eq!(optical_disc(&wide(r"Q:\")), None);
+        assert_eq!(optical_disc(&root), None);
         assert!(started.elapsed() < OPTICAL_SPACE_WAIT + Duration::from_millis(500));
     }
 
