@@ -28,6 +28,31 @@ public static class ArkeTestDesktop {
     static extern bool CreateProcess(string app, StringBuilder command, IntPtr ps, IntPtr ts, bool inherit,
         uint flags, IntPtr environment, string directory, ref Startup startup, out Info info);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    delegate bool WindowVisitor(IntPtr window, IntPtr context);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visitor, IntPtr context);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window, StringBuilder title, int capacity);
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    public static IntPtr BrowserWindow(int pid) {
+        var found = IntPtr.Zero;
+        EnumWindows((window, _) => {
+            GetWindowThreadProcessId(window, out int owner);
+            if (owner != pid) return true;
+            var title = new StringBuilder(128);
+            GetWindowText(window, title, title.Capacity);
+            if (title.ToString() != "Arke") return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static bool CloseBrowser(int pid, IntPtr window) {
+        return window != IntPtr.Zero && window == BrowserWindow(pid) &&
+            PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
 
     public static bool OnDesktop(string name) {
         var current = new StringBuilder(256);

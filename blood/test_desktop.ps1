@@ -32,22 +32,17 @@ try {
         [System.IO.File]::WriteAllText((Join-Path $child "item$number.txt"), '')
     }
     $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), ('"' + $root + '"'), $Log)
-    for ($i = 0; $i -lt 100 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) {
-        if ($p.HasExited) { throw "Window exited with $($p.ExitCode)" }
-        Start-Sleep -Milliseconds 100
-        $p.Refresh()
-    }
     Add-Type -AssemblyName UIAutomationClient
     $element=[System.Windows.Automation.AutomationElement]
-    if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No application window after ten seconds' }
     # A UIA handle obtained before the provider starts may have no descendants.
     # Reconnect until the first control is available, always on this process.
     $w = $null
-    for ($i = 0; $i -lt 100; $i++) {
+    for ($i = 0; $i -lt 200; $i++) {
         $p.Refresh()
         if ($p.HasExited) { throw "Application exited during startup with $($p.ExitCode)" }
-        if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
-            $candidate = $element::FromHandle($p.MainWindowHandle)
+        $window = [ArkeTestDesktop]::BrowserWindow($p.Id)
+        if ($window -ne [IntPtr]::Zero) {
+            $candidate = $element::FromHandle($window)
             if ($candidate.Current.ProcessId -eq $p.Id -and
                 $candidate.FindFirst([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
                 $w = $candidate
@@ -56,7 +51,7 @@ try {
         }
         Start-Sleep -Milliseconds 100
     }
-    if (!$w) { throw "No automation children for $binary ($($p.MainWindowTitle))" }
+    if (!$w) { throw "No automation children for $binary (Arke handle $window, main title $($p.MainWindowTitle))" }
     function Find-Control([string]$name) {
         $condition=[System.Windows.Automation.PropertyCondition]::new($element::NameProperty,$name)
         $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
@@ -90,7 +85,7 @@ try {
     Wait-Control '資料  /'
     . "$PSScriptRoot/move_checks.ps1"
     function Close-TestWindow {
-        if (!$p.CloseMainWindow()) { throw "No main window for $($p.Id)" }
+        if (![ArkeTestDesktop]::CloseBrowser($p.Id, $window)) { throw "No Arke window for $($p.Id)" }
         if (!$p.WaitForExit(15000)) { throw "Shutdown timed out for $($p.Id)" }
         if ($p.ExitCode -ne 0) { throw "Explorer exit code $($p.ExitCode)" }
     }
@@ -138,7 +133,8 @@ public static class ArkeInput {
 '@
         }
         $bounds = $field.Current.BoundingRectangle
-        [ArkeInput]::Type($p.MainWindowHandle, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Type($window, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
         for ($i = 0; $i -lt 50; $i++) {
             if ($value.Current.Value -ceq $text) { return }
             Start-Sleep -Milliseconds 50

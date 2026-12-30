@@ -1,0 +1,39 @@
+name: Blood desktop
+
+on:
+  push:
+    branches: [main]
+    paths: ['blood/**', '.github/workflows/blood.yml']
+  pull_request:
+    paths: ['blood/**', '.github/workflows/blood.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verified Blood SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'arkeblood-0.0.26'
+          $null=New-Item -ItemType Directory -Path $root
+          $archive=Join-Path $root 'sdk.zip'
+          Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb') { throw 'Blood SDK hash mismatch' }
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive,$root)
+          "$root/bin" >> $env:GITHUB_PATH
+      - name: Clean package build and private desktop tests
+        shell: pwsh
+        run: ./blood/test_background.ps1 -Suite Clean
