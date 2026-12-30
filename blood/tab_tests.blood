@@ -1,5 +1,27 @@
 namespace arke
 
+test "middle click inserts a background tab without a new read or a timeline entry" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        let event = folder_pointer(.Middle, 1, ui.Mods {}, s.pane.id, s.pane.revision, 0)
+        if event is .Send(action) { handle(mut s, action) }
+        assert s.tabs.items.len() == 2 && s.tabs.active == 0 && !s.pane.loading
+        assert s.tabs.items[1].pane.path == child_path("/library", "docs")
+        assert s.tabs.back.is_empty() && s.pane.entries.len() == 1
+        let ctrl = ui.Mods { cmd: true }
+        assert folder_pointer(.Left, 1, ctrl, 1, 1, 0) is .Take
+        assert folder_pointer(.Left, 2, ui.Mods {}, 1, 1, 0) is .Pass
+        let foreground = folder_pointer(.Left, 2, ctrl, 1, 1, 0)
+        if foreground is .Send(action) { handle(mut s, action) }
+        assert s.tabs.items.len() == 3 && s.tabs.active == 1 && s.pane.loading
+        handle(mut s, .FolderTab { id: 1, revision: 1, index: 0, background: true })
+        assert s.tabs.items.len() == 3
+    }
+}
+
 test "window Back and Forward cross a tab boundary only after successful enumeration" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library")?

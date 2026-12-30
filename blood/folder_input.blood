@@ -1,0 +1,44 @@
+namespace arke
+
+fn folder_pointer(button: ui.Button, clicks: u32, mods: ui.Mods, id: u64,
+                  revision: u64, index: u64) -> ui.Reply<Action> {
+    if button == .Middle {
+        return .Send(.FolderTab { id: id, revision: revision, index: index, background: true })
+    }
+    if button == .Left && mods.cmd && !mods.shift && !mods.opt {
+        if clicks == 2 { return .Send(.FolderTab { id: id, revision: revision, index: index, background: false }) }
+        return .Take
+    }
+    .Pass
+}
+
+fn folder_input(mut v: ui.View<Action>, id: u64, revision: u64, index: u64) {
+    v.on_input_masked(ui.InputMask.of(.Down), |move event| {
+        if event.kind is .Down { button, clicks } {
+            return folder_pointer(button, clicks, event.mods, id, revision, index)
+        }
+        .Pass
+    })
+}
+
+fn folder_at(p: Pane, revision: u64, index: u64) -> Option<str> {
+    if p.revision != revision || !p.ready || (p.loading && !p.refreshing) ||
+        index >= p.entries.len() || p.entries[index].kind != .Dir { return .None }
+    .Some(child_path(p.path, p.entries[index].name))
+}
+
+fn open_row_tab(mut s: Browser, id: u64, revision: u64, index: u64, background: bool) {
+    let path: Option<str> = if id == s.pane.id { folder_at(s.pane, revision, index) }
+        else if s.split && id == s.other.id { folder_at(s.other, revision, index) } else { .None }
+    if move path is .Some(target) {
+        if background {
+            let from = s.tabs.items[s.tabs.active].id
+            let pos = s.tabs.active + 1
+            insert_tab(mut s.tabs, Tab { pane: SavedPane { path: move target } }, pos)
+            s.tabs.active = tab_index(s.tabs, from)
+            reveal_tab(mut s.tabs)
+        } else {
+            new_tab(mut s, target, false)
+        }
+    }
+}

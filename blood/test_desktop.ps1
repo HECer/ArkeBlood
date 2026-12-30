@@ -137,6 +137,18 @@ public static class ArkeInput {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    public static void Middle(IntPtr w, int x, int y) {
+        var p = new Point{x=x,y=y};
+        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
+        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        SendMessage(w,0x207,(IntPtr)16,pos);
+        SendMessage(w,0x208,IntPtr.Zero,pos);
+    }
+    public static void Key(IntPtr w, int vk) {
+        SendMessage(w,0x100,(IntPtr)vk,(IntPtr)1);
+        SendMessage(w,0x101,(IntPtr)vk,(IntPtr)1);
+    }
     public static void Type(IntPtr w, int x, int y, int count, string text) {
         var p = new Point{x=x,y=y};
         if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
@@ -173,7 +185,8 @@ public static class ArkeInput {
         Wait-Control $root
         Invoke-Control 'Edit path'
         Set-NameField $child 'Folder path'
-        Invoke-Control Go
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Key($window, 13)
         Wait-Control $child
         Invoke-Control Back
         Wait-Control $root
@@ -203,6 +216,15 @@ public static class ArkeInput {
         Wait-Control 'Select item1.txt'
         Invoke-Control 'Close tab'
         Wait-Control '資料  /'
+        $bounds = (Find-Control '資料  /').Current.BoundingRectangle
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Middle($window, $bounds.Left + 8, $bounds.Top + 12)
+        Wait-Control '2 資料'
+        Wait-Control '資料  /'
+        Invoke-Control '2 資料'
+        Wait-Control 'Select item1.txt'
+        Invoke-Control 'Close tab'
+        Wait-Control '資料  /'
         Invoke-Control Split
         Wait-Control 'Left pane active'
         Wait-Control 'Right 資料  /'
@@ -221,7 +243,9 @@ public static class ArkeInput {
         Invoke-Control 'Focus Left pane'
         Wait-Control 'Left pane active'
         if (Find-Control 'Copy (1)') { throw 'Selection leaked between panes' }
-        Invoke-Control 'Focus Right pane'
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Key($window, 9)
+        Wait-Control 'Right pane active'
         Wait-Control 'Copy (1)'
         $arrival = Join-Path $root 'added-right.txt'
         $duplicate = Join-Path $root 'added-right - Copy.txt'

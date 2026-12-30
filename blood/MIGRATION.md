@@ -15,7 +15,7 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
 Continue the [approved workspace rollout](../docs/designs/blood-workspace.md)
-with tab gestures, accessibility checks and direct input latency measurements.
+with accessibility checks and direct input latency measurements.
 
 Split views support checked copy and same-volume move between fixed local
 NTFS folders. The worker reopens both parents and the selected object

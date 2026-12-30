@@ -54,6 +54,7 @@ fn draw_side(s: Browser, p: Pane, width: ui.Sizing, mut v: ui.View<Action>) {
                         else { Action.SideRow { id: p.id, index: i, revision: p.revision, select: false } }
                     let title = if item.kind == .Dir { "$side ${item.name}  /" } else { "$side ${item.name}" }
                     v.button("item$i", title, move open)
+                    if item.kind == .Dir { folder_input(mut v, p.id, p.revision, i) }
                     if active && item.kind == .Dir {
                         v.button("other$i", "Other pane", .OtherFolder { index: i, revision: p.revision })
                     }

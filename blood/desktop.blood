@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    FolderTab { id: u64, revision: u64, index: u64, background: bool },
     CloseRequest, Stay, StopClose, Acknowledge,
     AskOther { moving: bool, revision: u64, target: u64 }, ConfirmOther { keep: bool, revision: u64, target: u64 },
     LeavePanes, Split, FocusSide { id: u64 }, SideRow { id: u64, index: u64, revision: u64, select: bool },
@@ -362,6 +363,10 @@ fn handle(mut s: Browser, action: Action) {
         return
     }
     if action is .Tab { cmd } { tab_command(mut s, cmd); return }
+    if action is .FolderTab { id, revision, index, background } {
+        open_row_tab(mut s, id, revision, index, background)
+        return
+    }
     if action is .AskOther { moving, revision, target } {
         ask_other(mut s, moving, revision, target)
         return
@@ -636,6 +641,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                             v.text("file$i", item.name, ui.StyleId.none())
                             v.on_click(.OpenRow { index: i, revision: s.pane.revision })
                         }
+                        if item.kind == .Dir { folder_input(mut v, s.pane.id, s.pane.revision, i) }
                         if i - s.pane.first < s.pane.details.len() {
                             v.text("detail$i", s.pane.details[i - s.pane.first], ui.StyleId.none())
                         }

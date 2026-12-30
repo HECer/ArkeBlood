@@ -286,7 +286,14 @@ fn choose_folder(mut s: Browser, path: str) {
     s.pane.status = ""
     if s.pane.path == target { return }
     for i in 0..s.tabs.items.len() {
+        if i == s.tabs.active {
+            if s.split && s.other.path == target { exchange_panes(mut s); return }
+            continue
+        }
         if s.tabs.items[i].pane.path == target { activate_tab(mut s, i); return }
+        if s.tabs.items[i].second is .Some(peer) {
+            if peer.path == target { activate_tab(mut s, i); exchange_panes(mut s); return }
+        }
     }
     new_tab(mut s, target, false)
 }
@@ -321,6 +328,11 @@ fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
         for i in 0..s.tabs.items.len() {
             let path = if i == s.tabs.active { s.pane.path.clone() } else { s.tabs.items[i].pane.path.clone() }
             v.button("open$i", "Tab ${i+1}  $path", .FolderChoice { path: path.clone() })
+            if i == s.tabs.active && s.split {
+                v.button("peer$i", "Tab ${i+1} other pane  ${s.other.path}", .FolderChoice { path: s.other.path.clone() })
+            } else if s.tabs.items[i].second is .Some(peer) {
+                v.button("peer$i", "Tab ${i+1} other pane  ${peer.path}", .FolderChoice { path: peer.path.clone() })
+            }
         }
         for i in 0..s.recent.len() {
             let path = s.recent[s.recent.len()-1-i]
