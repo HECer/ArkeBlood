@@ -103,6 +103,80 @@ try {
     Invoke-Control 'Show hidden'
     Wait-Control 'Hide hidden'
     Wait-Control '2 items'
+    # Select by name, then force a re-sort before capturing the sources.
+    $deep = Join-Path $moved 'nested/資料'
+    [void][System.IO.Directory]::CreateDirectory($deep)
+    [System.IO.File]::WriteAllBytes((Join-Path $deep 'data.bin'), [byte[]](0..255))
+    $source = Join-Path $root 'résumé.txt'
+    [System.IO.File]::WriteAllText($source, 'source bytes')
+    Wait-Control 'Select résumé.txt'
+    Invoke-Control 'Select résumé.txt'
+    Wait-Control 'Deselect résumé.txt'
+    Invoke-Control 'Select renamed'
+    Wait-Control 'Copy (2)'
+    $destination = Join-Path $root 'destination'
+    [void][System.IO.Directory]::CreateDirectory($destination)
+    $existing = Join-Path $destination 'résumé.txt'
+    [System.IO.File]::WriteAllText($existing, 'keep me')
+    Wait-Control 'destination  /'
+    Wait-Control 'Deselect renamed'
+    Invoke-Control 'Copy (2)'
+    Wait-Control 'Paste (2)'
+    Invoke-Control 'destination  /'
+    Wait-Control $destination
+    Wait-Control 'Paste keeping both'
+    Invoke-Control 'Paste (2)'
+    Wait-Control 'Finished · 1 copied · 1 skipped · 0 failed'
+    if ([System.IO.File]::ReadAllText($existing) -ne 'keep me') { throw 'Existing file was replaced' }
+    if (!(Test-Path -LiteralPath (Join-Path $destination 'renamed/item100.txt'))) { throw 'Tree missing' }
+    $copied = Join-Path $destination 'renamed/nested/資料/data.bin'
+    if ((Get-FileHash -LiteralPath $copied).Hash -ne (Get-FileHash -LiteralPath (Join-Path $deep 'data.bin')).Hash) {
+        throw 'Nested binary differs'
+    }
+    Invoke-Control 'Paste keeping both'
+    Wait-Control 'Finished · 2 copied · 0 skipped · 0 failed'
+    Wait-Control 'renamed - Copy  /'
+    $duplicate = Join-Path $destination 'résumé - Copy.txt'
+    if ([System.IO.File]::ReadAllText($duplicate) -ne 'source bytes') { throw 'Duplicate contents differ' }
+    if ([System.IO.File]::ReadAllText($source) -ne 'source bytes') { throw 'Source changed' }
+    Invoke-Control 'Select résumé.txt'
+    Wait-Control 'Copy (1)'
+    Invoke-Control 'Copy (1)'
+    Wait-Control 'Paste (1)'
+    Invoke-Control 'Paste (1)'
+    Wait-Control 'résumé - Copy (2).txt'
+    if ([System.IO.File]::ReadAllText((Join-Path $destination 'résumé - Copy (2).txt')) -ne 'keep me') {
+        throw 'Same-directory copy failed'
+    }
+    # Do not let a paste descend into the directory it is copying.
+    Invoke-Control 'Select renamed'
+    Wait-Control 'Copy (2)'
+    Invoke-Control Clear
+    Wait-Control 'Select renamed'
+    Invoke-Control 'Select renamed'
+    Wait-Control 'Copy (1)'
+    Invoke-Control 'Copy (1)'
+    Invoke-Control 'renamed  /'
+    $inside = Join-Path $destination 'renamed'
+    Wait-Control $inside
+    Wait-Control 'Paste keeping both'
+    Invoke-Control 'Paste (1)'
+    Wait-Control "Finished · 0 copied · 0 skipped · 1 failed · $inside"
+    if (Test-Path -LiteralPath (Join-Path $inside 'renamed')) { throw 'Recursive paste was allowed' }
+    # Removing a source after Copy must not make Paste act on another row.
+    $gone = Join-Path $inside 'gone.txt'
+    [System.IO.File]::WriteAllText($gone, 'gone')
+    Wait-Control 'Select gone.txt'
+    Invoke-Control 'Select gone.txt'
+    Wait-Control 'Copy (1)'
+    Invoke-Control 'Copy (1)'
+    [System.IO.File]::Delete($gone)
+    Invoke-Control Back
+    Wait-Control $destination
+    Wait-Control 'Paste keeping both'
+    Invoke-Control 'Paste (1)'
+    Wait-Control "Finished · 0 copied · 0 skipped · 1 failed · $gone"
+    if (Test-Path -LiteralPath (Join-Path $destination 'gone.txt')) { throw 'Missing source was copied' }
     if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000) -or $p.ExitCode -ne 0) {
         throw 'Explorer did not exit cleanly'
     }

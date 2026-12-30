@@ -17,6 +17,20 @@ Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
+## Copy files and folders
+
+Select individual names or use **Select all** across pages. **Copy** remembers
+the selected source paths inside the application. Navigate to another folder
+and choose **Paste** to skip existing destinations or **Paste keeping both** to
+allocate new names. Pasting beside the source creates a numbered copy when
+necessary. Folder copies always start a new tree and never merge into one.
+
+The worker reports totals for top-level items. **Stop copy** takes effect
+between files. An active file can finish, and a stopped or failed tree can
+leave a partial copy. The last failing path is shown. Links and special files
+are unsupported, and the copy does not promise Windows metadata or alternate
+stream parity. The system clipboard and undo are still pending.
+
 ## Filename utilities
 Run `arke.exe --list DIRECTORY [PATTERN]` to list one folder with directories first.
 This mode marks directory names with a trailing slash, skips OS-hidden entries,

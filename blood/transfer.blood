@@ -1,0 +1,105 @@
+namespace arke
+
+struct Transfer {
+    selected: Set<str> = Set.new<str>(),
+    source: str = "",
+    names: Vec<str> = [],
+    job: Option<CopyBatch> = .None,
+    busy: bool = false,
+    stopping: bool = false,
+    message: str = "",
+}
+
+fn reconcile_selection(mut t: Transfer, entries: Vec<Item>, changed_folder: bool) {
+    if t.selected.len() == 0 { return }
+    let keep = Set.new<str>()
+    if !changed_folder {
+        for entry in entries {
+            if t.selected.contains(entry.name) { let _ = keep.insert(entry.name.clone()) }
+        }
+    }
+    t.selected = move keep
+}
+
+fn transfer_action(mut s: Browser, action: Action) {
+    match action {
+        .Toggle { index, revision } => {
+            if revision != s.revision || index >= s.entries.len() { return }
+            let name = s.entries[index].name
+            if !s.transfer.selected.remove(name) {
+                let _ = s.transfer.selected.insert(name.clone())
+            }
+        }
+        .SelectAll => {
+            for entry in s.entries {
+                if entry.kind == .File || entry.kind == .Dir {
+                    let _ = s.transfer.selected.insert(entry.name.clone())
+                }
+            }
+        }
+        .Clear => s.transfer.selected = Set.new<str>()
+        .Copy => {
+            if s.transfer.selected.len() == 0 || s.transfer.busy { return }
+            s.transfer.source = s.path.clone()
+            s.transfer.names = Vec.new<str>()
+            for entry in s.entries {
+                if s.transfer.selected.contains(entry.name) { s.transfer.names.push(entry.name.clone()) }
+            }
+            s.transfer.message = ""
+        }
+        .Paste { keep_both } => {
+            if s.transfer.busy || s.transfer.names.is_empty() || (s.loading && !s.refreshing) { return }
+            s.transfer.job = .Some(CopyBatch {
+                source: s.transfer.source.clone(), destination: s.path.clone(),
+                names: s.transfer.names.clone(), keep_both: keep_both,
+            })
+            s.transfer.busy = true
+            s.transfer.stopping = false
+            s.transfer.message = "Copying…"
+        }
+        .StopCopy => s.transfer.stopping = true
+        _ => {}
+    }
+}
+
+fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
+    let t = s.transfer
+    v.row("transfer", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("all", "Select all", .SelectAll)
+        if t.selected.len() > 0 {
+            v.button("clear", "Clear", .Clear)
+            if !t.busy { v.button("copy", "Copy (${t.selected.len()})", .Copy) }
+        }
+        if t.busy {
+            v.button("stop", "Stop copy", .StopCopy)
+        } else if !t.names.is_empty() {
+            v.button("paste", "Paste (${t.names.len()})", .Paste { keep_both: false })
+            if t.source != s.path {
+                v.button("both", "Paste keeping both", .Paste { keep_both: true })
+            }
+        }
+    }
+    if !t.message.is_empty() { v.text("progress", t.message, ui.StyleId.none()) }
+}
+
+fn process_copy(mut s: Browser, jobs: std.sync.Channel<CopyBatch>, reports: std.sync.Channel<CopyReport>,
+                stop: std.sync.Atomic<bool>) {
+    if s.transfer.job.take() is .Some(job) {
+        stop.store(false, .Release)
+        if jobs.try_send(move job) is .Err(_) {
+            s.transfer.busy = false
+            s.transfer.message = "Copy unavailable"
+        }
+    }
+    if s.transfer.stopping { stop.store(true, .Release) }
+    while reports.try_recv() is .Ok(r) {
+        let label = if r.stopped { "Stopped" } else if r.done { "Finished" } else { "Copying" }
+        s.transfer.message = "$label · ${r.copied} copied · ${r.skipped} skipped · ${r.failed} failed"
+        if !r.problem.is_empty() { s.transfer.message.push(" · ${r.problem}") }
+        if r.done {
+            s.transfer.busy = false
+            s.transfer.stopping = false
+            s.dirty = true
+        }
+    }
+}
