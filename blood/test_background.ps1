@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','RustBaseline','Extract','Bin','Clean','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','RustBaseline','Extract','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -109,10 +109,11 @@ try {
         Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
         Invoke-Checked python bench_search.py
     }
-    if ($Suite -in 'StartupSmoke','StartupBench','All') {
+    if ($Suite -in 'StartupSmoke','StartupBench','ResponseBench','All') {
         Invoke-Checked blood build arke.startup_bench.main --release -o startup_bench.exe
         $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
         if ($Suite -eq 'StartupBench') { Invoke-Checked python bench_startup.py }
+        elseif ($Suite -eq 'ResponseBench') { Invoke-Checked python bench_startup.py --response }
         else { Invoke-Checked python bench_startup.py --smoke }
     }
     if ($Suite -in 'Listing','Comparison','All') {

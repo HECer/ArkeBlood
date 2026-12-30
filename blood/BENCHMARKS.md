@@ -116,3 +116,91 @@ The columns are item count, executable, metric, median and six samples.
 100000 startup_bench.exe prepare_sort_ms 34.46 [33.5, 25.62, 35.41, 36.69, 39.72, 32.78]
 100000 startup_bench.exe total_ms 205.49 [214.43, 156.32, 155.84, 196.56, 238.76, 228.66]
 ```
+
+## UI thread responsiveness during loading
+
+A second experiment compared the same historical Rust executable with
+Blood at `fe6abedd` and the subsequent event loop change. Both Blood
+versions include the listing optimization above. The new loop bounds
+the wait for a worker reply to 8 ms during reads and 250 ms when idle.
+It no longer sends synthetic redraw messages while waiting for directory
+results. Transfer and editor progress still use a timer.
+
+Use `./test_background.ps1 -Suite ResponseBench` in a non-elevated
+shell. For the three-way comparison use the earlier Blood binary from
+`fe6abedd` as `startup_before.exe` and set `ARKE_COMPARE_STARTUP=1`.
+Repeat with `StartupBench` to measure startup without probing. The two
+experiments used separate fixtures and six measured processes per build
+after a warmup. Compare columns within a run because this PC was in use.
+
+| Median across processes | Rust | Blood before | Blood after |
+| --- | ---: | ---: | ---: |
+| Median WM_NULL round trip, ms | 1.80 | 7.11 | 0.11 |
+| Worst WM_NULL round trip, ms | 23.08 | 12.86 | 0.43 |
+| Messages sampled per process | 12.5 | 10 | 9 |
+| 128 entries, full listing, ms | 216.69 | 154.72 | 163.45 |
+| 128 entries, peak working set, MiB | 90.01 | 122.72 | 123.05 |
+| 100,000 entries, full listing, ms | 376.00 | 252.41 | 231.69 |
+| 100,000 entries, peak working set, MiB | 138.03 | 133.64 | 130.78 |
+| 100,000 entries, headless listing, ms | 115.45 | 163.09 | 163.94 |
+
+The probe targets only a visible top-level window owned by the launched
+process on the private desktop. It sends WM_NULL with a one-second timeout
+at least 5 ms after the preceding reply. Only calls begun between the first
+frame and the first full listing count. A missing or timed-out series
+fails the run. The two programs timestamp frames at different points as
+described above. Message dispatch is a proxy for UI-thread availability.
+Actual input, scrolling and repaint delays remain unmeasured. Sample
+counts differ because load intervals and reply times differ. The worst
+sample in any updated Blood run was 0.64 ms. Small-folder startup rose
+8.73 ms and working set remained higher than Rust.
+
+### Response samples
+
+```text
+100000 arke.exe messages 12.50 [12, 22, 11, 13, 14, 10]
+100000 arke.exe median_ms 1.80 [1.6, 4.21, 0.6, 1.99, 0.36, 2.32]
+100000 arke.exe worst_ms 23.08 [19.93, 48.77, 18.55, 26.66, 26.22, 19.9]
+100000 startup_before.exe messages 10.00 [10, 9, 10, 11, 12, 8]
+100000 startup_before.exe median_ms 7.11 [6.27, 6.96, 7.26, 9.89, 4.2, 9.19]
+100000 startup_before.exe worst_ms 12.86 [12.15, 12.87, 16.37, 14.18, 9.75, 12.85]
+100000 startup_bench.exe messages 9.00 [9, 9, 7, 9, 10, 8]
+100000 startup_bench.exe median_ms 0.11 [0.12, 0.08, 0.12, 0.14, 0.1, 0.1]
+100000 startup_bench.exe worst_ms 0.43 [0.59, 0.36, 0.28, 0.5, 0.64, 0.15]
+```
+
+### Separate unprobed samples
+
+```text
+128 arke.exe frame_ms 201.89 [204.69, 199.08, 193.93, 294.49, 189.79, 212.93]
+128 arke.exe listing_ms 216.69 [219.79, 213.58, 211.23, 310.39, 202.59, 240.23]
+128 arke.exe peak_MiB 90.01 [89.7, 90.32, 90.87, 89.12, 88.0, 91.2]
+128 startup_before.exe frame_ms 137.99 [154.47, 176.34, 140.98, 134.99, 131.77, 131.22]
+128 startup_before.exe listing_ms 154.72 [171.65, 193.76, 157.78, 151.66, 149.09, 148.59]
+128 startup_before.exe peak_MiB 122.72 [122.97, 122.39, 121.59, 123.25, 122.47, 123.42]
+128 startup_before.exe ready_ms 138.00 [154.48, 176.36, 141.0, 135.0, 131.77, 131.23]
+128 startup_bench.exe frame_ms 146.67 [163.25, 162.18, 147.55, 145.8, 131.22, 137.93]
+128 startup_bench.exe listing_ms 163.45 [181.69, 179.56, 164.7, 162.2, 147.59, 154.75]
+128 startup_bench.exe peak_MiB 123.05 [121.59, 123.32, 122.93, 123.18, 122.56, 123.29]
+128 startup_bench.exe ready_ms 146.68 [163.27, 162.19, 147.56, 145.81, 131.23, 137.94]
+100000 arke.exe frame_ms 185.82 [192.06, 179.31, 184.52, 187.11, 174.21, 187.28]
+100000 arke.exe listing_ms 376.00 [394.86, 360.61, 375.22, 386.81, 361.61, 376.78]
+100000 arke.exe peak_MiB 138.03 [137.88, 138.09, 142.19, 138.29, 137.83, 137.96]
+100000 startup_before.exe frame_ms 139.42 [146.08, 138.92, 127.41, 166.03, 139.93, 132.29]
+100000 startup_before.exe listing_ms 252.41 [246.18, 255.79, 244.43, 299.35, 273.3, 249.04]
+100000 startup_before.exe peak_MiB 133.64 [133.57, 133.71, 133.59, 133.69, 133.39, 133.69]
+100000 startup_before.exe ready_ms 235.28 [229.24, 238.67, 227.32, 282.12, 256.13, 231.89]
+100000 startup_bench.exe frame_ms 138.01 [123.74, 143.64, 140.28, 134.64, 135.74, 143.27]
+100000 startup_bench.exe listing_ms 231.69 [228.32, 240.3, 257.16, 223.85, 231.4, 231.97]
+100000 startup_bench.exe peak_MiB 130.78 [130.52, 130.86, 130.71, 130.93, 130.83, 130.72]
+100000 startup_bench.exe ready_ms 226.54 [223.78, 235.97, 250.51, 219.5, 226.93, 226.14]
+100000 arke.exe enumerate_ms 58.10 [56.1, 64.5, 60.1, 53.5, 54.0, 83.8]
+100000 arke.exe prepare_sort_ms 57.35 [59.6, 64.9, 55.1, 45.1, 52.5, 90.9]
+100000 arke.exe total_ms 115.45 [115.7, 129.4, 115.2, 98.6, 106.5, 174.7]
+100000 startup_before.exe enumerate_ms 134.03 [180.83, 133.49, 131.47, 133.74, 134.32, 150.82]
+100000 startup_before.exe prepare_sort_ms 28.17 [29.11, 27.23, 22.79, 31.72, 23.83, 35.78]
+100000 startup_before.exe total_ms 163.09 [209.95, 160.72, 154.26, 165.46, 158.15, 186.61]
+100000 startup_bench.exe enumerate_ms 139.26 [168.52, 155.31, 135.71, 134.02, 138.55, 139.98]
+100000 startup_bench.exe prepare_sort_ms 24.67 [31.94, 35.02, 23.05, 21.88, 24.3, 25.05]
+100000 startup_bench.exe total_ms 163.94 [200.47, 190.32, 158.75, 155.9, 162.84, 165.03]
+```

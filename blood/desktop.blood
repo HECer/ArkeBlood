@@ -451,8 +451,7 @@ fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<Rea
 
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     sh.window(1, "Arke", 980.0, 680.0)
-    if s.loading || s.transfer.busy || s.editor.busy { sh.every("read", std.time.millis(16), .Poll) }
-    else if s.ready { sh.every("changes", std.time.millis(250), .Poll) }
+    if s.transfer.busy || s.editor.busy { sh.every("transfer", std.time.millis(16), .Poll) }
 }
 
 fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin, std.sys.Clock } {
@@ -586,6 +585,9 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 active += 1
             }
         }
+        // Check worker channels without dispatching a synthetic UI message.
+        // Read replies and watcher changes invalidate their views explicitly.
+        runner.set_idle_wait_ms(if s.loading { 8 } else { 250 })
         // Runner.next normally waits for the next timer after presentation.
         // Return immediately at the two measurement boundaries.
         if timing.enabled && (timing.frame == 0 || s.ready) {

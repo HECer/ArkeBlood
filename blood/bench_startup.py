@@ -68,7 +68,59 @@ class Counters(win.Structure):
                 ("peak", win.c_size_t), ("rest", win.c_size_t * 7)]
 
 
-def measure(exe, folder, count, report, mode):
+class ResponseProbe:
+    """Time WM_NULL on the benchmark PID's own private desktop window."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.window = None
+        self.samples = []
+        self.next_probe = 0
+
+    def owner(self, hwnd):
+        pid = wintypes.DWORD()
+        win.windll.user32.GetWindowThreadProcessId(hwnd, win.byref(pid))
+        return pid.value == self.pid
+
+    def find(self):
+        @win.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(value, _):
+            hwnd = wintypes.HWND(value)
+            rect = wintypes.RECT()
+            api = win.windll.user32
+            if (self.owner(hwnd) and api.IsWindowVisible(hwnd)
+                    and api.GetClientRect(hwnd, win.byref(rect))
+                    and rect.right >= 250 and rect.bottom >= 150):
+                self.window = hwnd
+                return False
+            return True
+
+        win.windll.user32.EnumWindows(visit, 0)
+
+    def poll(self):
+        if time.monotonic() < self.next_probe:
+            return
+        if not self.window:
+            self.find()
+        if self.window and self.owner(self.window):
+            result = win.c_size_t()
+            start = time.time_ns()
+            tick = time.perf_counter_ns()
+            ok = win.windll.user32.SendMessageTimeoutW(
+                self.window, 0, 0, 0, 1, 1000, win.byref(result)
+            )
+            elapsed = (time.perf_counter_ns() - tick) / 1e6
+            self.samples.append((start, elapsed if ok else None))
+        self.next_probe = time.monotonic() + 0.005
+
+    def summary(self, frame, listing):
+        times = [ms for sent, ms in self.samples if frame <= sent < listing]
+        if not times or None in times:
+            raise RuntimeError(f"No usable response series for {self.pid}: {self.samples}")
+        return {"messages": len(times), "median_ms": median(times), "worst_ms": max(times)}
+
+
+def measure(exe, folder, count, report, mode, response=False):
     # Children inherit the verified driver desktop. Never request a new console.
     private_desktop()
     args = [exe, folder]
@@ -88,6 +140,7 @@ def measure(exe, folder, count, report, mode):
                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                               creationflags=subprocess.CREATE_NO_WINDOW) as child:
             deadline = time.monotonic() + 90
+            probe = ResponseProbe(child.pid) if response else None
             while child.poll() is None:
                 if time.monotonic() >= deadline:
                     child.kill()
@@ -96,6 +149,8 @@ def measure(exe, folder, count, report, mode):
                     wintypes.HANDLE(int(child._handle)), win.byref(counters), counters.size
                 ):
                     peak = max(peak, counters.peak)
+                if probe:
+                    probe.poll()
                 time.sleep(0.002)
         end = time.time_ns()
         output.seek(0)
@@ -125,6 +180,8 @@ def measure(exe, folder, count, report, mode):
             raise ValueError(data)
     if not start <= frame <= listing <= end:
         raise ValueError((start, frame, listing, end))
+    if probe:
+        return probe.summary(frame, listing)
     result = {"frame_ms": (frame - start) / 1e6, "listing_ms": (listing - start) / 1e6,
               "peak_MiB": peak / 1048576}
     if exe != RUST:
@@ -132,7 +189,7 @@ def measure(exe, folder, count, report, mode):
     return result
 
 
-def main(smoke):
+def main(smoke, response):
     private_desktop()
     # An elevated Rust launch can delegate to the unelevated desktop shell
     # before the resident flag takes effect. Never benchmark in that case.
@@ -143,10 +200,13 @@ def main(smoke):
         programs.insert(1, HERE / "startup_before.exe")
     for exe in programs:
         print(exe.name, exe.stat().st_size, "bytes", flush=True)
-    for count in ([128] if smoke else [128, 100000]):
+    counts = [100000] if response else ([128] if smoke else [128, 100000])
+    for count in counts:
         with fixture(count) as folder, tempfile.TemporaryDirectory(prefix="Arke reports ") as work:
             # Rust's list mode tops up smaller fixtures. Only use it with 100k.
-            modes = ["startup", "list"] if count == 100000 or smoke else ["startup"]
+            modes = ["startup"]
+            if not response and (count == 100000 or smoke):
+                modes.append("list")
             for mode in modes:
                 samples = {exe: [] for exe in programs}
                 for trial in range(1 if smoke else ROUNDS + 1):
@@ -156,7 +216,7 @@ def main(smoke):
                         order.reverse()
                     for exe in order:
                         report = Path(work) / f"{mode}-{trial}.txt"
-                        sample = measure(exe, folder, count, report, mode)
+                        sample = measure(exe, folder, count, report, mode, response)
                         if trial or smoke:
                             samples[exe].append(sample)
                 for exe, runs in samples.items():
@@ -166,6 +226,6 @@ def main(smoke):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in ([], ["--smoke"]):
-        raise SystemExit("Expected --smoke or no arguments")
-    main(sys.argv[1:] == ["--smoke"])
+    if sys.argv[1:] not in ([], ["--smoke"], ["--response"]):
+        raise SystemExit("Expected --smoke, --response or no arguments")
+    main("--smoke" in sys.argv, "--response" in sys.argv)
