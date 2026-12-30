@@ -25,6 +25,7 @@ class ListingTest(unittest.TestCase):
             self.assertEqual(listing(), ["Zebra/", ".config", "file2.TXT", "File10.txt",
                                          "README", "報告.txt"])
             self.assertEqual(listing("*.*"), listing())
+            self.assertEqual(listing("***"), listing())
             self.assertEqual(listing("*.txt"), ["file2.TXT", "File10.txt", "報告.txt"])
             self.assertEqual(listing("??.txt"), ["報告.txt"])
             self.assertEqual(listing("*.png"), [])

@@ -134,6 +134,10 @@ def measure(exe, folder, count, report, mode):
 
 def main(smoke):
     private_desktop()
+    # An elevated Rust launch can delegate to the unelevated desktop shell
+    # before the resident flag takes effect. Never benchmark in that case.
+    if not smoke and win.windll.shell32.IsUserAnAdmin():
+        raise RuntimeError("Run paired desktop measurements from a non-elevated shell")
     programs = [BLOOD] if smoke else [RUST, BLOOD]
     if not smoke and os.environ.get("ARKE_COMPARE_STARTUP") == "1":
         programs.insert(1, HERE / "startup_before.exe")

@@ -30,16 +30,19 @@ fn by_folder(a: Item, b: Item) -> Ordering {
 
 pub fn select_items(entries: [std.sys.DirEntry], pattern: str, options: ListingOptions) -> Vec<Item> {
     let filter = compile_pattern(pattern)
-    let items = Vec.new<Item>()
+    // The desktop lists every visible entry. Avoid decoding every scalar
+    // through the glob engine for the all-files pattern.
+    let all = filter.tokens.len() == 1 && filter.tokens[0] == 42
+    let items = Vec.with_capacity<Item>(if all { entries.len() } else { 0 })
     for entry in entries {
         let hidden = entry.hidden || (options.dot_hidden && entry.name.starts_with("."))
         if hidden && !options.show_hidden { continue }
-        if !is_match(filter, entry.name) { continue }
+        if !all && !is_match(filter, entry.name) { continue }
         items.push(Item {
             name: entry.name.clone(),
             kind: entry.kind,
             hidden: hidden,
-            key: std.text.lower(entry.name),
+            key: if std.text.is_ascii(entry.name) { std.text.ascii_lower_str(entry.name) } else { std.text.lower(entry.name) },
         })
     }
     if options.folders_first { items.sort_by(by_folder) } else { items.sort_by(by_name) }
