@@ -84,6 +84,58 @@ try {
         Close-TestWindow
         return
     }
+    function Set-NameField([string]$text, [string]$label="Name") {
+        Wait-Control $label
+        $field = Find-Control $label
+        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        # Blood 0.0.26 exposes text fields through a read-only UIA value.
+        # Route input to our window only, independently of desktop focus.
+        if (-not ('ArkeInput' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ArkeInput {
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    public static void Type(IntPtr w, int x, int y, int count, string text) {
+        var p = new Point{x=x,y=y};
+        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
+        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        SendMessage(w,0x201,(IntPtr)1,pos);
+        SendMessage(w,0x202,IntPtr.Zero,pos);
+        SendMessage(w,0x100,(IntPtr)0x23,(IntPtr)1);
+        SendMessage(w,0x101,(IntPtr)0x23,(IntPtr)1);
+        for(int i=0;i<count;i++) {
+            SendMessage(w,0x100,(IntPtr)8,(IntPtr)1);
+            SendMessage(w,0x101,(IntPtr)8,(IntPtr)1);
+        }
+        foreach(char c in text) SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
+    }
+}
+'@
+        }
+        $bounds = $field.Current.BoundingRectangle
+        [ArkeInput]::Type($p.MainWindowHandle, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
+        for ($i = 0; $i -lt 50; $i++) {
+            if ($value.Current.Value -ceq $text) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "Editor did not accept $text, got $($value.Current.Value)"
+    }
+    Invoke-Control Search
+    Set-NameField 'item101' 'Search names'
+    Invoke-Control Filter
+    Wait-Control '0 items'
+    Invoke-Control 'Search subfolders'
+    Wait-Control '資料\item101.txt'
+    Invoke-Control '資料\item101.txt'
+    Wait-Control $child
+    Invoke-Control Back
+    Wait-Control '資料\item101.txt'
+    Invoke-Control 'Close search'
+    Wait-Control '資料  /'
     Invoke-Control '資料  /'
     Wait-Control $child
     Wait-Control '1–100 of 101 items'
@@ -214,46 +266,6 @@ try {
     Invoke-Control 'Paste (1)'
     Wait-Control "Finished · 0 copied · 0 skipped · 1 failed · $gone"
     if (Test-Path -LiteralPath (Join-Path $destination 'gone.txt')) { throw 'Missing source was copied' }
-    function Set-NameField([string]$text) {
-        Wait-Control Name
-        $field = Find-Control Name
-        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        # Blood 0.0.26 exposes text fields through a read-only UIA value.
-        # Route input to our window only, independently of desktop focus.
-        if (-not ('ArkeInput' -as [type])) {
-            Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class ArkeInput {
-    [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
-    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
-    public static void Type(IntPtr w, int x, int y, int count, string text) {
-        var p = new Point{x=x,y=y};
-        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
-        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
-        SendMessage(w,0x200,IntPtr.Zero,pos);
-        SendMessage(w,0x201,(IntPtr)1,pos);
-        SendMessage(w,0x202,IntPtr.Zero,pos);
-        SendMessage(w,0x100,(IntPtr)0x23,(IntPtr)1);
-        SendMessage(w,0x101,(IntPtr)0x23,(IntPtr)1);
-        for(int i=0;i<count;i++) {
-            SendMessage(w,0x100,(IntPtr)8,(IntPtr)1);
-            SendMessage(w,0x101,(IntPtr)8,(IntPtr)1);
-        }
-        foreach(char c in text) SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
-    }
-}
-'@
-        }
-        $bounds = $field.Current.BoundingRectangle
-        [ArkeInput]::Type($p.MainWindowHandle, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
-        for ($i = 0; $i -lt 50; $i++) {
-            if ($value.Current.Value -ceq $text) { return }
-            Start-Sleep -Milliseconds 50
-        }
-        throw "Editor did not accept $text, got $($value.Current.Value)"
-    }
     Invoke-Control 'New folder'
     Set-NameField 'NUL.txt'
     Invoke-Control Save

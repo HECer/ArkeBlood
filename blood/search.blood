@@ -1,0 +1,170 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+const SEARCH_LIMIT: u64 = 5000
+
+struct SearchSpec {
+    text: str = "",
+    recursive: bool = false,
+}
+
+struct Location {
+    path: str,
+    query: SearchSpec,
+    first: u64,
+}
+
+enum Predicate {
+    Term { text: str }, Exact { text: str }, Prefix { text: str }, Suffix { text: str },
+    Whole { text: str }, Pattern { glob: Wildcard }, Extension { choices: Vec<str> },
+    Kind { folder: bool },
+}
+
+struct Clause { negative: bool, predicate: Predicate }
+
+fn predicate(word: str) -> Predicate {
+    if word == "file:" { return .Kind { folder: false } }
+    if word == "folder:" || word == "type:folder" { return .Kind { folder: true } }
+    if word.starts_with("ext:") && word.len() > 4 {
+        let choices = Vec.new<str>()
+        let extensions = word[4..word.len()].clone()
+        for choice in extensions.split(";") {
+            if !choice.is_empty() { choices.push(choice.clone()) }
+        }
+        return .Extension { choices: move choices }
+    }
+    if word.starts_with("'") { return .Exact { text: word[1..word.len()].clone() } }
+    if word.starts_with("^") {
+        if word.ends_with("$$") { return .Whole { text: word[1..word.len()-1].clone() } }
+        return .Prefix { text: word[1..word.len()].clone() }
+    }
+    if word.ends_with("$$") { return .Suffix { text: word[0..word.len()-1].clone() } }
+    if has_wildcard(word) { return .Pattern { glob: compile_pattern(word) } }
+    .Term { text: word.clone() }
+}
+
+fn clauses(text: str) -> Vec<Clause> {
+    let terms = Vec.new<Clause>()
+    for word in std.text.lower(text).split_whitespace() {
+        let negative = word.starts_with("!") && word.len() > 1
+        let start: u64 = if negative { 1 } else { 0 }
+        terms.push(Clause { negative: negative, predicate: predicate(word[start..word.len()].clone()) })
+    }
+    terms
+}
+
+// Walk scalar values in order. Never match fragments of UTF-8 characters.
+fn letters(haystack: str, needle: str) -> bool {
+    let n: u64 = 0
+    for ch in haystack.chars() {
+        if n == needle.len() { return true }
+        let wanted = std.text.decode_char(needle, n)
+        if wanted.c == ch { n += wanted.len }
+    }
+    n == needle.len()
+}
+
+fn accepts(terms: Vec<Clause>, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
+    for clause in terms {
+        let hit = match clause.predicate {
+            .Kind { folder } => if folder { kind == .Dir } else { kind == .File }
+            .Extension { choices } => kind == .File && choices.contains(std.path.extension(key) ?? "")
+            .Pattern { glob } => is_match(glob, key)
+            .Prefix { text } => key.starts_with(text)
+            .Suffix { text } => key.ends_with(text)
+            .Whole { text } => key == text
+            .Exact { text } => key.contains(text)
+            .Term { text } => key.contains(text) || (similar && !clause.negative && letters(key, text))
+        }
+        if hit == clause.negative { return false }
+    }
+    true
+}
+
+fn skip_tree(key: str) -> bool {
+    let excluded = ["$$recycle.bin", "system volume information", "$$windows.~bt", "$$windows.~ws",
+        "#snapshot", "#recycle", "@eadir", "@recycle", "@recently-snapshot", ".@__thumb",
+        ".snapshot", ".snapshots", "~snapshot", ".zfs"]
+    for name in excluded { if key == name { return true } }
+    if key.len() < 23 || (!key.starts_with("@gmt") && !key.starts_with("gmt")) { return false }
+    let start: u64 = if key.starts_with("@") { 4 } else { 3 }
+    let end = key.len() - 20
+    if end < start || key.byte(end) != 45 { return false }
+    if end > start {
+        if end == start + 1 || (key.byte(start) != 43 && key.byte(start) != 45) { return false }
+        for i in start+1..end {
+            if key.byte(i) != 58 && (key.byte(i) < 48 || key.byte(i) > 57) { return false }
+        }
+    }
+    for i in 0..19 {
+        let c = key.byte(end+1+i)
+        if i == 4 || i == 7 || i == 13 || i == 16 {
+            if c != 46 { return false }
+        } else if i == 10 {
+            if c != 45 { return false }
+        } else if c < 48 || c > 57 { return false }
+    }
+    true
+}
+
+struct SearchResults {
+    items: Vec<Item> = [],
+    skipped: u64 = 0,
+    capped: bool = false,
+    similar: bool = false,
+}
+
+fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
+                 current: std.sync.Atomic<u64>, generation: u64) -> SearchResults
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let terms = clauses(spec.text)
+    let result = SearchResults {}
+    let fallback = Vec.new<Item>()
+    let queue: Vec<str> = [""]
+    let cursor: u64 = 0
+    while cursor < queue.len() && !result.capped {
+        if current.load(.Acquire) != generation { return SearchResults {} }
+        let relative = queue[cursor].clone()
+        cursor += 1
+        let path = if relative.is_empty() { root.clone() } else { child_path(root, relative) }
+        let raw = try { std.sys.Fs.list(path)? } catch {
+            std.sys.IoError { kind, .. } => {
+                if relative.is_empty() { fail std.sys.IoError { kind: kind, path: path.clone() } }
+                result.skipped += 1
+                continue
+            }
+        }
+        for entry in raw {
+            if current.load(.Acquire) != generation { return SearchResults {} }
+            let hidden = entry.hidden || (options.dot_hidden && entry.name.starts_with("."))
+            if hidden && !options.show_hidden { continue }
+            let key = std.text.lower(entry.name)
+            let descend = spec.recursive && entry.kind == .Dir && !skip_tree(key)
+            let exact = accepts(terms, key, entry.kind, false)
+            let fuzzy = !spec.recursive && !exact && result.items.is_empty() && accepts(terms, key, entry.kind, true)
+            if !descend && !exact && !fuzzy { continue }
+            let name = if relative.is_empty() { entry.name.clone() } else { child_path(relative, entry.name) }
+            if descend {
+                let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
+                    std.sys.IoError { .. } => { result.skipped += 1; continue }
+                }
+                if info.kind == .Dir { queue.push(name.clone()) }
+            }
+            if !exact && !fuzzy { continue }
+            if spec.recursive && result.items.len() == SEARCH_LIMIT {
+                result.capped = true
+                break
+            }
+            let item = Item { name: move name, key: move key, kind: entry.kind, hidden: hidden }
+            if exact { result.items.push(move item) } else { fallback.push(move item) }
+        }
+    }
+    if result.items.is_empty() && !fallback.is_empty() {
+        result.similar = true
+        result.items = move fallback
+    }
+    if options.folders_first { result.items.sort_by(by_folder) } else { result.items.sort_by(by_name) }
+    result
+}

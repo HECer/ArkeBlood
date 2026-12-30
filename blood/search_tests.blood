@@ -1,0 +1,49 @@
+namespace arke
+
+test "search combines anchors extensions exclusions and wildcards" {
+    let terms = clauses("^report ext:PDF;txt !draft *2026*")
+    assert accepts(terms, "report2026.pdf", .File, false)
+    assert !accepts(terms, "report2026draft.txt", .File, false)
+    assert !accepts(terms, "report2026.pdf", .Dir, false)
+    assert accepts(clauses("folder: doc$$"), "mydoc", .Dir, false)
+    assert accepts(clauses("資料"), "資料", .File, false)
+    assert skip_tree("@gmt+05:30-2026.01.01-00.00.00")
+    assert !skip_tree("gmt-project-2026-reporting")
+}
+
+fn settle_search(mut s: Browser) needs { std.sys.Fs } {
+    let reply = read_pending(mut s)
+    finish_read(mut s, move reply)
+}
+
+test "filter fallback and recursive navigation keep nested hits read only" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.Fs.make_dir_all("/library/.snapshots")?
+        std.sys.write_text("/library/docs/report.txt", "a")?
+        std.sys.write_text("/library/.snapshots/report.txt", "b")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .Find)
+        handle(mut s, .QueryInput { text: "dcs" })
+        handle(mut s, .Filter)
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.notice == "Similar names"
+        handle(mut s, .QueryInput { text: "report" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.entries[0].name == child_path("docs", "report.txt")
+        handle(mut s, .SelectAll)
+        handle(mut s, .Rename)
+        assert s.transfer.selected.is_empty() && !s.editor.open
+        handle(mut s, .Choose { index: 0 })
+        settle_search(mut s)
+        assert !s.search_open && s.path.ends_with("docs")
+        handle(mut s, .Back)
+        settle_search(mut s)
+        assert s.query.recursive && s.draft == "report"
+        handle(mut s, .EndSearch)
+        settle_search(mut s)
+        assert !s.query.recursive && !s.search_open
+    }
+}

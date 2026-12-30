@@ -53,16 +53,16 @@ public static class ArkeTestDesktop {
         }
     }
 
-    public static int Run(string shell, string args) {
+    public static int Run(string shell, string args, int timeoutMs = 300000) {
         var name = "ArkeTest-" + Guid.NewGuid().ToString("N");
         var desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, 0x01ff, IntPtr.Zero);
         if (desktop == IntPtr.Zero)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         try {
             using var driver = Launch(name, shell, args + " -IsolatedDesktop " + name);
-            if (!driver.WaitForExit(300000)) {
+            if (!driver.WaitForExit(timeoutMs)) {
                 driver.Kill(true);
-                throw new TimeoutException("Desktop test exceeded five minutes");
+                throw new TimeoutException("Desktop test exceeded its time limit");
             }
             return driver.ExitCode;
         } finally { CloseDesktop(desktop); }

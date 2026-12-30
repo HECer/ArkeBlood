@@ -17,6 +17,21 @@ Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
+## Search
+
+Choose **Search**, enter a query, then choose **Filter** for this folder or
+**Search subfolders** for a recursive scan. Combine terms with spaces.
+For example, `^report ext:pdf;txt !draft` finds PDF and text files starting
+with report and excludes draft names. Also supported are `folder:`, `file:`,
+wildcards, a trailing `$` for suffixes and a leading apostrophe for a literal
+substring. Folder filtering tries letters in order if no literal matches exist.
+
+Recursive results show relative paths. Choose a folder to enter it or a file
+to visit its containing folder. **Back** restores the query and page. Recursive
+results are read-only. The scan stops after detecting more than 5,000 matches
+and reports skipped directories. Refresh to see changes deep in the tree.
+This scan has no persistent index or content search.
+
 ## Create and rename
 
 Choose **New folder** or select one item and choose **Rename**. The editor
@@ -90,34 +105,19 @@ locale-specific sort keys are outside this package.
 
 Run from this directory in a Visual Studio x64 developer shell with Blood
 0.0.26, Clang 20.1.8, the Windows SDK, and Python 3.12 on PATH.
-Run tests in the background. The Windows UI test script creates a private
-desktop for both the test driver and the application and never switches to
-it. If isolation is unavailable, the script fails before opening the explorer.
-Use the script for GUI testing and keep the interactive desktop free.
-
-Only the comparison steps starting with rustc need Rust 1.100.0.
+Use PowerShell 7.4+ with permission to create private Windows desktops.
+The runner starts the build and tests on a private desktop and fails if
+isolation is unavailable. It limits Blood to two jobs. The default suite
+checks the frozen package, runs native and listing tests, and exercises
+both release and delayed UI builds. Fetch dependencies before the first run.
 
 ```powershell
 blood pkg fetch
-blood check
-blood test --engine vm -k "Explorer fallback order"
-blood test
-blood build --release -o explorer.exe
-# Use PowerShell 7.4+ with permission to create a private Windows desktop.
-# Add -MovesOnly to run just the move, conflict and history scenario.
-./test_desktop.ps1
-# Uses the real Windows Recycle Bin with disposable files in a private desktop.
-./test_desktop.ps1 -BinOnly
-# Hold the startup response until the UI accepts Cancel and Refresh.
-blood build arke.delayed.main -o delayed.exe
-./test_desktop.ps1 -Delayed
-blood build arke.main --release -o arke.exe
-"*.png", "file10.PNG", "file2.png", "readme" | ./arke.exe --sort
-rustc --test ../crates/core/src/wildcard.rs -o tests.exe
-./tests.exe
-rustc --edition 2024 -O reference.rs -o reference.exe
-python test_listing.py
-python compare.py
+./test_background.ps1
+# Separate checks using disposable files in the real Windows Recycle Bin.
+./test_background.ps1 -Suite Bin
+# Component comparisons require Rust 1.100.0.
+./test_background.ps1 -Suite Comparison
 ```
 
 The Python driver checks byte-for-byte output for 140,400 pattern/name
@@ -149,3 +149,10 @@ medians of 157.61/213.27, 94.27/146.30 and 106.71/132.55 ms respectively.
 All outputs still matched. Both programs varied considerably between runs.
 The comparison includes process and pipe costs and does not isolate a cause. This sample cannot
 establish which language would run the complete explorer faster.
+
+On December 30, 2026, the isolated runner passed 26 native tests, the real
+directory check and both release and delayed UI scenarios. The four Rust
+wildcard tests and both differential checks passed. In the table's order,
+Rust/Blood medians were 235.32/289.77, 106.10/174.59 and 162.69/226.43 ms.
+This machine was in use and the comparison overlapped the delayed UI test.
+Treat these timings as a diagnostic sample only.

@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Find, QueryInput { text: str }, Filter, SearchTree, EndSearch,
     AskRecycle, ConfirmRecycle, RestoreBin, NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
     Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Cut, UndoMove { revision: u64 }, RedoMove { revision: u64 }, Paste { keep_both: bool }, StopTransfer,
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
@@ -19,13 +20,18 @@ struct Browser {
     path: str,
     entries: Vec<Item>,
     details: Vec<str> = [],
-    history: Vec<str>,
+    history: Vec<Location>,
+    query: SearchSpec = SearchSpec {},
+    search_open: bool = false,
+    draft: str = "",
+    notice: str = "",
     options: ListingOptions = ListingOptions {},
     first: u64 = 0,
     status: str = "",
 }
 
 struct ReadRequest {
+    query: SearchSpec = SearchSpec {},
     generation: u64,
     path: str,
     action: Action,
@@ -35,13 +41,14 @@ struct ReadRequest {
 }
 
 struct ReadResult {
+    notice: str = "",
     request: ReadRequest,
     entries: Option<Vec<Item>>,
     details: Vec<str> = [],
 }
 
 fn browser(path: str) -> Browser {
-    let s = Browser { path: path.clone(), entries: Vec.new<Item>(), history: Vec.new<str>() }
+    let s = Browser { path: path.clone(), entries: Vec.new<Item>(), history: Vec.new<Location>() }
     navigate(mut s, path, .Refresh)
     s
 }
@@ -53,8 +60,21 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     s.loading = true
     s.refreshing = action == .Changed
     if action != .Changed { s.status = "Loading $path" }
+    let query = SearchSpec {}
+    let first: u64 = 0
+    if action == .Back && !s.history.is_empty() {
+        let last = s.history[s.history.len()-1]
+        query = last.query.clone()
+        first = last.first
+    } else if action == .Filter || action == .SearchTree {
+        let text = s.draft.trim().clone()
+        query = SearchSpec { recursive: action == .SearchTree && !text.is_empty(), text: move text }
+    } else if path == s.path && (action == .Changed || action == .Refresh || action == .Hidden) {
+        query = s.query.clone()
+        first = s.first
+    }
     s.queued = .Some(ReadRequest {
-        first: if path == s.path { s.first } else { 0 },
+        first: first, query: move query,
         generation: s.generation, path: path.clone(), action: action.clone(), options: options,
     })
 }
@@ -64,9 +84,16 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
         let details = read_details(request.path, request.names, current, request.generation)
         return ReadResult { request: move request, entries: .None, details: move details }
     }
+    let notice = ""
     let entries: Option<Vec<Item>> = try {
         if current.load(.Acquire) != request.generation {
             .None
+        } else if !request.query.text.is_empty() {
+            let found = search_folder(request.path, request.query, request.options, current, request.generation)?
+            if found.similar { notice = "Similar names" }
+            if found.capped { notice = "Limited to $SEARCH_LIMIT results" }
+            if found.skipped > 0 { notice = "$notice  Skipped ${found.skipped} folders" }
+            .Some(move found.items)
         } else {
             let raw = std.sys.Fs.list(request.path)?
             if current.load(.Acquire) == request.generation {
@@ -83,7 +110,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
         let first = page_start(request.first, items.len())
         details = read_details(request.path, page_names(items, first), current, request.generation)
     }
-    ReadResult { request: move request, entries: move entries, details: move details }
+    ReadResult { request: move request, entries: move entries, details: move details, notice: move notice }
 }
 
 // Only commit history and options after a successful, still-current read.
@@ -99,11 +126,20 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
     }
     if move result.entries is .Some(entries) {
         if result.request.action == .Back {
-            let _ = s.history.pop() ?? ""
-        } else if result.request.path != s.path {
-            s.history.push(s.path.clone())
+            let _ = s.history.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+        } else if result.request.path != s.path || (result.request.action is .Choose { .. } && s.query.recursive) {
+            s.history.push(Location { path: s.path.clone(), query: s.query.clone(), first: s.first })
         }
-        reconcile_selection(mut s.transfer, entries, result.request.path != s.path)
+        s.query = move result.request.query
+        s.notice = move result.notice
+        match result.request.action {
+            .Back | .Up | .Choose { .. } | .EndSearch => {
+                s.draft = s.query.text.clone()
+                s.search_open = !s.draft.is_empty()
+            }
+            _ => {}
+        }
+        reconcile_selection(mut s.transfer, entries, result.request.path != s.path || s.query.recursive)
         s.revision += 1
         s.ready = true
         s.path = result.request.path.clone()
@@ -145,6 +181,13 @@ fn handle(mut s: Browser, action: Action) {
         edit_action(mut s, action)
         return
     }
+    if s.query.recursive {
+        match action {
+            .Poll | .Changed | .Cancel | .Up | .Back | .Refresh | .Hidden | .Next | .Previous |
+            .Choose { .. } | .QueryInput { .. } | .Filter | .SearchTree | .EndSearch => {}
+            _ => return
+        }
+    }
     if action == .AskRecycle {
         if (!s.loading || s.refreshing) && !s.transfer.busy && s.transfer.selected.len() > 0 { queue_bin(mut s, .Inspect) }
         return
@@ -159,6 +202,8 @@ fn handle(mut s: Browser, action: Action) {
     }
     match action {
         .Poll => {}
+        .Find => s.search_open = true
+        .QueryInput { text } => s.draft = text.clone()
         .Cancel => {
             s.generation += 1
             s.queued = .None
@@ -171,6 +216,9 @@ fn handle(mut s: Browser, action: Action) {
             let target = std.path.join_in(std.path.host_flavor(), s.path, s.entries[index].name)
             if s.entries[index].kind == std.sys.FileKind.Dir {
                 navigate(mut s, target, action)
+            } else if s.query.recursive {
+                let parent = std.path.parent_in(std.path.host_flavor(), target) ?? ""
+                if !parent.is_empty() { navigate(mut s, parent, action) }
             } else {
                 s.status = move target
             }
@@ -181,13 +229,13 @@ fn handle(mut s: Browser, action: Action) {
         }
         .Back => {
             if !s.history.is_empty() {
-                let last = s.history[s.history.len() - 1].clone()
+                let last = s.history[s.history.len() - 1].path.clone()
                 navigate(mut s, last, action)
             }
         }
         .Previous => if s.first >= PAGE_SIZE { change_page(mut s, s.first - PAGE_SIZE, action) }
         .Next => if s.first + PAGE_SIZE < s.entries.len() { change_page(mut s, s.first + PAGE_SIZE, action) }
-        .Refresh | .Hidden | .Changed => {
+        .Refresh | .Hidden | .Changed | .Filter | .SearchTree | .EndSearch => {
             let current = s.path.clone()
             navigate(mut s, current, action)
         }
@@ -225,24 +273,36 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             if s.loading && !s.refreshing { v.button("cancel", "Cancel", .Cancel) }
             v.button("back", "Back", .Back)
             v.button("up", "Up", .Up)
-            if s.ready && !s.transfer.busy {
+            if s.ready && !s.transfer.busy && !s.search_open {
+                v.button("find", "Search", .Find)
                 v.button("new", "New folder", .NewFolder)
                 if s.transfer.selected.len() == 1 { v.button("rename", "Rename", .Rename) }
             }
             v.button("refresh", "Refresh", .Refresh)
             v.button("hidden", if s.options.show_hidden { "Hide hidden" } else { "Show hidden" }, .Hidden)
         }
-        transfer_bar(s, mut v)
+        if s.search_open {
+            v.field("query", "Search names", s.draft, ui.FieldSpec {}, |move value| { Action.QueryInput { text: move value } })
+            v.row("search", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("filter", "Filter", .Filter)
+                v.button("tree", "Search subfolders", .SearchTree)
+                v.button("end", "Close search", .EndSearch)
+                v.text("notice", s.notice, ui.StyleId.none())
+            }
+        }
+        if !s.query.recursive { transfer_bar(s, mut v) }
         v.text("path", s.path, ui.StyleId.none())
         v.scroll("items${s.first}${s.path}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
             for i in s.first..end {
                 let item = s.entries[i]
                 v.row("entry$i", ui.Box { gap: 16.0 }) { mut v =>
-                    if item.kind == .Dir || item.kind == .File {
+                    if !s.query.recursive && (item.kind == .Dir || item.kind == .File) {
                         let label = if s.transfer.selected.contains(item.name) { "Deselect" } else { "Select" }
                         v.button("pick$i", "$label ${item.name}", .Toggle { index: i, revision: s.revision })
                     }
-                    if item.kind == std.sys.FileKind.Dir {
+                    if s.query.recursive {
+                        v.button("hit$i", item.name, .Choose { index: i })
+                    } else if item.kind == std.sys.FileKind.Dir {
                         v.button("folder$i", "${item.name}  /", .Choose { index: i })
                     } else {
                         v.text("file$i", item.name, ui.StyleId.none())
