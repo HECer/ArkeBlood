@@ -1,0 +1,57 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+@derive(Eq)
+enum SearchType { Folder, Document, Image, Audio, Video, Archive, Code, Executable, Unknown }
+
+fn type_alias(word: str) -> SearchType {
+    match word {
+        "folder" | "folders" | "dir" => .Folder
+        "document" | "documents" | "doc" | "docs" => .Document
+        "image" | "images" | "picture" | "pictures" | "pic" | "photo" => .Image
+        "audio" | "music" | "sound" => .Audio
+        "video" | "videos" | "movie" => .Video
+        "archive" | "archives" | "zip" | "compressed" => .Archive
+        "code" | "source" => .Code
+        "app" | "apps" | "exe" | "program" | "executable" => .Executable
+        _ => .Unknown
+    }
+}
+
+fn file_group(extension: str) -> SearchType {
+    match extension {
+        "3fr" | "arw" | "avif" | "bmp" | "cr2" | "cr3" | "cur" | "dcr" |
+        "dng" | "erf" | "gif" | "heic" | "heif" | "ico" | "iiq" | "jfif" |
+        "jpeg" | "jpg" | "jxl" | "kdc" | "mef" | "mos" | "nef" | "nrw" |
+        "orf" | "pef" | "png" | "psd" | "raf" | "raw" | "rw2" | "rwl" |
+        "srw" | "svg" | "tif" | "tiff" | "webp" => .Image
+        "avi" | "flv" | "m4v" | "mkv" | "mov" | "mp4" | "mpeg" | "mpg" |
+        "webm" | "wmv" => .Video
+        "aac" | "aiff" | "flac" | "m4a" | "mp3" | "ogg" | "opus" | "wav" |
+        "wma" => .Audio
+        "7z" | "bz2" | "cab" | "dmg" | "gz" | "img" | "iso" | "rar" |
+        "tar" | "tgz" | "vhd" | "vhdx" | "xz" | "zip" | "zst" => .Archive
+        "ahk" | "asm" | "aspx" | "astro" | "au3" | "awk" | "bash" | "bat" |
+        "bib" | "c" | "cc" | "cfg" | "cjs" | "clj" | "cmake" | "cmd" |
+        "conf" | "cpp" | "cs" | "cshtml" | "csproj" | "css" | "cts" | "cxx" |
+        "dart" | "dockerfile" | "editorconfig" | "elm" | "env" | "erb" | "erl" | "ex" |
+        "exs" | "fish" | "fs" | "fsproj" | "go" | "gradle" | "graphql" | "groovy" |
+        "h" | "hcl" | "hh" | "hpp" | "hs" | "htm" | "html" | "hxx" |
+        "ini" | "ipynb" | "java" | "jl" | "js" | "json" | "json5" | "jsonc" |
+        "jsp" | "jsx" | "kt" | "kts" | "less" | "lock" | "lua" | "m" |
+        "mjs" | "mk" | "ml" | "mm" | "nim" | "nix" | "php" | "pl" |
+        "plist" | "pm" | "properties" | "props" | "proto" | "ps1" | "psd1" | "psm1" |
+        "py" | "pyi" | "pyw" | "r" | "razor" | "rb" | "reg" | "resx" |
+        "rs" | "s" | "sass" | "scala" | "scss" | "sh" | "sln" | "slnx" |
+        "sql" | "styl" | "svelte" | "swift" | "targets" | "tex" | "tf" | "toml" |
+        "ts" | "tsx" | "vb" | "vbproj" | "vbs" | "vcxproj" | "vue" | "xaml" |
+        "xml" | "yaml" | "yml" | "zig" | "zsh" => .Code
+        "csv" | "doc" | "docx" | "key" | "log" | "markdown" | "md" | "nfo" |
+        "numbers" | "odp" | "ods" | "odt" | "pages" | "pdf" | "ppt" | "pptx" |
+        "rst" | "rtf" | "tsv" | "txt" | "xls" | "xlsm" | "xlsx" => .Document
+        "appx" | "com" | "dll" | "exe" | "msi" | "msix" | "sys" => .Executable
+        _ => .Unknown
+    }
+}

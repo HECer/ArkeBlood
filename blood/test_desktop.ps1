@@ -36,7 +36,24 @@ try {
     }
     Add-Type -AssemblyName UIAutomationClient
     $element=[System.Windows.Automation.AutomationElement]
-    $w=$element::FromHandle($p.MainWindowHandle)
+    if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No application window after ten seconds' }
+    # A UIA handle obtained before the provider starts may have no descendants.
+    # Reconnect until the first control is available, always on this process.
+    $w = $null
+    for ($i = 0; $i -lt 100; $i++) {
+        $p.Refresh()
+        if ($p.HasExited) { throw "Application exited during startup with $($p.ExitCode)" }
+        if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+            $candidate = $element::FromHandle($p.MainWindowHandle)
+            if ($candidate.Current.ProcessId -eq $p.Id -and
+                $candidate.FindFirst([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+                $w = $candidate
+                break
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (!$w) { throw "No automation children for $binary ($($p.MainWindowTitle))" }
     function Find-Control([string]$name) {
         $condition=[System.Windows.Automation.PropertyCondition]::new($element::NameProperty,$name)
         $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
@@ -47,6 +64,7 @@ try {
     }
     function Wait-Control([string]$name) {
         for ($i = 0; $i -lt 60; $i++) {
+            if ($p.HasExited) { throw "Application exited with $($p.ExitCode) while waiting for $name" }
             if (Find-Control $name) { return }
             Start-Sleep -Milliseconds 100
         }
@@ -125,7 +143,7 @@ public static class ArkeInput {
         throw "Editor did not accept $text, got $($value.Current.Value)"
     }
     Invoke-Control Search
-    Set-NameField 'item101' 'Search names'
+    Set-NameField 'item101 type:doc size:empty' 'Search names'
     Invoke-Control Filter
     Wait-Control '0 items'
     Invoke-Control 'Search subfolders'

@@ -18,7 +18,7 @@ struct Location {
 
 enum Predicate {
     Term { text: str }, Exact { text: str }, Prefix { text: str }, Suffix { text: str },
-    Whole { text: str }, Pattern { glob: Wildcard }, Extension { choices: Vec<str> },
+    Whole { text: str }, Pattern { glob: Wildcard },
     Kind { folder: bool },
 }
 
@@ -26,15 +26,7 @@ struct Clause { negative: bool, predicate: Predicate }
 
 fn predicate(word: str) -> Predicate {
     if word == "file:" { return .Kind { folder: false } }
-    if word == "folder:" || word == "type:folder" { return .Kind { folder: true } }
-    if word.starts_with("ext:") && word.len() > 4 {
-        let choices = Vec.new<str>()
-        let extensions = word[4..word.len()].clone()
-        for choice in extensions.split(";") {
-            if !choice.is_empty() { choices.push(choice.clone()) }
-        }
-        return .Extension { choices: move choices }
-    }
+    if word == "folder:" { return .Kind { folder: true } }
     if word.starts_with("'") { return .Exact { text: word[1..word.len()].clone() } }
     if word.starts_with("^") {
         if word.ends_with("$$") { return .Whole { text: word[1..word.len()-1].clone() } }
@@ -45,12 +37,79 @@ fn predicate(word: str) -> Predicate {
     .Term { text: word.clone() }
 }
 
-fn clauses(text: str) -> Vec<Clause> {
-    let terms = Vec.new<Clause>()
-    for word in std.text.lower(text).split_whitespace() {
-        let negative = word.starts_with("!") && word.len() > 1
+struct Query {
+    names: Vec<Clause> = [],
+    extensions: Vec<str> = [],
+    excluded_extensions: Vec<str> = [],
+    types: Vec<SearchType> = [],
+    excluded_types: Vec<SearchType> = [],
+    size: Option<SizeRange> = .None,
+}
+
+fn query_words(text: str) -> Vec<str> {
+    let words = Vec.new<str>()
+    let start: u64 = 0
+    let quoted = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 34 { quoted = !quoted }
+        if !quoted && (b == 32 || (b >= 9 && b <= 13)) {
+            if start < i { words.push(text[start..i].clone()) }
+            start = i + 1
+        }
+    }
+    if start < text.len() { words.push(text[start..text.len()].clone()) }
+    words
+}
+
+fn clauses(text: str) -> Query {
+    let terms = Query {}
+    for token in query_words(std.text.lower(text)) {
+        let negative = token.starts_with("!") && token.len() > 1
         let start: u64 = if negative { 1 } else { 0 }
-        terms.push(Clause { negative: negative, predicate: predicate(word[start..word.len()].clone()) })
+        let word = token[start..token.len()].clone()
+        if !negative && word.starts_with("size:") {
+            if size_filter(word[5..word.len()]) is .Some(range) {
+                terms.size = .Some(range)
+                continue
+            }
+        }
+        if word.starts_with("type:") {
+            let types = Vec.new<SearchType>()
+            let values = word[5..word.len()].clone().replace(",", ";")
+            for value in values.split(";") {
+                if !value.is_empty() { types.push(type_alias(value)) }
+            }
+            if !types.is_empty() && !types.contains(SearchType.Unknown) {
+                for group in types {
+                    if negative { terms.excluded_types.push(group.clone()) } else { terms.types.push(group.clone()) }
+                }
+                continue
+            }
+        }
+        if word.starts_with("ext:") && word.len() > 4 {
+            let values = word[4..word.len()].clone().replace(",", ";")
+            for value in values.split(";") {
+                let i: u64 = 0
+                while i < value.len() && value.byte(i) == 46 { i += 1 }
+                if i == value.len() { continue }
+                let ext = value[i..value.len()].clone()
+                if negative { terms.excluded_extensions.push(move ext) } else { terms.extensions.push(move ext) }
+            }
+            continue
+        }
+        if !negative && word.starts_with("*.") && word.len() > 2 {
+            let ext = word[2..word.len()].clone()
+            if !has_wildcard(ext) && !ext.contains(".") {
+                terms.extensions.push(move ext)
+                continue
+            }
+        }
+        if word.starts_with("\"") {
+            terms.names.push(Clause { negative: negative, predicate: .Exact { text: word.replace("\"", "") } })
+        } else {
+            terms.names.push(Clause { negative: negative, predicate: predicate(word) })
+        }
     }
     terms
 }
@@ -66,11 +125,21 @@ fn letters(haystack: str, needle: str) -> bool {
     n == needle.len()
 }
 
-fn accepts(terms: Vec<Clause>, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
-    for clause in terms {
+fn accepts(terms: Query, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
+    if terms.size is .Some(_) && kind != .File { return false }
+    let check_type = !terms.types.is_empty() || !terms.excluded_types.is_empty()
+    if check_type || !terms.extensions.is_empty() || !terms.excluded_extensions.is_empty() {
+        let ext = std.path.extension(key) ?? ""
+        if !terms.extensions.is_empty() && (kind != .File || !terms.extensions.contains(ext)) { return false }
+        if kind == .File && terms.excluded_extensions.contains(ext) { return false }
+        if check_type {
+            let group = if kind == .Dir { SearchType.Folder } else { file_group(ext) }
+            if terms.excluded_types.contains(group) || (!terms.types.is_empty() && !terms.types.contains(group)) { return false }
+        }
+    }
+    for clause in terms.names {
         let hit = match clause.predicate {
             .Kind { folder } => if folder { kind == .Dir } else { kind == .File }
-            .Extension { choices } => kind == .File && choices.contains(std.path.extension(key) ?? "")
             .Pattern { glob } => is_match(glob, key)
             .Prefix { text } => key.starts_with(text)
             .Suffix { text } => key.ends_with(text)
@@ -110,6 +179,7 @@ fn skip_tree(key: str) -> bool {
 }
 
 struct SearchResults {
+    unavailable: u64 = 0,
     items: Vec<Item> = [],
     skipped: u64 = 0,
     capped: bool = false,
@@ -153,6 +223,12 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
                 if info.kind == .Dir { queue.push(name.clone()) }
             }
             if !exact && !fuzzy { continue }
+            if terms.size is .Some(range) {
+                let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
+                    std.sys.IoError { .. } => { result.unavailable += 1; continue }
+                }
+                if info.kind != .File || info.len < range.low || info.len > range.high { continue }
+            }
             if spec.recursive && result.items.len() == SEARCH_LIMIT {
                 result.capped = true
                 break

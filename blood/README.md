@@ -26,6 +26,20 @@ with report and excludes draft names. Also supported are `folder:`, `file:`,
 wildcards, a trailing `$` for suffixes and a leading apostrophe for a literal
 substring. Folder filtering tries letters in order if no literal matches exist.
 
+Use double quotes to match a phrase such as `"annual report"`. Combine
+`type:document,image` with `size:1.5mb..10mb` for documents or images in
+that inclusive byte range. Repeated type or extension terms add alternatives.
+`!ext:pdf` and `!type:folder` exclude matching entries. Type groups are
+folder, document, image, audio, video, archive, code and app. They use file
+extensions, including camera RAW formats and disk images.
+
+Size filters apply to files only. Use `=`, `<`, `<=`, `>` or `>=`, or a named
+range from empty, tiny, small, medium, large, huge and gigantic. Units run
+from bytes to TB in powers of 1024. The worker checks size after matching
+the name and type and reports any missing sizes. Decimal values truncate to
+whole bytes using integer arithmetic, which can differ from Rust's floating
+point conversion for very large numbers.
+
 Recursive results show relative paths. Choose a folder to enter it or a file
 to visit its containing folder. **Back** restores the query and page. Recursive
 results are read-only. The scan stops after detecting more than 5,000 matches

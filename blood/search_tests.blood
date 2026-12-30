@@ -1,5 +1,74 @@
 namespace arke
 
+test "binary sizes decimals boundaries saturation and malformed values" {
+    assert byte_count("1.5kb") is .Some(1536)
+    assert byte_count(".125m") is .Some(131072)
+    assert byte_count("2tb") is .Some(2199023255552)
+    assert byte_count("18446744073709551616000g") is .Some(_)
+    assert byte_count("1..3") is .None
+    assert size_filter("<0") is .None
+    assert size_filter("1kb..") is .None
+    assert size_filter("1..2..3") is .None
+    assert accepts(clauses("size:abc"), "size:abc", .File, false)
+    assert !accepts(clauses("size:abc"), "abc", .File, false)
+    let ranges = ["empty", "tiny", "small", "medium", "large", "huge", "gigantic"]
+    let limits: Vec<u64> = [0, 10240, 102400, 1048576, 16777216, 134217728, MAX_BYTES]
+    for i in 0..ranges.len() {
+        let range = size_filter(ranges[i])
+        assert range is .Some(_)
+        if range is .Some(r) {
+            assert r.high == limits[i]
+            if i == 0 { assert r.low == 0 } else { assert r.low == limits[i-1] + 1 }
+        }
+    }
+}
+
+test "type aliases and repeated alternatives combine with quoted phrases" {
+    let terms = clauses("type:docs,photo type:music \"annual report\"")
+    assert accepts(terms, "annual report.nef", .File, false)
+    assert accepts(terms, "annual report.xlsx", .File, false)
+    assert accepts(terms, "annual report.flac", .File, false)
+    assert !accepts(terms, "annual final report.xlsx", .File, true)
+    assert !accepts(terms, "annual report.mp4", .File, false)
+    assert accepts(clauses("type:dir;zip"), "notes", .Dir, false)
+    assert accepts(clauses("type:zip"), "disk.iso", .File, false)
+    assert accepts(clauses("type:source"), "example.csproj", .File, false)
+    assert accepts(clauses("type:program"), "setup.msi", .File, false)
+    assert accepts(clauses("type:movie"), "clip.webm", .File, false)
+    let extensions = clauses("ext:.pdf,.txt *.docx")
+    assert accepts(extensions, "report.pdf", .File, false)
+    assert accepts(extensions, "report.docx", .File, false)
+    assert !accepts(extensions, "report.docx", .Dir, false)
+    let excluded = clauses("!ext:pdf,docx !type:folder")
+    assert !accepts(excluded, "report.pdf", .File, false)
+    assert !accepts(excluded, "docs", .Dir, false)
+    assert accepts(excluded, "report.txt", .File, false)
+}
+
+test "size filters count bytes and ignore directories in both search modes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.write_text("/library/a.txt", "報")?
+        std.sys.write_text("/library/b.txt", "")?
+        std.sys.write_text("/library/docs/c.txt", "1234")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .Find)
+        handle(mut s, .QueryInput { text: "size:empty" })
+        handle(mut s, .Filter)
+        settle_search(mut s)
+        assert s.entries.len() == 1 && s.entries[0].name == "b.txt"
+        let values = ["3..4", "<4", ">3", ">=3", "<=3", "=4", "1kb", "tiny"]
+        let counts: Vec<u64> = [2, 2, 1, 2, 2, 1, 0, 2]
+        for i in 0..values.len() {
+            handle(mut s, .QueryInput { text: "type:document size:${values[i]}" })
+            handle(mut s, .SearchTree)
+            settle_search(mut s)
+            assert s.entries.len() == counts[i]
+        }
+    }
+}
+
 test "search combines anchors extensions exclusions and wildcards" {
     let terms = clauses("^report ext:PDF;txt !draft *2026*")
     assert accepts(terms, "report2026.pdf", .File, false)

@@ -9,12 +9,20 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, live directory updates | Windows locale keys, protected attributes, link handling, drive eject and watcher recovery |
 | Explorer UI | Windows native window, folder navigation, background reads, cancellation, refresh, hidden toggle, paging and name-based multi-selection | Interrupting active OS reads, full rendering, tabs, panes, keyboard ranges, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
-| Search | Filename filters, ordered-letter fallback, recursive query, relative results and Back | Index service, nested updates, ranking, pinyin, size, date, content and tag predicates |
+| Search | Filename filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results and Back | Index service, nested updates, ranking, pinyin, date, content, path and tag predicates |
 | Content | None | Archives, formats, previews, thumbnails, video, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI builds | Localization, supported platforms, installers, updates, CI and clean Blood-only builds |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
 Next, extend query support and implement indexing. Run builds and tests via the isolated Windows runner in `test_background.ps1`.
+
+The December 30 query update passed 29 native tests, one real-directory
+listing test and both isolated UI runs with `item101 type:doc size:empty`.
+The first release run found no startup controls. The driver now waits for
+the application process to expose its automation tree before binding to
+the window. The full rerun passed. The original timing issue has no
+confirmed root cause.
+
 Use disposable fixture trees for write operations. Measure startup, large folder
 navigation, interactive latency, memory, search and file operations on identical
 fixtures and hardware. Repeat after optimization and publish the measurements
