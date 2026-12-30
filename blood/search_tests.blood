@@ -18,6 +18,11 @@ test "folder terms match the full parent in both scans and a reused index" {
         handle(mut s, .SearchTree)
         settle_search(mut s)
         assert s.notice == "Indexed results" && s.entries.len() == 1 && s.entries[0].key == "report.txt"
+        s.watch_ready = true
+        handle(mut s, .QueryInput { text: "library$$/report" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.notice == "Indexed results" && s.entries.len() == 1 && s.entries[0].key == "pictures-report.txt"
         handle(mut s, .QueryInput { text: "library/Pictures\\古/ ext:png" })
         handle(mut s, .SearchTree)
         settle_search(mut s)

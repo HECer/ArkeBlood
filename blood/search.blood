@@ -286,12 +286,22 @@ fn size_matches(root: str, name: str, range: SizeRange, mut result: SearchResult
 fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.Atomic<u64>, generation: u64)
     -> SearchResults needs { std.sys.Fs } {
     let result = SearchResults { reused: true }
+    // Consecutive siblings usually share a parent, even after branch repair.
+    let previous = ""
+    let checked = false
+    let include = false
     for row in index.rows {
         if current.load(.Acquire) != generation { return SearchResults {} }
         if !accepts(terms, row.key, row.kind, false) { continue }
         if !terms.folders.is_empty() {
-            let parent = std.path.parent_in(std.path.host_flavor(), child_path(root, row.name)) ?? ""
-            if !matches_words(terms.folders, std.text.lower(parent).replace("\\", "/"), .Dir, false) { continue }
+            let relative = std.path.parent_in(std.path.host_flavor(), row.name) ?? ""
+            if !checked || previous != relative {
+                let path = if relative.is_empty() { root.clone() } else { child_path(root, relative) }
+                include = matches_words(terms.folders, std.text.lower(path).replace("\\", "/"), .Dir, false)
+                previous = relative.clone()
+                checked = true
+            }
+            if !include { continue }
         }
         if terms.size is .Some(range) {
             if !size_matches(root, row.name, range, mut result) { continue }

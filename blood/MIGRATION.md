@@ -17,6 +17,38 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 Next, extend query support and add persistent indexing.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
+## Parent path search, December 30
+
+The ZIP commit `49390798` passed a fresh Windows build with Blood 0.0.26,
+Clang 20.1.8, no Rust tools on PATH, 48 native tests, one listing test and
+both private desktop suites. Path filtering at `d2d712fa` passed 49 native
+tests and release UI automation. Reusing the last parent comparison passed
+all 49 tests including the new root-only suffix assertion.
+
+Six paired trials on the same Windows machine compared Blood release
+builds before and after reusing the last parent match. Each process ran
+20 searches over 4,096 files. One warmup preceded each mode. The driver
+alternates binary order and checks all output paths in order, including
+2,560 results per folder batch. Medians in milliseconds include startup.
+
+| Batch | Before | After |
+| --- | ---: | ---: |
+| Folder, fresh scans | 199.26 | 206.97 |
+| Folder, index | 40.15 | 28.53 |
+| Folder, branch repair | 51.66 | 40.95 |
+| Filename, fresh scans | 213.11 | 213.15 |
+| Filename, index | 28.06 | 28.15 |
+| Filename, branch repair | 39.55 | 39.35 |
+
+The optimization affects only indexed path queries. Folder scan medians
+rose 3.9% in this run. The PC was in use and timing varies. These numbers
+do not measure Rust, UI latency or a cold disk. To reproduce, run the
+background SearchBench suite at `d2d712fa`, save its release executable as
+`blood/parent_before.exe`, then run the same suite at the optimized revision
+with `ARKE_COMPARE_SEARCH=1`. Only use a trusted locally built baseline.
+
+## Earlier checks
+
 The incremental update tests compare repaired results with a full scan,
 check that unaffected siblings survive, and cover removal, cancellation,
 ambiguous event paths and queue saturation. The first release run observed
