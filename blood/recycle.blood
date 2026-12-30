@@ -1,0 +1,149 @@
+namespace arke
+
+// Opaque Shell IDs are issued by the recycle callback and never read from disk.
+struct Recycled {
+    parent: str,
+    name: str,
+    pidl: Vec<u8>,
+}
+struct BinGroup { entries: Vec<Recycled> }
+
+fn bin_identity(parent: str, name: str) -> std.sys.FileId needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = child_path(parent, name)
+    let info = std.sys.Fs.lstat(path)?
+    if name_error(name).is_empty() && (info.kind == .File || info.kind == .Dir) {
+        if info.file_id() is .Some(id) { return id }
+    }
+    fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+}
+
+fn inspect_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<bool>) needs { std.sys.Fs } {
+    for name in job.names {
+        if stop.load(.Acquire) { return }
+        try {
+            r.identities.push(bin_identity(job.source, name)?)
+        } catch {
+            std.sys.IoError { path, .. } => {
+                r.failed += 1
+                r.problem = path.clone()
+                return
+            }
+        }
+    }
+}
+
+fn recycle_one(parent: str, name: str, identity: std.sys.FileId) -> Recycled needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
+    let path = child_path(parent, name)
+    if !(std.os.target() is .Windows) || bin_identity(parent, name)? != identity {
+        fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    }
+    let wide = std.sys.to_win32_wide_path(path)
+    let leaf = std.sys.utf8_to_utf16_nul(name)
+    let pidl = Vec.filled<u8>(65536, 0)
+    let length = RenameWin.bin_operation(wide, leaf, mut pidl.items.slice_mut(0, 65536), 0)
+    if length <= 0 {
+        fail std.sys.IoError { kind: .Other { code: length }, path: path.clone() }
+    }
+    pidl.truncate(length.to_u64())
+    Recycled { parent: parent.clone(), name: name.clone(), pidl: move pidl }
+}
+
+fn restore_one(item: Recycled) -> bool needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
+    let target = child_path(item.parent, item.name)
+    if std.sys.Fs.exists(target)? { return false }
+    if std.sys.Fs.lstat(item.parent)?.kind != .Dir {
+        fail std.sys.IoError { kind: .NotDir, path: item.parent.clone() }
+    }
+    let wide = std.sys.to_win32_wide_path(item.parent)
+    let leaf = std.sys.utf8_to_utf16_nul(item.name)
+    let bytes = item.pidl.clone()
+    let n = bytes.len()
+    let code = RenameWin.bin_operation(wide, leaf, mut bytes.items.slice_mut(0, n), 1)
+    if code <= 0 {
+        fail std.sys.IoError { kind: .Other { code: code }, path: target.clone() }
+    }
+    true
+}
+
+fn bin_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<bool>,
+             reports: std.sync.Channel<TransferReport>) needs { std.sys.Fs, RenameWin } {
+    let restoring = job.operation == .Restore
+    let count = if restoring { job.bin.len() } else { job.names.len() }
+    for i in 0..count {
+        if stop.load(.Acquire) {
+            if restoring { r.bin.push(job.bin[i].clone()) }
+            continue
+        }
+        try {
+            if restoring {
+                if restore_one(job.bin[i])? { r.copied += 1 }
+                else {
+                    r.skipped += 1
+                    r.bin.push(job.bin[i].clone())
+                }
+            } else {
+                r.bin.push(recycle_one(job.source, job.names[i], job.identities[i])?)
+                r.copied += 1
+            }
+        } catch {
+            std.sys.IoError { path, .. } => {
+                if restoring { r.bin.push(job.bin[i].clone()) }
+                r.failed += 1
+                r.problem = path.clone()
+            }
+        }
+        let _ = reports.try_send(TransferReport {
+            copied: r.copied, skipped: r.skipped, failed: r.failed,
+        })
+    }
+}
+
+fn queue_bin(mut s: Browser, op: Operation) {
+    if s.transfer.busy || !s.ready { return }
+    let job = TransferBatch { operation: op, names: [], source: s.path.clone(), destination: "", keep_both: false }
+    if op == .Restore {
+        if s.transfer.bin.is_empty() { return }
+        job.bin = s.transfer.bin[s.transfer.bin.len() - 1].entries.clone()
+    } else if op == .Recycle {
+        if s.transfer.confirm_names.is_empty() || s.transfer.confirm_names.len() != s.transfer.identities.len() { return }
+        job.names = move s.transfer.confirm_names
+        job.identities = move s.transfer.identities
+        s.transfer.confirm_names = []
+        s.transfer.identities = []
+    } else {
+        for entry in s.entries {
+            if s.transfer.selected.contains(entry.name) { job.names.push(entry.name.clone()) }
+        }
+        if job.names.is_empty() { return }
+        s.transfer.confirm_names = job.names.clone()
+    }
+    s.transfer.operation = op
+    s.transfer.job = .Some(move job)
+    s.transfer.busy = true
+    s.transfer.stopping = false
+    s.transfer.message = if op == .Restore { "Restoring…" } else if op == .Inspect { "Checking items…" } else { "Recycling…" }
+}
+
+test "recycle requires confirmation and a matching identity for every name" {
+    let s = browser("home")
+    s.ready = true
+    s.loading = false
+    s.transfer.confirm_names.push("data.txt")
+    handle(mut s, .ConfirmRecycle)
+    assert !s.transfer.busy
+    s.transfer.confirming = true
+    handle(mut s, .ConfirmRecycle)
+    assert !s.transfer.busy
+    s.transfer.confirming = true
+    handle(mut s, .Dismiss)
+    assert !s.transfer.confirming
+    assert s.transfer.job is .None
+}
+
+test "restore outside a recycle session submits no writes" {
+    let s = browser("home")
+    s.ready = true
+    handle(mut s, .RestoreBin)
+    assert !s.transfer.busy
+    assert s.transfer.job is .None
+}

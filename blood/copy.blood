@@ -1,9 +1,11 @@
 namespace arke
 
 @derive(Copy, Eq)
-enum Operation { Copy, Move, Undo, Redo }
+enum Operation { Copy, Move, Undo, Redo, Inspect, Recycle, Restore }
 
 struct TransferBatch {
+    identities: Vec<std.sys.FileId> = [],
+    bin: Vec<Recycled> = [],
     operation: Operation = .Copy,
     records: Vec<MoveRecord> = [],
     source: str,
@@ -13,6 +15,8 @@ struct TransferBatch {
 }
 
 struct TransferReport {
+    identities: Vec<std.sys.FileId> = [],
+    bin: Vec<Recycled> = [],
     inverse: Vec<MoveRecord> = [],
     completed: Set<str> = Set.new<str>(),
     pending: Vec<MoveRecord> = [],
@@ -127,7 +131,11 @@ fn transfer_worker(jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Chan
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
         let report = TransferReport {}
-        if job.operation != .Copy {
+        if job.operation == .Inspect {
+            inspect_batch(job, mut report, stop)
+        } else if job.operation == .Recycle || job.operation == .Restore {
+            bin_batch(job, mut report, stop, reports)
+        } else if job.operation != .Copy {
             move_batch(job, mut report, stop, reports)
         } else {
             for name in job.names {

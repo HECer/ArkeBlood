@@ -1,6 +1,10 @@
 namespace arke
 
 struct Transfer {
+    bin: Vec<BinGroup> = [],
+    confirming: bool = false,
+    confirm_names: Vec<str> = [],
+    identities: Vec<std.sys.FileId> = [],
     cut: bool = false,
     operation: Operation = .Copy,
     undo: Vec<MoveGroup> = [],
@@ -81,11 +85,13 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
             v.button("clear", "Clear", .Clear)
             if !t.busy {
                 v.button("copy", "Copy (${t.selected.len()})", .Copy)
+                if std.os.target() is .Windows { v.button("trash", "Recycle", .AskRecycle) }
                 v.button("cut", "Cut (${t.selected.len()})", .Cut)
             }
         }
+        if !t.busy && !t.bin.is_empty() { v.button("restore", "Restore recycled", .RestoreBin) }
         if t.busy {
-            v.button("stop", if t.operation == .Copy { "Stop copy" } else { "Stop move" }, .StopTransfer)
+            v.button("stop", if t.operation == .Copy { "Stop copy" } else { "Stop operation" }, .StopTransfer)
         } else if !t.names.is_empty() && (!t.cut || t.source != s.path) {
             let verb = if t.cut { "Move here" } else { "Paste" }
             v.button("paste", "$verb (${t.names.len()})", .Paste { keep_both: false })
@@ -117,6 +123,9 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
         let verb = match s.transfer.operation {
             .Copy => "copied"
             .Move => "moved"
+            .Inspect => "checked"
+            .Recycle => "recycled"
+            .Restore => "restored"
             .Undo => "restored"
             .Redo => "redone"
         }
@@ -124,7 +133,16 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
         s.transfer.message = "$label · ${r.copied} $verb · ${r.skipped} skipped · ${r.failed} failed"
         if !r.problem.is_empty() { s.transfer.message.push(" · ${r.problem}") }
         if r.done {
-            if s.transfer.operation != .Copy { settle_moves(mut s.transfer, move r) }
+            if s.transfer.operation == .Inspect {
+                s.transfer.confirming = !r.stopped && r.failed == 0 && r.identities.len() == s.transfer.confirm_names.len()
+                s.transfer.identities = move r.identities
+                if s.transfer.confirming { s.transfer.message = "" }
+            } else if s.transfer.operation == .Recycle || s.transfer.operation == .Restore {
+                if s.transfer.operation == .Restore {
+                    let _ = s.transfer.bin.pop() ?? BinGroup { entries: [] }
+                }
+                if !r.bin.is_empty() { s.transfer.bin.push(BinGroup { entries: move r.bin }) }
+            } else if s.transfer.operation != .Copy { settle_moves(mut s.transfer, move r) }
             s.transfer.busy = false
             s.transfer.stopping = false
             s.dirty = true

@@ -49,6 +49,7 @@ struct Editor {
 // Both Win32 calls are thread-safe. Last-error state belongs to this worker thread.
 shareable extern service RenameWin {
     fn move_file(@ptr source: [u16], @ptr target: [u16], flags: u32) -> i32 = "MoveFileExW"
+    fn bin_operation(@ptr path: [u16], @ptr leaf: [u16], mut pidl: [u8], restore: i32) -> i32 = "arke_bin_operation"
     fn last_error() -> u32 = "GetLastError"
 }
 

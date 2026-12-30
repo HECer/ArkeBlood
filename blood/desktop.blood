@@ -2,7 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
-    NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
+    AskRecycle, ConfirmRecycle, RestoreBin, NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
     Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Cut, UndoMove { revision: u64 }, RedoMove { revision: u64 }, Paste { keep_both: bool }, StopTransfer,
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
@@ -129,8 +129,28 @@ fn change_page(mut s: Browser, first: u64, action: Action) {
 }
 
 fn handle(mut s: Browser, action: Action) {
+    if s.transfer.busy && s.transfer.operation == .Inspect {
+        if action == .StopTransfer { s.transfer.stopping = true }
+        return
+    }
+    if s.transfer.confirming {
+        if action == .Dismiss { s.transfer.confirming = false }
+        if action == .ConfirmRecycle {
+            s.transfer.confirming = false
+            queue_bin(mut s, .Recycle)
+        }
+        return
+    }
     if s.editor.open {
         edit_action(mut s, action)
+        return
+    }
+    if action == .AskRecycle {
+        if (!s.loading || s.refreshing) && !s.transfer.busy && s.transfer.selected.len() > 0 { queue_bin(mut s, .Inspect) }
+        return
+    }
+    if action == .RestoreBin {
+        queue_bin(mut s, .Restore)
         return
     }
     if action == .NewFolder || action == .Rename {
@@ -182,6 +202,21 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let end = if count < s.first + PAGE_SIZE { count } else { s.first + PAGE_SIZE }
     let summary = if count > PAGE_SIZE { "${s.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        if s.transfer.confirming {
+            v.text("question", "Send ${s.transfer.confirm_names.len()} selected items to the Recycle Bin?", ui.StyleId.none())
+            v.text("location", s.path, ui.StyleId.none())
+            v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("cancelBin", "Cancel", .Dismiss)
+                v.button("sendBin", "Send to Recycle Bin", .ConfirmRecycle)
+            }
+            v.scroll("selectedNames", ui.Box { h: .Fill }) { mut v =>
+                let names = s.transfer.confirm_names
+                for i in 0..names.len() {
+                    v.text("name$i", names[i], ui.StyleId.none())
+                }
+            }
+            return
+        }
         if s.editor.open {
             draw_editor(s, mut v)
             return
@@ -324,7 +359,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             if paths.try_send(s.path.clone()) is .Ok(_) { watching = s.path.clone() }
         }
         if changes.try_recv() is .Ok(_) { s.dirty = true }
-        if !s.editor.open && !s.loading && s.dirty {
+        if !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
             s.dirty = false
             handle(mut s, .Changed)
         }

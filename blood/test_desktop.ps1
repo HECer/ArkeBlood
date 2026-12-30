@@ -1,11 +1,12 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
+param([switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
 if (!$IsolatedDesktop) {
     $logPath = [System.IO.Path]::GetTempFileName()
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
+        if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
         if ($Delayed) { $arguments += ' -Delayed' }
         $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments)
@@ -49,7 +50,9 @@ try {
             if (Find-Control $name) { return }
             Start-Sleep -Milliseconds 100
         }
-        throw "Missing UI element $name"
+        $labels = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.Name } | Select-Object -Last 8
+        throw "Missing UI element $name. Last controls $labels"
     }
     if ($Delayed) {
         Wait-Control Cancel
@@ -66,9 +69,15 @@ try {
     Wait-Control '資料  /'
     . "$PSScriptRoot/move_checks.ps1"
     function Close-TestWindow {
-        if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000) -or $p.ExitCode -ne 0) {
-            throw 'Explorer did not exit cleanly'
-        }
+        if (!$p.CloseMainWindow()) { throw "No main window for $($p.Id)" }
+        if (!$p.WaitForExit(15000)) { throw "Shutdown timed out for $($p.Id)" }
+        if ($p.ExitCode -ne 0) { throw "Explorer exit code $($p.ExitCode)" }
+    }
+    if ($BinOnly) {
+        . "$PSScriptRoot/recycle_checks.ps1"
+        Test-RecycleHistory $root
+        Close-TestWindow
+        return
     }
     if ($MovesOnly) {
         Test-MoveHistory $root

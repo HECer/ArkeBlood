@@ -53,6 +53,26 @@ This check and the move are separate operations, so avoid concurrent external
 renames. Each move disables replacement. Cross-volume moves, links, history
 across restarts and the Windows clipboard are still pending.
 
+## Windows Recycle Bin
+
+Select files or folders, choose **Recycle**, review the folder and names,
+then choose **Send to Recycle Bin**. Cancel leaves the selection in place.
+Blood checks the identity of each item before showing the confirmation and
+again before calling Windows. The check and the Shell operation are separate,
+so avoid concurrent changes during the operation.
+
+**Restore recycled** restores the latest batch from this session. A name
+already present is skipped and remains available to retry. The Shell can
+choose a new name if a collision occurs after the check. Successful restores
+leave the batch. The browser does not persist these receipts across restarts.
+Use the Windows Recycle Bin for earlier sessions or missing receipts.
+
+The Blood worker uses a C adapter for the Windows Shell COM interfaces.
+The adapter requests recycling and rejects delete callbacks without the
+recycle flag. There is no permanent-delete command. Bin availability, capacity
+and retention depend on Windows settings. The Rust fast path that writes
+bin metadata directly has not been ported.
+
 ## Filename utilities
 Run `arke.exe --list DIRECTORY [PATTERN]` to list one folder with directories first.
 This mode marks directory names with a trailing slash, skips OS-hidden entries,
@@ -86,6 +106,8 @@ blood build --release -o explorer.exe
 # Use PowerShell 7.4+ with permission to create a private Windows desktop.
 # Add -MovesOnly to run just the move, conflict and history scenario.
 ./test_desktop.ps1
+# Uses the real Windows Recycle Bin with disposable files in a private desktop.
+./test_desktop.ps1 -BinOnly
 # Hold the startup response until the UI accepts Cancel and Refresh.
 blood build arke.delayed.main -o delayed.exe
 ./test_desktop.ps1 -Delayed
