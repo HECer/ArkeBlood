@@ -403,6 +403,13 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
 }
 
 pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let timing = StartupTiming {}
+    provide { RenameWin, ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
+        return launch_browser(mut timing)
+    }
+}
+
+fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, RenameWin, ui.WindowHost, std.tasks.Tasks, std.os.Libc } {
     let args = std.os.args()
     let home = std.os.env("USERPROFILE") ?? (std.os.env("HOME") ?? ".")
     let path = if args.is_empty() { home.clone() } else { args[0].clone() }
@@ -417,20 +424,18 @@ pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     defer std.sync.Channel.release(move paths)
     defer std.sync.Channel.release(move changes)
     let code: u8 = 0
-    provide { RenameWin, ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
-        scope {
-            let watcher = fork { monitor(paths, changes) }
-            let a = fork { worker(requests, results, current) }
-            let b = fork { worker(requests, results, current) }
-            code = run_browser(browser(path), requests, results, current, paths, changes)
-            paths.close()
-            changes.close()
-            requests.close()
-            results.close()
-            std.tasks.Task.join_ok(move watcher)
-            std.tasks.Task.join_ok(move a)
-            std.tasks.Task.join_ok(move b)
-        }
+    scope {
+        let watcher = fork { monitor(paths, changes) }
+        let a = fork { worker(requests, results, current) }
+        let b = fork { worker(requests, results, current) }
+        code = run_browser(browser(path), requests, results, current, paths, changes, mut timing)
+        paths.close()
+        changes.close()
+        requests.close()
+        results.close()
+        std.tasks.Task.join_ok(move watcher)
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
     }
     code
 }
@@ -449,7 +454,7 @@ fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     else if s.ready { sh.every("changes", std.time.millis(250), .Poll) }
 }
 
-fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
+fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin, std.sys.Clock } {
     let edits = std.sync.Channel.new<NameEdit>(1)
     let archives = std.sync.Channel.new<ZipJob>(1)
     let pages = std.sync.Channel.new<ZipReply>(1)
@@ -469,7 +474,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         let editor = fork { name_worker(edits, replies) }
         let copier = fork { transfer_worker(jobs, reports, stop) }
         let reader = fork { archive_worker(archives, pages, current) }
-        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies, archives, pages)
+        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies, archives, pages, mut timing)
         archives.close()
         pages.close()
         std.tasks.Task.join_ok(move reader)
@@ -487,7 +492,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
 fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>,
     jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>,
-    archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>) -> u8 needs { ui.WindowHost } {
+    archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
     // A worker can discard a cancelled request before sorting a large directory.
@@ -564,9 +569,25 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 active += 1
             }
         }
+        // Runner.next normally waits for the next timer after presentation.
+        // Return immediately at the two measurement boundaries.
+        if timing.enabled && (timing.frame == 0 || s.ready) {
+            if s.ready { timing.ready = std.time.wall_ns() }
+            runner.wake_now()
+        }
         if !runner.next(mut s, shell,
             |_id, state, mut v| { draw_browser(state, mut v) },
             |mut state, move msg, mut _cmds| { handle(mut state, msg) }) { break }
+        if timing.enabled && runner.is_open(1) {
+            let now = std.time.wall_ns()
+            if timing.frame == 0 { timing.frame = now }
+            if timing.ready != 0 {
+                timing.listing = now
+                timing.entries = s.entries.len()
+                break
+            }
+            if !s.loading { return 3 }
+        }
     }
     0
 }

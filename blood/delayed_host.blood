@@ -28,7 +28,8 @@ pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
         scope {
             let watcher = fork { monitor(paths, changes) }
             let task = fork { delayed_start(requests, results, current) }
-            code = run_browser(browser(args[0]), requests, results, current, paths, changes)
+            let timing = StartupTiming {}
+            code = run_browser(browser(args[0]), requests, results, current, paths, changes, mut timing)
             paths.close()
             changes.close()
             requests.close()

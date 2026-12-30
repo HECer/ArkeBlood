@@ -1,0 +1,38 @@
+namespace arke
+
+// Only the benchmark entry point enables timing and exits after listing.
+// Bracket the UI iteration because Runner's draw callback is pure.
+struct StartupTiming {
+    enabled: bool = false,
+    frame: i64 = 0,
+    ready: i64 = 0,
+    listing: i64 = 0,
+    entries: u64 = 0,
+}
+
+pub fn arke.startup_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 2 && args[1] == "--list" {
+        let start = std.sys.Clock.now()
+        let entries = std.sys.Fs.list(args[0])?
+        let read = std.sys.Clock.now()
+        let items = select_items(entries, "*", ListingOptions {})
+        let end = std.sys.Clock.now()
+        // Check the whole order outside the timed interval.
+        for i in 1..items.len() {
+            if by_folder(items[i-1], items[i]) == .Greater { return 4 }
+        }
+        std.sys.Stdio.write_out("items: ${items.len()}\nlist_enumerate_ns: ${read-start}\nlist_total_ns: ${end-start}\n")?
+        return 0
+    }
+    if args.len() != 1 { return 2 }
+    let timing = StartupTiming { enabled: true }
+    let code: u8 = 0
+    provide { RenameWin, ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
+        code = launch_browser(mut timing)
+    }
+    if code != 0 { return code }
+    if timing.frame == 0 || timing.listing == 0 { return 3 }
+    std.sys.Stdio.write_out("entries: ${timing.entries}\nfirst_frame_ns: ${timing.frame}\nready_ns: ${timing.ready}\nfirst_listing_ns: ${timing.listing}\n")?
+    0
+}
