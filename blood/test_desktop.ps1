@@ -52,7 +52,22 @@ try {
     Wait-Control '1–100 of 101 items'
     Invoke-Control Next
     Wait-Control 'item101.txt'
+    # Changes must refresh the visible page without resetting it.
+    $last = Join-Path $child 'item101.txt'
+    [System.IO.File]::WriteAllText($last, '1234567')
+    [System.IO.File]::SetLastWriteTimeUtc($last, [datetime]'2025-03-04T05:06:07Z')
+    Wait-Control '7 bytes    2025-03-04 05:06:07 UTC'
+    Wait-Control '101–101 of 101 items'
+    [System.IO.File]::WriteAllText((Join-Path $child 'item102.txt'), 'x')
+    Wait-Control 'item102.txt'
+    Wait-Control '101–102 of 102 items'
     Invoke-Control Previous
+    Wait-Control 'item1.txt'
+    Invoke-Control Next
+    Wait-Control 'item102.txt'
+    [System.IO.File]::Delete($last)
+    [System.IO.File]::Delete((Join-Path $child 'item102.txt'))
+    Wait-Control '100 items'
     Wait-Control 'item1.txt'
     Invoke-Control Back
     Wait-Control $root
@@ -61,7 +76,24 @@ try {
     Wait-Control $child
     Invoke-Control Up
     Wait-Control $root
+    # Leaving a folder releases its watcher. Windows can then rename it.
+    $moved = Join-Path $root 'renamed'
+    for ($i = 0; $i -lt 50; $i++) {
+        try {
+            [System.IO.Directory]::Move($child, $moved)
+            break
+        } catch [System.IO.IOException] {
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    Wait-Control 'renamed  /'
     $file = Join-Path $root 'updated.txt'
+    [System.IO.File]::WriteAllText($file, '')
+    Wait-Control 'updated.txt'
+    [System.IO.File]::Move($file, (Join-Path $root 'moved.txt'))
+    Wait-Control 'moved.txt'
+    [System.IO.File]::Delete((Join-Path $root 'moved.txt'))
+    Wait-Control '1 item'
     [System.IO.File]::WriteAllText($file, '')
     Invoke-Control Refresh
     Wait-Control 'updated.txt'

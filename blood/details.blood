@@ -1,0 +1,59 @@
+namespace arke
+
+const PAGE_SIZE: u64 = 100
+
+fn page_start(requested: u64, count: u64) -> u64 {
+    if count == 0 { return 0 }
+    if requested < count { return requested }
+    ((count - 1) / PAGE_SIZE) * PAGE_SIZE
+}
+
+fn page_names(entries: Vec<Item>, first: u64) -> Vec<str> {
+    let names = Vec.new<str>()
+    let limit = if entries.len() < first + PAGE_SIZE { entries.len() } else { first + PAGE_SIZE }
+    for i in first..limit { names.push(entries[i].name.clone()) }
+    names
+}
+
+fn detail(path: str) -> str needs { std.sys.Fs } {
+    let info = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { .. } => return "Unavailable"
+    }
+    let kind = match info.kind {
+        .Dir => "Folder"
+        .Symlink => "Link"
+        .File => if info.len == 1 { "1 byte" } else { "${info.len} bytes" }
+        .Other => "Other"
+    }
+    let stamp = std.time.format_rfc3339(info.modified)
+    "$kind    ${stamp[0..10]} ${stamp[11..19]} UTC"
+}
+
+fn read_details(path: str, names: Vec<str>, current: std.sync.Atomic<u64>, generation: u64)
+    -> Vec<str> needs { std.sys.Fs } {
+    let details = Vec.new<str>()
+    for name in names {
+        if current.load(.Acquire) != generation { break }
+        details.push(detail(std.path.join_in(std.path.host_flavor(), path, name)))
+    }
+    details
+}
+test "details distinguish bytes, directories and disappeared names" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/a", "a")?
+        std.sys.write_text("/library/b", "報")?
+        assert detail("/library/a").starts_with("1 byte ")
+        assert detail("/library/b").starts_with("3 bytes ")
+        assert detail("/library").starts_with("Folder ")
+        assert detail("/library/missing") == "Unavailable"
+    }
+}
+
+test "live refresh moves a vanished page to the last available one" {
+    assert page_start(100, 0) == 0
+    assert page_start(100, 100) == 0
+    assert page_start(100, 101) == 100
+    assert page_start(300, 200) == 100
+    assert page_start(300, 201) == 200
+}

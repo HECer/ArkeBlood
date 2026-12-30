@@ -6,7 +6,13 @@ Back, Up, Refresh and Show hidden operate on the current view. Selecting a file
 displays its path. File launching and editing are still pending.
 
 The browser displays up to 100 entries per page. Two workers read and sort
-folders outside the UI thread. A newer request replaces any queued request.
+folders outside the UI thread. Workers look up file size and UTC modification
+time only for the current page. An entry that disappears during the lookup
+shows as unavailable. A separate worker watches the current folder and groups
+changes into refreshes. Refresh remains available if a filesystem cannot be
+watched. Automatic refresh preserves the page unless that page disappears.
+
+A newer request replaces any queued request.
 Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
@@ -74,5 +80,8 @@ checks passed. One local run after compilation gave these medians.
 | `report_??????_??.txt` | 64.38 | 72.48 |
 | `*port*報*missing` | 79.16 | 86.75 |
 
-The small differences are sensitive to machine load. This sample cannot
+A later run with the desktop watch dependency present produced Rust/Blood
+medians of 157.61/213.27, 94.27/146.30 and 106.71/132.55 ms respectively.
+All outputs still matched. Both programs varied considerably between runs.
+The comparison includes process and pipe costs and does not isolate a cause. This sample cannot
 establish which language would run the complete explorer faster.

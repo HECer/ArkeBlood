@@ -1,14 +1,18 @@
 namespace arke
 
 @derive(Copy, Eq)
-enum Action { Poll, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
+enum Action { Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
     generation: u64 = 0,
+    ready: bool = false,
+    refreshing: bool = false,
+    dirty: bool = false,
     loading: bool = false,
     queued: Option<ReadRequest> = .None,
     path: str,
     entries: Vec<Item>,
+    details: Vec<str> = [],
     history: Vec<str>,
     options: ListingOptions = ListingOptions {},
     first: u64 = 0,
@@ -20,11 +24,14 @@ struct ReadRequest {
     path: str,
     action: Action,
     options: ListingOptions,
+    first: u64 = 0,
+    names: Vec<str> = [],
 }
 
 struct ReadResult {
     request: ReadRequest,
     entries: Option<Vec<Item>>,
+    details: Vec<str> = [],
 }
 
 fn browser(path: str) -> Browser {
@@ -38,13 +45,19 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     if action == .Hidden { options.show_hidden = !options.show_hidden }
     s.generation += 1
     s.loading = true
-    s.status = "Loading $path"
+    s.refreshing = action == .Changed
+    if action != .Changed { s.status = "Loading $path" }
     s.queued = .Some(ReadRequest {
+        first: if path == s.path { s.first } else { 0 },
         generation: s.generation, path: path.clone(), action: action, options: options,
     })
 }
 
 fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> ReadResult needs { std.sys.Fs } {
+    if request.action == .Next || request.action == .Previous {
+        let details = read_details(request.path, request.names, current, request.generation)
+        return ReadResult { request: move request, entries: .None, details: move details }
+    }
     let entries: Option<Vec<Item>> = try {
         if current.load(.Acquire) != request.generation {
             .None
@@ -59,27 +72,52 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
     } catch {
         std.sys.IoError { .. } => .None
     }
-    ReadResult { request: move request, entries: move entries }
+    let details = Vec.new<str>()
+    if entries is .Some(items) {
+        let first = page_start(request.first, items.len())
+        details = read_details(request.path, page_names(items, first), current, request.generation)
+    }
+    ReadResult { request: move request, entries: move entries, details: move details }
 }
 
 // Only commit history and options after a successful, still-current read.
 fn finish_read(mut s: Browser, move result: ReadResult) {
     if result.request.generation != s.generation { return }
     s.loading = false
+    s.refreshing = false
+    if result.request.action == .Previous || result.request.action == .Next {
+        s.first = result.request.first
+        s.details = move result.details
+        s.status = ""
+        return
+    }
     if move result.entries is .Some(entries) {
         if result.request.action == .Back {
             let _ = s.history.pop() ?? ""
         } else if result.request.path != s.path {
             s.history.push(s.path.clone())
         }
+        s.ready = true
         s.path = result.request.path.clone()
         s.entries = move entries
         s.options = result.request.options
-        s.first = 0
-        s.status = ""
+        s.first = page_start(result.request.first, s.entries.len())
+        s.details = move result.details
+        if result.request.action != .Changed { s.status = "" }
     } else {
         s.status = "Cannot read ${result.request.path}"
     }
+}
+
+fn change_page(mut s: Browser, first: u64, action: Action) {
+    if s.refreshing { s.dirty = true }
+    s.refreshing = false
+    s.generation += 1
+    s.loading = true
+    s.queued = .Some(ReadRequest {
+        generation: s.generation, path: s.path.clone(), action: action, options: s.options,
+        first: first, names: page_names(s.entries, first),
+    })
 }
 
 fn handle(mut s: Browser, action: Action) {
@@ -89,6 +127,7 @@ fn handle(mut s: Browser, action: Action) {
             s.generation += 1
             s.queued = .None
             s.loading = false
+            s.refreshing = false
             s.status = ""
         }
         .Choose { index } => {
@@ -110,8 +149,8 @@ fn handle(mut s: Browser, action: Action) {
                 navigate(mut s, last, action)
             }
         }
-        .Previous => if s.first >= 100 { s.first -= 100 }
-        .Next => if s.first + 100 < s.entries.len() { s.first += 100 }
+        .Previous => if s.first >= PAGE_SIZE { change_page(mut s, s.first - PAGE_SIZE, action) }
+        .Next => if s.first + PAGE_SIZE < s.entries.len() { change_page(mut s, s.first + PAGE_SIZE, action) }
         _ => {
             let current = s.path.clone()
             navigate(mut s, current, action)
@@ -123,11 +162,11 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let theme = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(20.0) })
     let count = s.entries.len()
-    let end = if count < s.first + 100 { count } else { s.first + 100 }
-    let summary = if count > 100 { "${s.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
+    let end = if count < s.first + PAGE_SIZE { count } else { s.first + PAGE_SIZE }
+    let summary = if count > PAGE_SIZE { "${s.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
-            if s.loading { v.button("cancel", "Cancel", .Cancel) }
+            if s.loading && !s.refreshing { v.button("cancel", "Cancel", .Cancel) }
             v.button("back", "Back", .Back)
             v.button("up", "Up", .Up)
             v.button("refresh", "Refresh", .Refresh)
@@ -137,24 +176,29 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         v.scroll("items${s.first}${s.path}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
             for i in s.first..end {
                 let item = s.entries[i]
-                if item.kind == std.sys.FileKind.Dir {
-                    v.button("folder$i", "${item.name}  /", .Choose { index: i })
-                } else {
-                    v.text("file$i", item.name, ui.StyleId.none())
-                    v.on_click(.Choose { index: i })
+                v.row("entry$i", ui.Box { gap: 16.0 }) { mut v =>
+                    if item.kind == std.sys.FileKind.Dir {
+                        v.button("folder$i", "${item.name}  /", .Choose { index: i })
+                    } else {
+                        v.text("file$i", item.name, ui.StyleId.none())
+                        v.on_click(.Choose { index: i })
+                    }
+                    if i - s.first < s.details.len() {
+                        v.text("detail$i", s.details[i - s.first], ui.StyleId.none())
+                    }
                 }
             }
         }
         v.row("footer", ui.Box { gap: 10.0 }) { mut v =>
             if s.first > 0 { v.button("prev", "Previous", .Previous) }
-            if s.first + 100 < s.entries.len() { v.button("next", "Next", .Next) }
+            if s.first + PAGE_SIZE < s.entries.len() { v.button("next", "Next", .Next) }
             v.text("count", summary, ui.StyleId.none())
             v.text("status", s.status, ui.StyleId.none())
         }
     }
 }
 
-pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     let home = std.os.env("USERPROFILE") ?? (std.os.env("HOME") ?? ".")
     let path = if args.is_empty() { home.clone() } else { args[0].clone() }
@@ -164,14 +208,22 @@ pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env } {
     defer std.sync.Channel.release(move results)
     let current = std.sync.Atomic.new<u64>(0)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
+    let paths = std.sync.Channel.new<str>(1)
+    let changes = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(move paths)
+    defer std.sync.Channel.release(move changes)
     let code: u8 = 0
-    provide { ui.WindowHost, std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
         scope {
+            let watcher = fork { monitor(paths, changes) }
             let a = fork { worker(requests, results, current) }
             let b = fork { worker(requests, results, current) }
-            code = run_browser(browser(path), requests, results, current)
+            code = run_browser(browser(path), requests, results, current, paths, changes)
+            paths.close()
+            changes.close()
             requests.close()
             results.close()
+            std.tasks.Task.join_ok(move watcher)
             std.tasks.Task.join_ok(move a)
             std.tasks.Task.join_ok(move b)
         }
@@ -190,15 +242,25 @@ fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<Rea
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     sh.window(1, "Arke", 980.0, 680.0)
     if s.loading { sh.every("read", std.time.millis(16), .Poll) }
+    else if s.ready { sh.every("changes", std.time.millis(250), .Poll) }
 }
 
-fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>) -> u8 needs { ui.WindowHost } {
+fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>) -> u8 needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
     // A worker can discard a cancelled request before sorting a large directory.
     defer current.store(0, .Release)
+    let watching = ""
     let active: u64 = 0
     loop {
+        if s.ready && s.path != watching {
+            if paths.try_send(s.path.clone()) is .Ok(_) { watching = s.path.clone() }
+        }
+        if changes.try_recv() is .Ok(_) { s.dirty = true }
+        if !s.loading && s.dirty {
+            s.dirty = false
+            handle(mut s, .Changed)
+        }
         current.store(s.generation, .Release)
         while results.try_recv() is .Ok(reply) {
             active -= 1

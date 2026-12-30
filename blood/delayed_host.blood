@@ -10,7 +10,7 @@ fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Chan
     worker(requests, results, current)
 }
 
-pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env } {
+pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
     let requests = std.sync.Channel.new<ReadRequest>(2)
@@ -19,13 +19,21 @@ pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env } {
     defer std.sync.Channel.release(move results)
     let current = std.sync.Atomic.new<u64>(0)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
+    let paths = std.sync.Channel.new<str>(1)
+    let changes = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(move paths)
+    defer std.sync.Channel.release(move changes)
     let code: u8 = 0
-    provide { ui.WindowHost, std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
         scope {
+            let watcher = fork { monitor(paths, changes) }
             let task = fork { delayed_start(requests, results, current) }
-            code = run_browser(browser(args[0]), requests, results, current)
+            code = run_browser(browser(args[0]), requests, results, current, paths, changes)
+            paths.close()
+            changes.close()
             requests.close()
             results.close()
+            std.tasks.Task.join_ok(move watcher)
             std.tasks.Task.join_ok(move task)
         }
     }

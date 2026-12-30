@@ -1,0 +1,41 @@
+namespace arke
+
+// One watcher owns its native handles. A new path closes the old watch before
+// attaching the next one. Coalesce bursts into a single pending refresh.
+fn monitor(paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>)
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let pending: Option<str> = .None
+    loop {
+        let path = if pending.take() is .Some(next) { move next } else {
+            try { paths.recv()? } catch { std.sync.ChannelClosed {} => return }
+        }
+        pending = try { watch_folder(path, paths, changes)? } catch {
+            std.sys.IoError { .. } => .None
+        }
+    }
+}
+
+fn watch_folder(path: str, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let rules: Vec<str> = ["/*/*"]
+    let w = watch.Watch.open(watch.Config { ignore: move rules, coalesce_ms: 75, gitignore: false })?
+    defer watch.Watch.close(move w)
+    if w.attach(path) is .None { return .None }
+    let events = Vec.new<watch.Event>()
+    let overflow = Vec.new<watch.Overflow>()
+    // Close the race between the initial enumeration and attaching the watch.
+    let _ = changes.try_send(true)
+    loop {
+        match paths.try_recv() {
+            .Err(.Closed) => return .None
+            .Err(.Empty) => {}
+            .Ok(next) => return .Some(next.clone())
+        }
+        let count = w.next_batch(mut events, 100)?
+        if w.take_overflow(mut overflow) > 0 || count > 0 {
+            let _ = changes.try_send(true)
+        }
+        events.clear()
+        overflow.clear()
+    }
+}
