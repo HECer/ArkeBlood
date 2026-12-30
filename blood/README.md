@@ -17,6 +17,26 @@ Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
+## Browse ZIP
+
+Choose **Browse ZIP** on a local ZIP file or recursive result. The browser
+keeps a read-only snapshot. **Back** and **Up** restore the parent page.
+At the root they return to the outer listing. **Close ZIP** returns there
+directly. **Refresh ZIP** opens the current file at the same path. If that
+fails, the old snapshot remains available. A folder change can trigger a
+notice even if another file changed.
+
+Choose **View** beside a stored or deflated member for paged text or hex.
+The worker checks the size and CRC when decoding. It does not extract
+members to disk. A failed preview leaves the other entries available.
+
+The browser accepts up to 64 MiB of ZIP data, 20,000 members and 512 MiB
+of declared uncompressed data. The tree allows 40,000 nodes including
+the root, 128 path components and 8 MiB of component names. Preview is
+limited to 8 MiB per file. Unsafe paths, conflicting names, special files,
+encryption and unsupported formats cause the entire archive to be rejected.
+Extraction, editing, nested ZIPs and other archive formats are pending.
+
 ## File preview
 
 Choose **Preview** beside a file in a folder or search result. **Close

@@ -141,6 +141,8 @@ public static class ArkeInput {
         }
         throw "Editor did not accept $text, got $($value.Current.Value)"
     }
+    . "$PSScriptRoot/archive_checks.ps1"
+    Test-ArchiveViewer $root
     Invoke-Control Search
     Set-NameField 'item101 type:doc size:empty' 'Search names'
     Invoke-Control Filter

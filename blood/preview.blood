@@ -165,11 +165,15 @@ fn preview_at(path: str, offset: u64, hex: bool) -> Preview needs { std.sys.Fs }
         let head = std.sys.Fs.read_exact_at(fd, 0, PREVIEW_PAGE)?
         detect_encoding(head)
     }
+    let before_page = if at >= 3 && encoding != .Binary { std.sys.Fs.read_exact_at(fd, at-3, 3)? } else { Vec.new<u8>() }
+    render_page(move result, data, encoding, before_page.view_of())
+}
+
+fn render_page(move result: Preview, data: Vec<u8>, encoding: Encoding, previous: [u8]) -> Preview {
+    let at = result.offset
+    let limit = result.end - at
     if encoding != .Binary {
-        let skip: u64 = if at >= 3 {
-            let before_page = std.sys.Fs.read_exact_at(fd, at-3, 3)?
-            crossing(before_page.view_of(), data.view_of(), encoding)
-        } else { 0 }
+        let skip = crossing(previous, data.view_of(), encoding)
         let tail = crossing(data.view_range(0, limit), data.view_range(limit, data.len()), encoding)
         let text = try { decode_page(data, encoding, at == 0, skip, limit+tail)? } catch {
             std.Malformed { .. } => {
@@ -236,7 +240,7 @@ fn draw_preview(s: Browser, mut v: ui.View<Action>) {
         if s.loading {
             v.text("reading", "Reading file", ui.StyleId.none())
         } else {
-            v.button("reload", "Reload", .Refresh)
+            if s.bundle.path.is_empty() { v.button("reload", "Reload", .Refresh) }
             v.button("hex", if p.hex { "Auto detect" } else { "Show hex" }, .ToggleHex)
             if p.offset >= PREVIEW_PAGE { v.button("prevBytes", "Previous page", .Previous) }
             if p.end < p.size { v.button("nextBytes", "Next page", .Next) }
@@ -248,8 +252,12 @@ fn draw_preview(s: Browser, mut v: ui.View<Action>) {
     if p.size > 0 {
         v.text("position", "Bytes ${p.start+1}–${p.end} of ${p.size}", ui.StyleId.none())
     }
-    v.text("live", "Each page reads the current file at this path.", ui.StyleId.none())
-    if s.preview_changed { v.text("changes", "Folder changed. Reload to check this file.", ui.StyleId.none()) }
+    if s.bundle.path.is_empty() {
+        v.text("live", "Each page reads the current file at this path.", ui.StyleId.none())
+        if s.preview_changed { v.text("changes", "Folder changed. Reload to check this file.", ui.StyleId.none()) }
+    } else {
+        v.text("snapshot", "Read-only ZIP snapshot", ui.StyleId.none())
+    }
     v.scroll("preview${s.generation}", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
         for i in 0..p.rows.len() {
             v.text("line$i", if p.rows[i].is_empty() { " " } else { p.rows[i] }, ui.StyleId.none())

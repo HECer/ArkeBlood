@@ -1,0 +1,91 @@
+namespace arke
+
+const ZIP_BYTES: u64 = 67108864
+const MEMBER_BYTES: u64 = 8388608
+
+fn archive_limits() -> zip.Options {
+    zip.Options { max_entries: 20000, max_archive_bytes: ZIP_BYTES, max_entry_bytes: 536870912,
+        max_inflated_bytes: 536870912, max_inflate_bytes: MEMBER_BYTES }
+}
+
+struct ZipNode {
+    id: u64 = 0,
+    parent: u64 = 0,
+    entry: Option<u64> = .None,
+    name: str = "",
+    key: str = "",
+    folder: bool = true,
+    size: u64 = 0,
+}
+
+struct ZipTree {
+    archive: zip.Archive,
+    nodes: Vec<ZipNode> = [],
+}
+
+fn zip_order(a: ZipNode, b: ZipNode) -> Ordering {
+    if a.folder != b.folder { return if a.folder { .Less } else { .Greater } }
+    let order = natural_cmp(a.key, b.key)
+    if order == .Equal { natural_cmp(a.name, b.name) } else { order }
+}
+
+fn zip_tree(move archive: zip.Archive, current: std.sync.Atomic<u64>, generation: u64) -> Option<ZipTree> {
+    let nodes: Vec<ZipNode> = [ZipNode {}]
+    let ids = Map.new<str, u64>()
+    let bytes: u64 = 0
+    let number: u64 = 0
+    for entry in archive.entries() {
+        if current.load(.Acquire) != generation { return .None }
+        let path = entry.path.replace("\\", "/")
+        if path.is_empty() || path.starts_with("/") || path.contains(":") || path.contains("\0") { return .None }
+        let mode = (entry.external_attrs >> 28) & 15
+        let folder = path.ends_with("/") || (entry.external_attrs & 16) != 0 || mode == 4
+        if mode != 0 && mode != 4 && mode != 8 { return .None }
+        if (entry.external_attrs & 1024) != 0 || (folder && (mode == 8 || entry.uncompressed_size > 0)) { return .None }
+        let end = if path.ends_with("/") { path.len()-1 } else { path.len() }
+        let clean = path[0..end].clone()
+        let parts = clean.split("/")
+        if parts.is_empty() || parts.len() > 128 { return .None }
+        let parent: u64 = 0
+        for i in 0..parts.len() {
+            let part = parts[i]
+            if part.is_empty() || part == "." || part == ".." { return .None }
+            let last = i+1 == parts.len()
+            let directory = !last || folder
+            let lookup = "$parent/$part"
+            let id = ids.get(lookup) ?? nodes.len()
+            if id == nodes.len() {
+                bytes += part.len()
+                if bytes > MEMBER_BYTES || id >= 40000 { return .None }
+                ids.insert(move lookup, id)
+                nodes.push(ZipNode { id: id, parent: parent, name: part.clone(), key: std.text.lower(part), folder: directory })
+            } else if nodes[id].folder != directory { return .None }
+            if last {
+                if nodes[id].entry is .Some(_) { return .None }
+                nodes[id].entry = .Some(number)
+                nodes[id].size = entry.uncompressed_size
+            }
+            parent = id
+        }
+        number += 1
+    }
+    .Some(ZipTree { archive: move archive, nodes: move nodes })
+}
+
+fn load_archive(path: str, current: std.sync.Atomic<u64>, generation: u64) -> Option<ZipTree>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let before = std.sys.Fs.lstat(path)?
+    if before.kind != .File || before.len > ZIP_BYTES { return .None }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let opened = std.sys.Fs.stat_fd(fd)?
+    if opened.kind != .File || opened.file_id() != before.file_id() || opened.len != before.len { return .None }
+    let data = std.sys.Fs.read_exact_at(fd, 0, opened.len)?
+    let after = std.sys.Fs.lstat(path)?
+    if after.kind != .File || after.file_id() != before.file_id() || after.len != before.len ||
+        after.modified.ns != before.modified.ns || current.load(.Acquire) != generation { return .None }
+    let archive = try { zip.Archive.from_bytes_with(data.view_of(), archive_limits())? } catch {
+        _ => return .None
+    }
+    zip_tree(move archive, current, generation)
+}

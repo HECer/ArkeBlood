@@ -1,0 +1,131 @@
+namespace arke
+
+@derive(Eq)
+enum ZipOp { Open, List, Member, Release, Close }
+
+struct ZipPlace { id: u64 = 0, first: u64 = 0, name: str = "" }
+
+struct ZipJob {
+    op: ZipOp,
+    serial: u64 = 0,
+    version: u64 = 0,
+    path: str = "",
+    trail: Vec<ZipPlace> = [],
+    member: u64 = 0,
+    offset: u64 = 0,
+    hex: bool = false,
+}
+
+struct ZipPage {
+    trail: Vec<ZipPlace> = [],
+    rows: Vec<ZipNode> = [],
+    total: u64 = 0,
+}
+
+struct ZipReply {
+    serial: u64,
+    op: ZipOp,
+    page: ZipPage = ZipPage {},
+    preview: Preview = Preview {},
+    error: str = "",
+}
+
+struct ZipStore {
+    version: u64 = 0,
+    active: Option<ZipTree> = .None,
+    pending: Option<ZipTree> = .None,
+    candidate: u64 = 0,
+    decoded: Vec<u8> = [],
+    member: u64 = 0,
+}
+
+fn zip_page(tree: ZipTree, trail: Vec<ZipPlace>) -> ZipPage {
+    let spot = trail[trail.len()-1]
+    let all = Vec.new<ZipNode>()
+    for node in tree.nodes {
+        if node.id != 0 && node.parent == spot.id { all.push(node.clone()) }
+    }
+    all.sort_by(zip_order)
+    let page = ZipPage { trail: trail.clone(), total: all.len() }
+    let end = if spot.first + PAGE_SIZE < all.len() { spot.first + PAGE_SIZE } else { all.len() }
+    for i in spot.first..end { page.rows.push(all[i].clone()) }
+    page
+}
+
+fn member_page(name: str, bytes: Vec<u8>, offset: u64, hex: bool) -> Preview {
+    let size = bytes.len()
+    let at: u64 = if offset >= size { 0 } else { offset }
+    if size == 0 { return Preview { path: name.clone(), format: "Empty file", hex: hex } }
+    let head = Vec.new<u8>()
+    head.push_bytes(bytes.view_range(0, if size < PREVIEW_PAGE { size } else { PREVIEW_PAGE }))
+    let encoding = if hex { Encoding.Binary } else { detect_encoding(head) }
+    loop {
+        let end = if size < at+PREVIEW_PAGE { size } else { at+PREVIEW_PAGE }
+        let data = Vec.new<u8>()
+        data.push_bytes(bytes.view_range(at, if size < end+3 { size } else { end+3 }))
+        let p = Preview { path: name.clone(), offset: at, start: at, end: end, size: size, hex: hex }
+        let rendered = render_page(move p, data, encoding, bytes.view_range(if at >= 3 { at-3 } else { 0 }, at))
+        if rendered.start != size || at < PREVIEW_PAGE { return rendered }
+        at -= PREVIEW_PAGE
+    }
+}
+
+fn zip_execute(mut store: ZipStore, job: ZipJob, current: std.sync.Atomic<u64>) -> ZipReply needs { std.sys.Fs } {
+    let reply = ZipReply { serial: job.serial, op: job.op.clone() }
+    if job.op == .Close { store = ZipStore {}; return reply }
+    // A reply only becomes committed when the UI echoes its version.
+    if store.candidate != 0 && job.version == store.candidate {
+        store.active = store.pending.take()
+        store.version = job.version
+    }
+    store.pending = .None
+    store.candidate = 0
+    if job.op != .Member || job.member != store.member {
+        store.decoded = []
+        store.member = 0
+    }
+    if job.op == .Release || current.load(.Acquire) != job.serial { return reply }
+    if job.op == .Open {
+        if job.version == 0 { store = ZipStore {} }
+        let loaded = try { load_archive(job.path, current, job.serial)? } catch {
+            std.sys.IoError { .. } => .None
+        }
+        if move loaded is .Some(tree) {
+            let root: Vec<ZipPlace> = [ZipPlace {}]
+            reply.page = zip_page(tree, root)
+            store.pending = .Some(move tree)
+            store.candidate = job.serial
+        } else { reply.error = "Cannot open ZIP. Check format, paths and size limits." }
+        return reply
+    }
+    if store.active is .Some(tree) {
+        if job.version != store.version { reply.error = "Archive changed"; return reply }
+        if job.op == .List { reply.page = zip_page(tree, job.trail); return reply }
+        if job.member < tree.nodes.len() {
+            let node = tree.nodes[job.member]
+            if !node.folder && node.entry is .Some(number) {
+                if node.size > MEMBER_BYTES { reply.error = "Preview limit is 8 MiB"; return reply }
+                if store.member != job.member {
+                    let bytes = try { tree.archive.bytes_at(number, archive_limits())? } catch {
+                        _ => { reply.error = "Cannot decode ZIP member or verify its checksum"; return reply }
+                    }
+                    store.decoded = move bytes
+                    store.member = job.member
+                }
+                reply.preview = member_page(node.name, store.decoded, job.offset, job.hex)
+                return reply
+            }
+        }
+    }
+    reply.error = "Member unavailable"
+    reply
+}
+
+fn archive_worker(jobs: std.sync.Channel<ZipJob>, replies: std.sync.Channel<ZipReply>, current: std.sync.Atomic<u64>) needs { std.sys.Fs } {
+    let store = ZipStore {}
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
+        let reply = zip_execute(mut store, job, current)
+        if replies.send(move reply) is .Err(_) { return }
+    }
+}

@@ -1,0 +1,174 @@
+namespace arke
+
+test "ZIP member errors stay local and the archive remains readable" {
+    provide { std.sys.MemFs } {
+        let current = std.sync.Atomic.new<u64>(4)
+        defer { let _ = std.sync.Atomic.into_inner(move current) }
+        let file = zip.Archive.new()
+        let bad = fixture_entry("bad")
+        bad.raw_compressed = [65]
+        bad.uncompressed_size = 1
+        file.put_entry(move bad)?
+        let large = Vec.with_capacity<u8>(9437184)
+        for i in 0..9437184 { large.push(65) }
+        file.put("large", large.view_of(), .Deflated)?
+        let ok: Vec<u8> = [66]
+        file.put("ok", ok.view_of(), .Stored)?
+        let packed = file.entries()[1].clone()
+        for i in 0..14 {
+            let extra = packed.clone()
+            extra.path = "extra$i"
+            file.put_entry(move extra)?
+        }
+        std.sys.Fs.write("/limits.zip", file.to_bytes())?
+        let store = ZipStore { version: 3, active: load_archive("/limits.zip", current, 4)? }
+        let job = ZipJob { op: .Member, serial: 4, version: 3, member: 1 }
+        let corrupt = zip_execute(mut store, job, current)
+        assert corrupt.error.contains("checksum")
+        job.member = 2
+        let limited = zip_execute(mut store, job, current)
+        assert limited.error.contains("8 MiB")
+        job.member = 3
+        let small = zip_execute(mut store, job, current)
+        assert small.preview.rows[0] == "B"
+        for i in 14..57 {
+            let extra = packed.clone()
+            extra.path = "extra$i"
+            file.put_entry(move extra)?
+        }
+        std.sys.Fs.write("/limits.zip", file.to_bytes())?
+        assert load_archive("/limits.zip", current, 4)? is .None
+    }
+}
+
+test "ZIP entry count, implicit node limits and unsupported member flags" {
+    provide { std.sys.MemFs } {
+        let current = std.sync.Atomic.new<u64>(1)
+        defer { let _ = std.sync.Atomic.into_inner(move current) }
+        let file = zip.Archive.new()
+        for i in 0..16385 { file.put_entry(fixture_entry("dir$i/name"))? }
+        std.sys.Fs.write("/counts.zip", file.to_bytes())?
+        let parsed = load_archive("/counts.zip", current, 1)?
+        assert parsed is .Some(_)
+        if parsed is .Some(tree) { assert tree.nodes.len() == 32771 }
+        for i in 16385..20000 { file.put_entry(fixture_entry("dir$i/name"))? }
+        std.sys.Fs.write("/counts.zip", file.to_bytes())?
+        assert load_archive("/counts.zip", current, 1)? is .None
+        let mixed = zip.Archive.new()
+        mixed.put_entry(fixture_entry("a"))?
+        mixed.put_entry(fixture_entry("b"))?
+        let bytes = mixed.to_bytes()
+        // The first local header and its central record must agree.
+        let central: u64 = 62
+        assert bytes[central] == 80 && bytes[central+1] == 75
+        bytes[6] = 1
+        bytes[central+8] = 1
+        std.sys.Fs.write("/mixed.zip", bytes)?
+        assert load_archive("/mixed.zip", current, 1)? is .None
+        bytes[6] = 0
+        bytes[central+8] = 0
+        bytes[8] = 99
+        bytes[central+10] = 99
+        std.sys.Fs.write("/mixed.zip", bytes)?
+        assert load_archive("/mixed.zip", current, 1)? is .None
+    }
+}
+
+test "ZIP cancellation ignores stale pages and preserves the outer selection" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/a.zip", "not a ZIP")?
+        let s = browser("/library")
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        let revision = s.revision
+        handle(mut s, .Toggle { index: 0, revision: revision })
+        handle(mut s, .BrowseZip { index: 0, revision: revision })
+        let serial = s.generation
+        handle(mut s, .NewFolder)
+        assert !s.editor.open && s.loading
+        handle(mut s, .Cancel)
+        handle(mut s, .BrowseZip { index: 0, revision: revision })
+        finish_zip(mut s, ZipReply { op: .Open, serial: serial, error: "obsolete" })
+        assert s.loading && s.bundle.error.is_empty()
+        handle(mut s, .CloseZip)
+        assert s.bundle.path.is_empty() && s.transfer.selected.contains("a.zip")
+        let current = std.sync.Atomic.new<u64>(1)
+        defer { let _ = std.sync.Atomic.into_inner(move current) }
+        assert load_archive("/library/a.zip", current, 1)? is .None
+    }
+}
+
+fn fixture_entry(path: str) -> zip.Entry {
+    zip.Entry { path: path.clone(), method: .Stored, crc32: 0, uncompressed_size: 0, raw_compressed: [] }
+}
+
+test "ZIP rejects ambiguous members, special files and deeply nested paths" {
+    let current = std.sync.Atomic.new<u64>(1)
+    defer { let _ = std.sync.Atomic.into_inner(move current) }
+    let deep = ""
+    for i in 0..129 { deep.push("a/") }
+    let bad: Vec<str> = ["../a", "C:/bad", "/absolute", "a//b", "a/./b", "\\share", "a\\..\\b", move deep]
+    for path in bad {
+        let archive = zip.Archive.new()
+        archive.put_entry(fixture_entry(path))?
+        assert zip_tree(move archive, current, 1) is .None
+    }
+    for conflict in ["a", "a\\b"] {
+        let archive = zip.Archive.new()
+        archive.put_entry(fixture_entry("a/b"))?
+        archive.put_entry(fixture_entry(conflict))?
+        assert zip_tree(move archive, current, 1) is .None
+    }
+    let link = fixture_entry("link")
+    link.external_attrs = 2684354560
+    let archive = zip.Archive.new()
+    archive.put_entry(move link)?
+    assert zip_tree(move archive, current, 1) is .None
+}
+
+test "ZIP tree sorts implicit and empty folders before naturally ordered files" {
+    let current = std.sync.Atomic.new<u64>(1)
+    defer { let _ = std.sync.Atomic.into_inner(move current) }
+    let archive = zip.Archive.new()
+    for path in ["資料/nested/a", "empty/", "資料/", "note10", "note2"] {
+        archive.put_entry(fixture_entry(path))?
+    }
+    let loaded = zip_tree(move archive, current, 1)
+    assert loaded is .Some(_)
+    if loaded is .Some(tree) {
+        let page = zip_page(tree, [ZipPlace {}])
+        assert page.total == 4 && page.rows[0].folder && page.rows[1].folder
+        assert page.rows[2].name == "note2" && page.rows[3].name == "note10"
+        assert zip_page(tree, [ZipPlace { id: page.rows[0].id }]).total == 0
+    }
+}
+
+test "ZIP member previews keep a committed snapshot across refresh cancellation" {
+    provide { std.sys.MemFs } {
+        let current = std.sync.Atomic.new<u64>(1)
+        defer { let _ = std.sync.Atomic.into_inner(move current) }
+        let store = ZipStore {}
+        let file = zip.Archive.new()
+        let content: Vec<u8> = [65, 66, 67]
+        file.put("note.txt", content.view_of(), .Deflated)?
+        std.sys.Fs.write("/a.zip", file.to_bytes())?
+        std.sys.write_text("/note.txt", "local")?
+        let opened = zip_execute(mut store, ZipJob { op: .Open, serial: 1, path: "/a.zip" }, current)
+        assert opened.page.total == 1
+        let member = opened.page.rows[0].id
+        let other = zip.Archive.new()
+        other.put_entry(fixture_entry("replacement"))?
+        std.sys.Fs.write("/a.zip", other.to_bytes())?
+        current.store(2, .Release)
+        let refresh = zip_execute(mut store, ZipJob { op: .Open, version: 1, serial: 2, path: "/a.zip" }, current)
+        assert refresh.page.rows[0].name == "replacement"
+        current.store(3, .Release)
+        let shown = zip_execute(mut store, ZipJob { op: .Member, serial: 3, version: 1, member: member }, current)
+        assert shown.preview.rows[0] == "ABC"
+        let _ = zip_execute(mut store, ZipJob { op: .Release, serial: 3, version: 1 }, current)
+        assert store.decoded.is_empty()
+        let _ = zip_execute(mut store, ZipJob { op: .Close }, current)
+        assert store.active is .None && store.pending is .None
+    }
+}

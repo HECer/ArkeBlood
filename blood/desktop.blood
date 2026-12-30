@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    BrowseZip { index: u64, revision: u64 }, ZipChoose { index: u64, serial: u64 }, CloseZip,
     Peek { index: u64, revision: u64 }, LoadPreview { offset: u64, hex: bool }, ToggleHex,
     Find, QueryInput { text: str }, Filter, SearchTree, EndSearch,
     AskRecycle, ConfirmRecycle, RestoreBin, NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
@@ -9,6 +10,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    bundle: ZipView = ZipView {},
     preview_changed: bool = false,
     preview: Preview = Preview {},
     branches: Vec<str> = [],
@@ -226,8 +228,17 @@ fn handle(mut s: Browser, action: Action) {
         edit_action(mut s, action)
         return
     }
+    if !s.bundle.path.is_empty() { archive_action(mut s, action); return }
     if !s.preview.path.is_empty() {
         preview_action(mut s, action)
+        return
+    }
+    if action is .BrowseZip { index, revision } {
+        if revision != s.revision || index >= s.entries.len() || s.transfer.busy || (s.loading && !s.refreshing) { return }
+        if s.entries[index].kind == .File && s.entries[index].key.ends_with(".zip") {
+            s.bundle.path = child_path(s.path, s.entries[index].name)
+            queue_zip(mut s, .Open, [], 0, false)
+        }
         return
     }
     if action is .Peek { index, revision } {
@@ -311,6 +322,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             draw_preview(s, mut v)
             return
         }
+        if !s.bundle.path.is_empty() { draw_archive(s, mut v); return }
         if s.transfer.confirming {
             v.text("question", "Send ${s.transfer.confirm_names.len()} selected items to the Recycle Bin?", ui.StyleId.none())
             v.text("location", s.path, ui.StyleId.none())
@@ -373,6 +385,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                         v.text("detail$i", s.details[i - s.first], ui.StyleId.none())
                     }
                     if item.kind == .File && !s.transfer.busy {
+                        if item.key.ends_with(".zip") {
+                            v.button("browseZip$i", "Browse ZIP ${item.name}", .BrowseZip { index: i, revision: s.revision })
+                        }
                         v.button("preview$i", "Preview ${item.name}", .Peek { index: i, revision: s.revision })
                     }
                 }
@@ -436,6 +451,10 @@ fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
 
 fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
     let edits = std.sync.Channel.new<NameEdit>(1)
+    let archives = std.sync.Channel.new<ZipJob>(1)
+    let pages = std.sync.Channel.new<ZipReply>(1)
+    defer std.sync.Channel.release(move archives)
+    defer std.sync.Channel.release(move pages)
     let replies = std.sync.Channel.new<str>(1)
     defer std.sync.Channel.release(move edits)
     defer std.sync.Channel.release(move replies)
@@ -449,7 +468,11 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     scope {
         let editor = fork { name_worker(edits, replies) }
         let copier = fork { transfer_worker(jobs, reports, stop) }
-        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies)
+        let reader = fork { archive_worker(archives, pages, current) }
+        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies, archives, pages)
+        archives.close()
+        pages.close()
+        std.tasks.Task.join_ok(move reader)
         stop.store(true, .Release)
         edits.close()
         replies.close()
@@ -463,7 +486,8 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
 
 fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>,
     jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
-    edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>) -> u8 needs { ui.WindowHost } {
+    edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>,
+    archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>) -> u8 needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
     // A worker can discard a cancelled request before sorting a large directory.
@@ -472,7 +496,13 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let recursive = false
     let subscription: u64 = 0
     let active: u64 = 0
+    let archive_busy = false
     loop {
+        if pages.try_recv() is .Ok(page) {
+            archive_busy = false
+            finish_zip(mut s, move page)
+            runner.invalidate_all()
+        }
         if s.editor.busy {
             process_name(mut s, edits, replies)
             if !s.editor.busy { runner.invalidate_all() }
@@ -496,6 +526,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 s.index = .None
                 s.branches.clear()
             } else if batch.id == subscription {
+                if !s.bundle.path.is_empty() { s.bundle.stale = true; runner.invalidate_all() }
                 if !s.preview.path.is_empty() {
                     s.preview_changed = true
                     runner.invalidate_all()
@@ -510,12 +541,18 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 if s.branches.is_empty() { s.index = .None }
             }
         }
-        if s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
+        if s.bundle.path.is_empty() && s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
             s.dirty = false
             handle(mut s, .Changed)
             s.branches.clear()
         }
         current.store(s.generation, .Release)
+        if !archive_busy {
+            if s.bundle.queued.take() is .Some(job) {
+                if archives.try_send(move job) is .Err(_) { return 2 }
+                archive_busy = true
+            }
+        }
         while results.try_recv() is .Ok(reply) {
             active -= 1
             finish_read(mut s, move reply)

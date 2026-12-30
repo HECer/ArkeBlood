@@ -1,0 +1,130 @@
+namespace arke
+
+struct ZipView {
+    path: str = "",
+    version: u64 = 0,
+    page: ZipPage = ZipPage {},
+    member: u64 = 0,
+    error: str = "",
+    stale: bool = false,
+    queued: Option<ZipJob> = .None,
+}
+
+fn queue_zip(mut s: Browser, op: ZipOp, move trail: Vec<ZipPlace>, offset: u64, hex: bool) {
+    if s.refreshing { s.dirty = true }
+    s.refreshing = false
+    s.queued = .None
+    s.generation += 1
+    s.loading = op != .Close && op != .Release
+    s.bundle.error = ""
+    s.bundle.queued = .Some(ZipJob { serial: s.generation, version: s.bundle.version,
+        op: op.clone(), path: s.bundle.path.clone(), trail: move trail, member: s.bundle.member,
+        offset: offset, hex: hex })
+}
+
+fn finish_zip(mut s: Browser, move reply: ZipReply) {
+    if reply.serial != s.generation || reply.op == .Close || reply.op == .Release { return }
+    s.loading = false
+    if !reply.error.is_empty() {
+        s.bundle.error = move reply.error
+        if reply.op == .Open { s.bundle.stale = true }
+        return
+    }
+    if reply.op == .Member { s.preview = move reply.preview; return }
+    s.bundle.page = move reply.page
+    if reply.op == .Open {
+        s.bundle.version = reply.serial
+        s.bundle.stale = false
+        queue_zip(mut s, .Release, [], 0, false)
+    }
+}
+
+fn close_zip(mut s: Browser) {
+    s.preview = Preview {}
+    s.bundle = ZipView {}
+    queue_zip(mut s, .Close, [], 0, false)
+}
+
+fn archive_action(mut s: Browser, action: Action) {
+    if action == .CloseZip { close_zip(mut s); return }
+    if action == .Cancel || !s.preview.path.is_empty() && action == .Back {
+        s.preview = Preview {}
+        if s.bundle.version == 0 { close_zip(mut s) }
+        else { queue_zip(mut s, .Release, [], 0, false) }
+        return
+    }
+    if s.loading || action == .Poll { return }
+    if !s.preview.path.is_empty() {
+        let offset = s.preview.offset
+        let hex = s.preview.hex
+        match action {
+            .Next => if s.preview.end < s.preview.size { queue_zip(mut s, .Member, [], offset+PREVIEW_PAGE, hex) }
+            .Previous => if offset >= PREVIEW_PAGE { queue_zip(mut s, .Member, [], offset-PREVIEW_PAGE, hex) }
+            .ToggleHex => queue_zip(mut s, .Member, [], offset, !hex)
+            _ => {}
+        }
+        return
+    }
+    if action == .Refresh { s.bundle.stale = false; queue_zip(mut s, .Open, [], 0, false); return }
+    let trail = s.bundle.page.trail.clone()
+    if action == .Back || action == .Up {
+        if trail.len() <= 1 { close_zip(mut s); return }
+        trail.truncate(trail.len()-1)
+        queue_zip(mut s, .List, move trail, 0, false)
+        return
+    }
+    if trail.is_empty() { return }
+    let last = trail.len()-1
+    if action is .ZipChoose { index, serial } {
+        if serial != s.generation || index >= s.bundle.page.rows.len() { return }
+        let row = s.bundle.page.rows[index]
+        if row.folder {
+            trail.push(ZipPlace { id: row.id, name: row.name.clone() })
+            queue_zip(mut s, .List, move trail, 0, false)
+        } else {
+            s.bundle.member = row.id
+            queue_zip(mut s, .Member, [], 0, false)
+        }
+    } else if action == .Next && trail[last].first+PAGE_SIZE < s.bundle.page.total {
+        trail[last].first += PAGE_SIZE
+        queue_zip(mut s, .List, move trail, 0, false)
+    } else if action == .Previous && trail[last].first >= PAGE_SIZE {
+        trail[last].first -= PAGE_SIZE
+        queue_zip(mut s, .List, move trail, 0, false)
+    }
+}
+
+fn draw_archive(s: Browser, mut v: ui.View<Action>) {
+    let a = s.bundle
+    v.row("zipControls", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("zipClose", "Close ZIP", .CloseZip)
+        if s.loading { v.button("zipCancel", "Cancel", .Cancel) }
+        else {
+            v.button("zipBack", "Back", .Back)
+            v.button("zipUp", "Up", .Up)
+            v.button("zipRefresh", "Refresh ZIP", .Refresh)
+        }
+    }
+    let location = a.path.clone()
+    for part in a.page.trail { location.push("/"); location.push(part.name) }
+    v.text("zipPath", location, ui.StyleId.none())
+    if !a.error.is_empty() { v.text("zipError", a.error, ui.StyleId.none()) }
+    if a.stale { v.text("zipStale", "Snapshot may be outdated. Refresh ZIP to reload.", ui.StyleId.none()) }
+    if s.loading || a.page.trail.is_empty() { return }
+    let first = a.page.trail[a.page.trail.len()-1].first
+    v.scroll("zipList${s.generation}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        for i in 0..a.page.rows.len() {
+            let item = a.page.rows[i]
+            v.row("zipRow$i", ui.Box { gap: 12.0 }) { mut v =>
+                let title = if item.folder { "${item.name}  /" } else { "View ${item.name}" }
+                v.button("zipItem$i", title, .ZipChoose { index: i, serial: s.generation })
+                if !item.folder { v.text("zipSize$i", "${item.size} bytes", ui.StyleId.none()) }
+            }
+        }
+    }
+    v.row("zipPages", ui.Box { gap: 10.0 }) { mut v =>
+        if first > 0 { v.button("zipPrev", "Previous", .Previous) }
+        if first+PAGE_SIZE < a.page.total { v.button("zipNext", "Next", .Next) }
+        v.text("zipCount", "${a.page.total} ZIP items", ui.StyleId.none())
+    }
+}
