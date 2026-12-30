@@ -1,11 +1,13 @@
 """Exercise the same checked NTFS operations as the pane worker."""
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 
 def attempt(src, dst, expected="1", mode="copy", change=None, stop=False, retry=None):
-    args = [str(Path("checked_test.exe").resolve()), src, dst, mode]
+    host = sys.argv[1] if len(sys.argv) > 1 else "checked_test.exe"
+    args = [str(Path(host).resolve()), src, dst, mode]
     if retry is not None:
         args.append(retry)
     with subprocess.Popen(args,
@@ -61,6 +63,16 @@ def check(root):
     attempt(src, dst)
     assert Path(str(dst) + ":Zone.Identifier").read_bytes() == tag
     dst.unlink()
+    extra = Path(str(src) + ":extra")
+    extra.write_bytes(b"retain this stream")
+    attempt(src, dst, "0")
+    assert not dst.exists() and extra.read_bytes() == b"retain this stream"
+    extra.unlink()
+    zone = Path(str(src) + ":Zone.Identifier")
+    zone.write_bytes(b"x" * 16385)
+    attempt(src, dst, "0")
+    assert not dst.exists() and zone.stat().st_size == 16385
+    zone.write_bytes(tag)
 
     def replace_source():
         src.rename(a / "original")
@@ -80,11 +92,18 @@ def check(root):
     nested.mkdir(parents=True)
     (nested / "📁.txt").write_bytes(data)
     (tree / "empty").mkdir()
+    sizes = (0, 8191, 8192, 8193, 65535, 65536, 65537, 131072, 262143, 262144, 262145)
+    for size in sizes:
+        (nested / str(size)).write_bytes(data[:size])
+    Path(str(nested / "65536") + ":Zone.Identifier").write_bytes(tag)
     attempt(tree, nested / "loop", "Rejected")
     attempt(tree, b / "out")
     attempt(tree, b / "out", "2")
     assert (b / "out/folder/📁.txt").read_bytes() == data
     assert (b / "out/empty").is_dir()
+    for size in sizes:
+        assert (b / "out/folder" / str(size)).read_bytes() == data[:size]
+    assert Path(str(b / "out/folder/65536") + ":Zone.Identifier").read_bytes() == tag
     attempt(tree, b / "moved", "1\n1", "undo")
     assert (nested / "📁.txt").read_bytes() == data
     alias = a / "alias"

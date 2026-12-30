@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -13,6 +13,7 @@ if (!$IsolatedDesktop) {
         # All includes five separately bounded private desktop sessions.
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
+            'TransferBaseline' { 7200000 }
             'Clean' { 3600000 }
             'WorkspaceBench' { 3600000 }
             'All' { 3000000 }
@@ -74,10 +75,44 @@ try {
         }
         return
     }
-    if ($Suite -eq 'RustBaseline') {
+    if ($Suite -eq 'TransferBench') {
+        $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/transfer.exe'
+        if (!(Test-Path -LiteralPath $reference)) { throw 'Run TransferBaseline first' }
+        $work = [IO.Directory]::CreateTempSubdirectory('ArkeTransferBuild-').FullName
+        $hostPath = Join-Path $work 'current.exe'
+        try {
+            Invoke-Checked git archive --format=zip -o "$work/source.zip" fb5c7fd13f5e0466328a16734caa2aa373c783e7 -- .
+            [IO.Compression.ZipFile]::ExtractToDirectory("$work/source.zip", "$work/source")
+            if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
+                throw 'Transfer builds must use the same locked packages'
+            }
+            Invoke-Checked blood --frozen check
+            Invoke-Checked blood build arke.checked_test.main --release -o $hostPath
+            $env:BLOOD_OFFLINE = '1'
+            Push-Location "$work/source"
+            try {
+                Invoke-Checked blood --frozen check
+                Invoke-Checked blood build arke.checked_test.main --release -o "$work/before.exe"
+            } finally { Pop-Location }
+            Invoke-Checked python test_checked.py $hostPath
+            Invoke-Checked python bench_transfer.py $reference "$work/before.exe" $hostPath
+        } finally {
+            $dir = Get-Item -LiteralPath $work
+            if ($dir.FullName -ne $work -or $dir.LinkType -or
+                (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
+                throw "Inspect retained transfer fixture at $work"
+            }
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+        return
+    }
+    if ($Suite -in 'RustBaseline','TransferBaseline') {
         # Optional historical comparison only. Never rebuild or replace
         # an existing reference executable behind the user's back.
         $binary = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/arke.exe'
+        if ($Suite -eq 'TransferBaseline') {
+            $binary = Join-Path (Split-Path $binary) 'transfer.exe'
+        }
         if (Test-Path -LiteralPath $binary) { throw 'Baseline already exists' }
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeReference-').FullName
         try {
@@ -90,9 +125,43 @@ try {
                 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
                 $env:CARGO_BUILD_JOBS = '2'
                 Invoke-Checked rustc -Vv
-                Invoke-Checked cargo build --locked --release -p arke-app --bin arke
+                if ($Suite -eq 'TransferBaseline') {
+                    $bin = [IO.Directory]::CreateDirectory("$work/source/crates/platform/src/bin")
+                    # Disposable driver for the historical desktop backend.
+                    @'
+use arke_platform::{types::{FileOp, OpOutcome}, windows::fileops::perform_tracked};
+use std::{io::Read, path::PathBuf};
+
+fn main() {
+    // The historical app applies this default in prefs.rs at startup.
+    arke_platform::windows::fast_copy::set_enabled(true);
+    let mut args = std::env::args_os().skip(1);
+    let src = PathBuf::from(args.next().unwrap());
+    let target = PathBuf::from(args.next().unwrap());
+    assert_eq!(src.file_name(), target.file_name());
+    assert!(!target.try_exists().unwrap());
+    let sources = vec![src];
+    let dest = target.parent().unwrap().to_owned();
+    let op = match args.next().unwrap().to_str().unwrap() {
+        "move" => FileOp::Move { sources, dest },
+        "copy" => FileOp::Copy { sources, dest },
+        _ => panic!(),
+    };
+    println!("Ready");
+    let mut signal = [0];
+    std::io::stdin().read_exact(&mut signal).unwrap();
+    assert_eq!(signal, [1]);
+    let (result, _) = perform_tracked(&op, None, &Default::default());
+    assert!(matches!(result.unwrap(), OpOutcome::Done));
+    println!("1");
+}
+'@ | Set-Content -LiteralPath (Join-Path $bin.FullName 'transfer.rs') -Encoding utf8NoBOM
+                    Invoke-Checked cargo build --locked --release --package arke-platform --bin transfer
+                } else {
+                    Invoke-Checked cargo build --locked --release --package arke-app --bin arke
+                }
                 $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($binary))
-                [IO.File]::Copy("$work/target/release/arke.exe", $binary, $false)
+                [IO.File]::Copy("$work/target/release/$([IO.Path]::GetFileName($binary))", $binary, $false)
             } finally { Pop-Location }
         } finally {
             $dir = Get-Item -LiteralPath $work

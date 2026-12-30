@@ -235,7 +235,7 @@ static int safe_leaf(const WCHAR *name) {
     return n && n <= 255 && !wcspbrk(name,L":\\/") && name[n-1]!=L'.' && name[n-1]!=L' ';
 }
 
-static HANDLE checked_input(HANDLE dir, const WCHAR *leaf, int moving, uint64_t *info) {
+static HANDLE checked_input(HANDLE dir, const WCHAR *leaf, int moving, uint64_t *id, uint64_t *kind, uint64_t *size) {
     if (!safe_leaf(leaf)) return NULL;
     HANDLE h = relative(dir,leaf,moving ? DELETE | FILE_READ_ATTRIBUTES : GENERIC_READ,
                         FILE_SHARE_READ,FILE_OPEN,0,NULL);
@@ -243,10 +243,14 @@ static HANDLE checked_input(HANDLE dir, const WCHAR *leaf, int moving, uint64_t 
     BY_HANDLE_FILE_INFORMATION attrs;
     if (!GetFileInformationByHandle(h,&attrs)) goto reject;
     int directory = !!(attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-    if (!regular(h,directory) || !identity(h,info) ||
+    // The pinned child's handle is used directly. Only a top-level
+    // item needs an ID for the later confirmation check.
+    if ((attrs.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        (directory && !regular(h,1)) || (id && !identity(h,id)) ||
         (!directory && attrs.nNumberOfLinks != 1) ||
         (attrs.dwFileAttributes & (FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_OFFLINE))) goto reject;
-    info[3] = directory;
+    *kind = directory;
+    if (size) *size = ((uint64_t)attrs.nFileSizeHigh << 32) | attrs.nFileSizeLow;
     return h;
 reject:
     CloseHandle(h);
@@ -260,7 +264,7 @@ int32_t arke_pane_open(const WCHAR *src, const WCHAR *dst, uint64_t *proof, size
     uint64_t actual[10] = {0};
     HANDLE a = parent(src,actual), b = NULL, item = NULL;
     if (!a) return 0;
-    item = checked_input(a,wcsrchr(src,L'\\')+1,op == 2,actual+6);
+    item = checked_input(a,wcsrchr(src,L'\\')+1,op == 2,actual+6,actual+9,NULL);
     if (!item) goto fail;
     b = walk_parent(dst,actual+3,actual[9] ? actual+6 : NULL);
     if (!b || !memcmp(actual,actual+3,24) || !safe_leaf(wcsrchr(dst,L'\\')+1)) goto fail;
@@ -315,12 +319,10 @@ int32_t arke_pane_create(uint64_t parent_id, const WCHAR *leaf, int32_t director
 }
 
 int32_t arke_pane_child(uint64_t dir, const WCHAR *name, uint64_t *out, size_t n) {
-    if (n != 2) return 0;
-    uint64_t info[4];
-    HANDLE h = checked_input((HANDLE)(uintptr_t)dir,name,0,info);
+    if (n != 3) return 0;
+    HANDLE h = checked_input((HANDLE)(uintptr_t)dir,name,0,NULL,out+1,out+2);
     if (!h) return 0;
     out[0] = (uintptr_t)h;
-    out[1] = info[3];
     return 1;
 }
 
@@ -344,7 +346,7 @@ int32_t arke_pane_next(uint64_t dir, WCHAR *out, size_t n) {
 }
 
 int32_t arke_pane_chunk(uint64_t src, uint64_t dst, uint8_t *buf, size_t n) {
-    if (n!=65536) return -1;
+    if (n!=8192 && n!=262144) return -1;
     DWORD got, written;
     if (!ReadFile((HANDLE)(uintptr_t)src,buf,(DWORD)n,&got,NULL)) return -1;
     if (!got) return 0;

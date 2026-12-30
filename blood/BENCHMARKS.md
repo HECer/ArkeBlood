@@ -261,3 +261,58 @@ round,variant,launch_ms,activation_ms,peak_MiB
 6,single,708.25,2050.67,126.8
 6,split,329.2,2068.71,127.96
 ```
+
+## Windows checked pane transfers
+
+Run `./test_background.ps1 -Suite TransferBaseline` once from this directory
+in a full Git checkout with the Rust toolchain. This builds a disposable
+driver against the locked platform crate at `00edfa53` (release, thin LTO,
+16 codegen units, rustc 1.100.0). The retained executable lives under
+`.git/arke-baseline-00edfa53/target/release/transfer.exe`. The app and
+ordinary tests do not need this driver. Then run
+`./test_background.ps1 -Suite TransferBench` with Blood 0.0.26 and Python
+3.11 or later. Both suites use the private desktop.
+
+Rust calls `perform_tracked` with fast copy enabled as in the historical
+app's default settings. The Blood release hosts call `capture_item` and
+`checked_attempt` before and after the buffer and metadata changes.
+The updated worker skips unused child ID queries and uses handle attributes
+to reject reparse points. It reuses an 8 KiB buffer for small children
+and uses 256 KiB for larger children and standalone files. The size hint
+never limits the read. The previous buffer was 64 KiB.
+
+Each case uses a fresh local NTFS fixture, one warmup per host, then
+nine trials per host with rotating order. Median wall time in ms includes
+process launch, pipes, validation in the worker, file operations and exit.
+Fixture setup and SHA-256 verification of source and destination trees are
+outside the timer. The source was just written and read into cache.
+
+| Workload | Rust | Blood fb5c7fd1 | Updated Blood |
+|---|---:|---:|---:|
+| Copy 256 × 4 KiB, eight empty files, one empty subfolder | 87.171 | 196.671 | 177.592 |
+| Copy 32 MiB | 54.894 | 64.966 | 60.758 |
+| Copy folder containing 32 MiB file | 54.207 | 65.329 | 57.512 |
+| Move the first tree on the same volume | 39.349 | 41.540 | 36.886 |
+
+Blood copy medians fell 9.7%, 6.5% and 12.0% respectively. The tree
+remains 2.04 times the Rust median. Blood copies serially with checked
+handles. Rust can parallelize. These trials do not isolate that cost.
+The move path does no buffered copying and its spread makes small
+differences inconclusive. The workstation was in use. All samples,
+including stalls, are below. No UI, conflict resolution, cold disk,
+durability flush, cross-volume transfer or metadata parity is measured.
+
+```text
+tree Rust median=87.171 109.087,85.261,79.572,1826.704,84.652,82.294,87.171,93.900,111.572
+tree Before median=196.671 208.184,200.958,156.014,197.806,193.828,216.529,191.471,189.531,196.671
+tree Blood median=177.592 191.852,176.177,179.190,175.148,168.831,177.592,174.404,182.007,192.173
+large Rust median=54.894 44.586,71.341,77.858,54.894,54.717,49.233,52.010,56.040,57.552
+large Before median=64.966 56.426,60.484,68.761,71.076,64.966,61.330,65.417,59.881,75.942
+large Blood median=60.758 51.457,58.720,78.403,65.316,60.758,55.864,68.089,68.579,59.968
+nested Rust median=54.207 124.522,54.207,46.967,54.290,50.560,49.477,62.199,53.682,64.473
+nested Before median=65.329 76.653,81.834,51.468,70.594,57.203,52.512,63.623,70.589,65.329
+nested Blood median=57.512 68.523,192.435,55.419,54.710,55.811,55.091,61.826,57.512,64.544
+move Rust median=39.349 39.349,38.262,39.591,31.436,33.483,36.599,45.650,43.609,45.023
+move Before median=41.540 38.022,40.375,43.850,37.479,37.148,41.540,41.690,182.581,44.011
+move Blood median=36.886 41.795,40.192,36.714,30.591,33.307,32.026,42.796,37.199,36.886
+```

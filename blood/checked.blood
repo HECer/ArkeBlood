@@ -28,7 +28,8 @@ fn copy_checked_file(a: u64, b: u64, src: u64, dst: u64, name: Vec<u16>, target:
                       stop: std.sync.Atomic<bool>, mut buf: Vec<u8>) -> bool needs { RenameWin } {
     if RenameWin.pane_streams(src, dst, a, b, name, target) != 1 { return false }
     while !stop.load(.Acquire) {
-        let result = RenameWin.pane_chunk(src, dst, mut buf.items.slice_mut(0, 65536))
+        let length = buf.len()
+        let result = RenameWin.pane_chunk(src, dst, mut buf.items.slice_mut(0, length))
         if result == 0 { return true }
         if result != 1 { return false }
     }
@@ -48,7 +49,8 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
         while stack.try_pop() is .Some(pair) { release_dirs(pair) }
     }
     let leaf = Vec.filled<u16>(256, 0)
-    let info = Vec.filled<u64>(2, 0)
+    let info = Vec.filled<u64>(3, 0)
+    let small = Vec.filled<u8>(8192, 0)
     let out = Vec.filled<u64>(1, 0)
     while !stop.load(.Acquire) {
         let a = if stack.is_empty() { src } else { stack[stack.len()-1].src }
@@ -61,7 +63,7 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
         }
         let part = std.sys.utf16_to_utf8(leaf.slice(0, n.to_u64())) ?? return false
         if !extract_name(part) { return false }
-        if RenameWin.pane_child(a, leaf, mut info.items.slice_mut(0, 2)) != 1 { return false }
+        if RenameWin.pane_child(a, leaf, mut info.items.slice_mut(0, 3)) != 1 { return false }
         let directory = info[1].to_i32()
         if RenameWin.pane_create(b, leaf, directory, mut out.items.slice_mut(0, 1)) != 1 {
             let _ = RenameWin.zip_close(info[0], 0)
@@ -70,7 +72,12 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
         if directory == 1 {
             stack.push(DirHandles { src: info[0], dst: out[0] })
         } else {
-            let ok = copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, mut buf)
+            // Size is a hint only. Both paths read through EOF.
+            let ok = if info[2] <= 8192 {
+                copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, mut small)
+            } else {
+                copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, mut buf)
+            }
             let _ = RenameWin.zip_close(info[0], 0)
             if RenameWin.zip_close(out[0], if ok { 0 } else { 1 }) != 1 || !ok { return false }
         }
@@ -98,8 +105,8 @@ fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std
     let out = Vec.filled<u64>(1, 0)
     let result = RenameWin.pane_create(state[11], leaf, state[9].to_i32(), mut out.items.slice_mut(0, 1))
     if result != 1 { return result }
-    let buf = Vec.filled<u8>(65536, 0)
     let directory = state[9] == 1
+    let buf = Vec.filled<u8>(262144, 0)
     let ok = if directory {
         copy_checked_dir(state[12], out[0], stop, mut buf)
     } else {
