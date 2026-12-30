@@ -167,6 +167,8 @@ cannot establish hardware rendering performance or compatibility.
 ```powershell
 blood pkg fetch
 ./test_background.ps1
+# Verify the committed Blood package in a fresh directory without Rust on PATH.
+./test_background.ps1 -Suite Clean
 # Blood search engine with fresh scans and with index reuse.
 ./test_background.ps1 -Suite SearchBench
 # Separate checks using disposable files in the real Windows Recycle Bin.
