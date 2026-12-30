@@ -1,0 +1,22 @@
+# Arke desktop migration
+
+Rust reference commit `00edfa5389300ec144a1b2aa86dfda242087c554` is the
+last revision before the Blood package. Compare release builds against that
+revision. Keep the final build and test workflow independent of Cargo and rustc.
+
+| Area | Verified in Blood | Outstanding |
+| --- | --- | --- |
+| Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters | Windows locale keys, protected attributes, metadata, links, cancellation, live refresh |
+| Explorer UI | None | Desktop window, rendering, navigation, tabs, panes, selection, commands, accessibility and settings |
+| File operations | Read-only enumeration | Copy, move, rename, delete, trash, restore, conflicts, progress and undo |
+| Search | Filename patterns | Queries, index service, updates, ranking and result views |
+| Content | None | Archives, formats, previews, thumbnails, video, notes and remote connections |
+| Distribution | Windows x64 CLI build | Localization, supported platforms, installers, updates, CI and clean Blood-only builds |
+| Validation | Component comparisons and real directory smoke test | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
+
+Next, expose entry metadata and cancellable enumeration to the desktop view.
+Use disposable fixture trees for write operations. Measure startup, large folder
+navigation, interactive latency, memory, search and file operations on identical
+fixtures and hardware. Repeat after optimization and publish the measurements
+with build versions, sample counts and failures. Filename timings alone cannot
+establish desktop performance.

@@ -2,7 +2,13 @@
 
 This package implements the Explorer-style wildcard matcher and the fallback
 natural comparator from arke-core. The desktop explorer still runs on Rust.
-The CLI reads UTF-8 lines from stdin. The first line is a pattern and the
+Run `arke.exe --list DIRECTORY [PATTERN]` to list one folder with directories first.
+This mode marks directory names with a trailing slash, skips OS-hidden entries,
+and uses simple Unicode lowercase keys for natural ordering. Dot names are
+visible by default. Windows protected-system flags and locale keys still need
+platform support. Only UTF-8 filenames are returned by Blood Fs.list.
+
+Without `--list`, the CLI reads UTF-8 lines from stdin. The first line is a pattern and the
 remaining lines are names. It prints matches in input order unless given
 `--sort`, which uses natural order on the supplied strings as-is. The Rust
 application normally folds names before calling this comparator. Windows
@@ -15,13 +21,14 @@ Run from this directory in a Visual Studio x64 developer shell with Blood
 
 ```powershell
 blood check
-blood test --engine vm
+blood test --engine vm -k "Explorer fallback order"
 blood test
 blood build --release -o arke.exe
 "*.png", "file10.PNG", "file2.png", "readme" | ./arke.exe --sort
 rustc --test ../crates/core/src/wildcard.rs -o tests.exe
 ./tests.exe
 rustc --edition 2024 -O reference.rs -o reference.exe
+python test_listing.py
 python compare.py
 ```
 
@@ -39,7 +46,7 @@ timings. No filesystem, UI or indexer performance is measured.
 
 ## Windows x64 sample results
 
-With the versions above, the six Blood tests passed on the VM and native
+With the versions above, the initial six Blood tests passed on the VM and native
 backend. All four original Rust wildcard tests passed. Both differential
 checks passed. One local run after compilation gave these medians.
 
