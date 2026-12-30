@@ -2,6 +2,8 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Forward, EditPath, PathInput { text: str }, Visit, EscapePath, Recover,
+    OpenRow { index: u64, revision: u64 },
     AskExtract { serial: u64 }, ConfirmExtract { serial: u64, version: u64 }, StopExtract,
     BrowseZip { index: u64, revision: u64 }, ZipChoose { index: u64, serial: u64 }, CloseZip,
     Peek { index: u64, revision: u64 }, LoadPreview { offset: u64, hex: bool }, ToggleHex,
@@ -30,6 +32,9 @@ struct Browser {
     entries: Vec<Item>,
     details: Vec<str> = [],
     history: Vec<Location>,
+    forward: Vec<Location> = [],
+    editing_path: bool = false,
+    address: str = "",
     query: SearchSpec = SearchSpec {},
     search_open: bool = false,
     draft: str = "",
@@ -52,6 +57,7 @@ struct ReadRequest {
 }
 
 struct ReadResult {
+    missing: bool = false,
     preview: Preview = Preview {},
     notice: str = "",
     request: ReadRequest,
@@ -79,6 +85,10 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     let first: u64 = 0
     if action == .Back && !s.history.is_empty() {
         let last = s.history[s.history.len()-1]
+        query = last.query.clone()
+        first = last.first
+    } else if action == .Forward && !s.forward.is_empty() {
+        let last = s.forward[s.forward.len()-1]
         query = last.query.clone()
         first = last.first
     } else if action == .Filter || action == .SearchTree {
@@ -113,6 +123,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
         return ReadResult { request: move request, entries: .None, details: move details }
     }
     let notice = ""
+    let missing = false
     let entries: Option<Vec<Item>> = try {
         if current.load(.Acquire) != request.generation {
             .None
@@ -142,14 +153,21 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
             }
         }
     } catch {
-        std.sys.IoError { .. } => .None
+        std.sys.IoError { kind, .. } => {
+            missing = kind == .NotFound
+            .None
+        }
     }
     let details = Vec.new<str>()
     if entries is .Some(items) {
         let first = page_start(request.first, items.len())
         details = read_details(request.path, page_names(items, first), current, request.generation)
     }
-    ReadResult { request: move request, entries: move entries, details: move details, notice: move notice }
+    ReadResult { request: move request, entries: move entries, details: move details, notice: move notice, missing: missing }
+}
+
+fn location(s: Browser) -> Location {
+    Location { path: s.path.clone(), query: s.query.clone(), first: s.first }
 }
 
 // Only commit history and options after a successful, still-current read.
@@ -169,9 +187,16 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
     }
     if move result.entries is .Some(entries) {
         if result.request.action == .Back {
+            s.forward.push(location(s))
             let _ = s.history.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+        } else if result.request.action == .Forward {
+            s.history.push(location(s))
+            let _ = s.forward.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
+        } else if result.request.action == .Recover {
+            s.status = "Folder disappeared. Showing ${result.request.path}"
         } else if result.request.path != s.path || (result.request.action is .Choose { .. } && s.query.recursive) {
-            s.history.push(Location { path: s.path.clone(), query: s.query.clone(), first: s.first })
+            s.history.push(location(s))
+            s.forward.clear()
         }
         // The next input may arrive before the loop requests the new watch.
         if s.path != result.request.path || s.query.recursive != result.request.query.recursive {
@@ -181,7 +206,8 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.query = move result.request.query
         s.notice = move result.notice
         match result.request.action {
-            .Back | .Up | .Choose { .. } | .EndSearch => {
+            .Back | .Forward | .Visit | .Recover | .Up | .Choose { .. } | .EndSearch => {
+                s.editing_path = false
                 s.draft = s.query.text.clone()
                 s.search_open = !s.draft.is_empty()
             }
@@ -195,8 +221,17 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.options = result.request.options
         s.first = page_start(result.request.first, s.entries.len())
         s.details = move result.details
-        if result.request.action != .Changed { s.status = "" }
+        if result.request.action != .Changed && result.request.action != .Recover { s.status = "" }
     } else {
+        let action = result.request.action
+        if result.missing && !s.transfer.busy && !s.editor.open && !s.transfer.confirming &&
+            (action == .Recover || ((action == .Refresh || action == .Changed) && result.request.path == s.path)) {
+            let parent = std.path.parent_in(std.path.host_flavor(), result.request.path) ?? ""
+            if !parent.is_empty() && parent != result.request.path {
+                navigate(mut s, parent, .Recover)
+                return
+            }
+        }
         s.status = "Cannot read ${result.request.path}"
     }
 }
@@ -234,6 +269,36 @@ fn handle(mut s: Browser, action: Action) {
         preview_action(mut s, action)
         return
     }
+    if action is .OpenRow { index, revision } {
+        if revision == s.revision && (!s.loading || s.refreshing) {
+            handle(mut s, .Choose { index: index })
+        }
+        return
+    }
+    if action == .EditPath {
+        s.address = s.path.clone()
+        s.editing_path = true
+        return
+    }
+    if action is .PathInput { text } {
+        if s.editing_path { s.address = text.clone() }
+        return
+    }
+    if action == .EscapePath && s.editing_path {
+        if s.loading && !s.refreshing { handle(mut s, .Cancel) }
+        s.editing_path = false
+        s.status = ""
+        return
+    }
+    if action == .Visit && s.editing_path {
+        let path = s.address.trim().clone()
+        if !local_address(path, std.path.host_flavor()) {
+            s.status = "Enter an absolute local folder path"
+            return
+        }
+        navigate(mut s, std.path.normalize_in(std.path.host_flavor(), path), .Visit)
+        return
+    }
     if action is .BrowseZip { index, revision } {
         if revision != s.revision || index >= s.entries.len() || s.transfer.busy || (s.loading && !s.refreshing) { return }
         if s.entries[index].kind == .File && s.entries[index].key.ends_with(".zip") {
@@ -252,7 +317,7 @@ fn handle(mut s: Browser, action: Action) {
     }
     if s.query.recursive {
         match action {
-            .Poll | .Changed | .Cancel | .Up | .Back | .Refresh | .Hidden | .Next | .Previous |
+            .Poll | .Changed | .Cancel | .Up | .Back | .Forward | .Refresh | .Hidden | .Next | .Previous |
             .Choose { .. } | .QueryInput { .. } | .Filter | .SearchTree | .EndSearch => {}
             _ => return
         }
@@ -296,8 +361,17 @@ fn handle(mut s: Browser, action: Action) {
             let parent = std.path.parent_in(std.path.host_flavor(), s.path) ?? ""
             if !parent.is_empty() { navigate(mut s, parent, action) }
         }
+        .Forward => {
+            if !s.forward.is_empty() {
+                let last = s.forward[s.forward.len()-1].path.clone()
+                navigate(mut s, last, action)
+            }
+        }
         .Back => {
-            if !s.history.is_empty() {
+            if s.search_open {
+                let path = s.path.clone()
+                navigate(mut s, path, .EndSearch)
+            } else if !s.history.is_empty() {
                 let last = s.history[s.history.len() - 1].path.clone()
                 navigate(mut s, last, action)
             }
@@ -310,6 +384,16 @@ fn handle(mut s: Browser, action: Action) {
         }
         _ => transfer_action(mut s, action)
     }
+}
+
+fn local_address(path: str, flavor: std.path.PathFlavor) -> bool {
+    if !std.path.is_abs_in(flavor, path) || path.contains("\0") { return false }
+    if flavor == .Posix { return true }
+    let value = path.replace("\\", "/")
+    if value.len() < 3 || value.starts_with("/") { return false }
+    let c = value.byte(0)
+    ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) &&
+        value.byte(1) == 58 && value.byte(2) == 47 && !value[3..value.len()].contains(":")
 }
 
 fn draw_browser(s: Browser, mut v: ui.View<Action>) {
@@ -343,9 +427,14 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             draw_editor(s, mut v)
             return
         }
+        v.key(.Char { ch: 108 }, ui.Mods { cmd: true }, .EditPath)
+        v.key(.Char { ch: 100 }, ui.Mods { opt: true }, .EditPath)
+        v.key(.Left, ui.Mods { opt: true }, .Back)
+        v.key(.Right, ui.Mods { opt: true }, .Forward)
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
             if s.loading && !s.refreshing { v.button("cancel", "Cancel", .Cancel) }
             v.button("back", "Back", .Back)
+            v.button("forward", "Forward", .Forward)
             v.button("up", "Up", .Up)
             if s.ready && !s.transfer.busy && !s.search_open {
                 v.button("find", "Search", .Find)
@@ -365,7 +454,18 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             }
         }
         if !s.query.recursive { transfer_bar(s, mut v) }
-        v.text("path", s.path, ui.StyleId.none())
+        v.row("address", ui.Box { gap: 8.0 }) { mut v =>
+            if s.editing_path {
+                v.field("addressInput", "Folder path", s.address, ui.FieldSpec {}, |move value| { Action.PathInput { text: move value } })
+                v.on_key(.Enter, ui.Mods {}, .Visit)
+                v.key(.Escape, ui.Mods {}, .EscapePath)
+                v.button("go", "Go", .Visit)
+                v.button("restorePath", "Cancel edit", .EscapePath)
+            } else {
+                v.button("editPath", "Edit path", .EditPath)
+                v.text("path", s.path, ui.StyleId.none())
+            }
+        }
         v.scroll("items${s.first}${s.path}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
             for i in s.first..end {
                 let item = s.entries[i]
@@ -375,12 +475,12 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                         v.button("pick$i", "$label ${item.name}", .Toggle { index: i, revision: s.revision })
                     }
                     if s.query.recursive {
-                        v.button("hit$i", item.name, .Choose { index: i })
+                        v.button("hit$i", item.name, .OpenRow { index: i, revision: s.revision })
                     } else if item.kind == std.sys.FileKind.Dir {
-                        v.button("folder$i", "${item.name}  /", .Choose { index: i })
+                        v.button("folder$i", "${item.name}  /", .OpenRow { index: i, revision: s.revision })
                     } else {
                         v.text("file$i", item.name, ui.StyleId.none())
-                        v.on_click(.Choose { index: i })
+                        v.on_click(.OpenRow { index: i, revision: s.revision })
                     }
                     if i - s.first < s.details.len() {
                         v.text("detail$i", s.details[i - s.first], ui.StyleId.none())
@@ -596,7 +696,12 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         }
         if !runner.next(mut s, shell,
             |_id, state, mut v| { draw_browser(state, mut v) },
-            |mut state, move msg, mut _cmds| { handle(mut state, msg) }) { break }
+            |mut state, move msg, mut cmds| {
+                handle(mut state, msg)
+                if msg == .EditPath && state.editing_path {
+                    cmds.focus(ui.Id.root().child("root").child("address").child("addressInput"))
+                }
+            }) { break }
         if timing.enabled && runner.is_open(1) {
             let now = std.time.wall_ns()
             if timing.frame == 0 { timing.frame = now }

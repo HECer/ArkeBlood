@@ -141,6 +141,22 @@ public static class ArkeInput {
         }
         throw "Editor did not accept $text, got $($value.Current.Value)"
     }
+    Invoke-Control 'Edit path'
+    Set-NameField 'relative' 'Folder path'
+    Invoke-Control Go
+    Wait-Control 'Enter an absolute local folder path'
+    Invoke-Control 'Cancel edit'
+    Wait-Control $root
+    Invoke-Control 'Edit path'
+    Set-NameField $child 'Folder path'
+    Invoke-Control Go
+    Wait-Control $child
+    Invoke-Control Back
+    Wait-Control $root
+    Invoke-Control Forward
+    Wait-Control $child
+    Invoke-Control Back
+    Wait-Control '資料  /'
     . "$PSScriptRoot/archive_checks.ps1"
     Test-ArchiveViewer $root
     Invoke-Control Search

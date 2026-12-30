@@ -74,3 +74,63 @@ test "a cancelled worker skips a readable folder" {
         assert result.entries is .None
     }
 }
+
+test "addresses accept absolute local paths only" {
+    assert local_address("C:\\", .Windows)
+    assert local_address("g:/資料", .Windows)
+    assert local_address("/library", .Posix)
+    for path in ["", "c:", "d:child", "relative", "\\root", "\\\\server\\share", "//?/C:/", "c:/a:b", "c:/a\0b", "é:/"] {
+        assert !local_address(path, .Windows)
+    }
+}
+
+test "forward survives stale clicks, failed and cancelled visits until a new branch commits" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.Fs.make_dir_all("/other")?
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        handle(mut s, .OpenRow { index: 0, revision: 1 })
+        let visit = read_pending(mut s)
+        finish_read(mut s, move visit)
+        handle(mut s, .Back)
+        let back = read_pending(mut s)
+        finish_read(mut s, move back)
+        handle(mut s, .OpenRow { index: 0, revision: 1 })
+        assert !s.loading && s.forward.len() == 1
+        handle(mut s, .Forward)
+        let late = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move late)
+        navigate(mut s, "/missing", .Visit)
+        let failed = read_pending(mut s)
+        finish_read(mut s, move failed)
+        assert s.path == "/library" && s.forward.len() == 1
+        handle(mut s, .Forward)
+        let forward = read_pending(mut s)
+        finish_read(mut s, move forward)
+        assert s.path == child_path("/library", "docs") && s.forward.is_empty()
+        handle(mut s, .Back)
+        let again = read_pending(mut s)
+        finish_read(mut s, move again)
+        navigate(mut s, "/other", .Visit)
+        let branch = read_pending(mut s)
+        finish_read(mut s, move branch)
+        assert s.forward.is_empty() && s.history.len() == 1 && s.path == "/other"
+    }
+}
+
+test "missing folder recovery replaces the location without a visit" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        let s = browser("/library/gone")
+        let absent = read_pending(mut s)
+        finish_read(mut s, move absent)
+        assert s.loading
+        let repaired = read_pending(mut s)
+        finish_read(mut s, move repaired)
+        assert s.path == "/library" && s.history.is_empty()
+        assert s.status.starts_with("Folder disappeared")
+    }
+}
