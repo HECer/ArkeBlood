@@ -45,8 +45,12 @@ to visit its containing folder. **Back** restores the query and page. Recursive
 results are read-only. The scan stops after detecting more than 5,000 matches
 and reports skipped directories. Recursive searches watch the subtree for
 changes. Once the watcher is attached, a complete scan can serve later
-queries from memory. **Indexed results** indicates reuse. A change or
-manual Refresh triggers a fresh scan. Size filters recheck file metadata.
+queries from memory. **Indexed results** indicates reuse. **Index updated**
+means the worker reread the root and rescanned only the affected top-level
+branches. A rename can affect both the source and destination branches.
+Manual Refresh, watcher overflow, ambiguous paths, overlapping batches,
+more than 32 affected branches or a failed repair trigger a full scan.
+Size filters recheck file metadata.
 Use Refresh if the filesystem misses a notification.
 
 The index covers the active folder and its visible descendants. It holds
@@ -175,6 +179,22 @@ This 6.8× speedup applies to repeated Blood searches on an unchanged
 fixture. Timing includes process startup and output. It excludes fixture
 creation, the UI, watcher setup, updates and metadata rendering. The machine
 was in use. Rust desktop timings remain outstanding.
+
+The incremental update benchmark adds a third mode. Before each query after
+the first, it marks one of the 32 top-level folders as changed and rereads
+its 128 files. The fixture stays unchanged to keep all 640 expected paths
+identical across modes. Six trials rotate through all six execution orders
+after a warmup. This measures the cost of processing a change once received.
+
+| Release workload | Median per batch | Six trials in ms |
+| --- | ---: | --- |
+| 20 fresh scans | 193.58 ms | 191.01, 188.25, 194.75, 232.54, 207.67, 192.40 |
+| One build and 19 reuses | 30.47 ms | 28.13, 25.88, 57.38, 34.95, 32.82, 27.02 |
+| One build and 19 branch updates | 36.83 ms | 33.65, 36.82, 37.72, 36.83, 40.37, 34.65 |
+
+The branch update batch took about 19% of the fresh scan time. Each update
+still examines the in-memory rows. A change under a large top-level folder
+can require walking most of the tree.
 
 ### Wildcard component
 

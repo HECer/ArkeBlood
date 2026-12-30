@@ -159,6 +159,7 @@ public static class ArkeInput {
     Wait-Control '1 item'
     [System.IO.File]::Delete($added)
     Wait-Control '0 items'
+    Wait-Control 'Index updated'
     Set-NameField 'item101 type:doc size:empty' 'Search names'
     Invoke-Control 'Search subfolders'
     Wait-Control '資料\item101.txt'

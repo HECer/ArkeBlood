@@ -202,6 +202,52 @@ fn record_name(mut index: SearchIndex, name: str, key: str, kind: std.sys.FileKi
     true
 }
 
+// Remove affected rows in place and enumerate replacements from the filesystem.
+// Watch event strings are comparison keys only, never paths to open. On any
+// uncertain read, discard this worker's index and let the normal scan recover.
+fn update_index(root: str, options: ListingOptions, branches: Vec<str>, move index: SearchIndex,
+                current: std.sync.Atomic<u64>, generation: u64) -> Option<SearchIndex> needs { std.sys.Fs } {
+    if branches.is_empty() { return .None }
+    let kept: u64 = 0
+    for i in 0..index.rows.len() {
+        if current.load(.Acquire) != generation { return .None }
+        if branches.contains(branch_key(index.rows[i].name)) {
+            index.bytes -= index.rows[i].name.len() + index.rows[i].key.len()
+        } else {
+            if kept < i { index.rows.swap(kept, i) }
+            kept += 1
+        }
+    }
+    index.rows.truncate(kept)
+    let queue: Vec<str> = [""]
+    let cursor: u64 = 0
+    while cursor < queue.len() {
+        if current.load(.Acquire) != generation { return .None }
+        let relative = queue[cursor].clone()
+        cursor += 1
+        let path = if relative.is_empty() { root.clone() } else { child_path(root, relative) }
+        let raw = try { std.sys.Fs.list(path)? } catch {
+            std.sys.IoError { .. } => return .None
+        }
+        for entry in raw {
+            if current.load(.Acquire) != generation { return .None }
+            let hidden = entry.hidden || (options.dot_hidden && entry.name.starts_with("."))
+            if hidden && !options.show_hidden { continue }
+            let key = std.text.lower(entry.name)
+            if relative.is_empty() && !branches.contains(key) { continue }
+            let name = if relative.is_empty() { entry.name.clone() } else { child_path(relative, entry.name) }
+            if !record_name(mut index, name, key, entry.kind, hidden) { return .None }
+            if entry.kind == .Dir && !skip_tree(key) {
+                let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
+                    std.sys.IoError { .. } => return .None
+                }
+                if info.kind == .Dir { queue.push(name.clone()) }
+            }
+        }
+    }
+    .Some(move index)
+}
+
 // Keep size predicates fresh even when the name index is reused.
 fn size_matches(root: str, name: str, range: SizeRange, mut result: SearchResults) -> bool needs { std.sys.Fs } {
     let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
@@ -232,6 +278,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
                  current: std.sync.Atomic<u64>, generation: u64, build_index: bool, move prior: Option<SearchIndex>) -> SearchResults
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let terms = clauses(spec.text)
+    if current.load(.Acquire) != generation { return SearchResults {} }
     if move prior is .Some(index) {
         let hits = query_index(root, terms, index, current, generation)
         if !hits.reused { return SearchResults {} }

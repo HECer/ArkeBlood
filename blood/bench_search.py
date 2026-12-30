@@ -28,11 +28,14 @@ def main():
             for i in range(128):
                 (root / folder / f"note-{i:03}.txt").touch()
         expected = [str(folder / name) for name in QUERIES for folder in folders]
-        samples = {"scan": [], "index": []}
+        samples = {"scan": [], "index": [], "update": []}
         for mode in samples:
             measure(root, mode, expected)
         for trial in range(6):
-            for mode in (list(samples) if trial % 2 == 0 else list(reversed(samples))):
+            order = list(samples)
+            shift = trial % len(order)
+            order = order[shift:] + order[:shift]
+            for mode in (order if trial < 3 else reversed(order)):
                 samples[mode].append(measure(root, mode, expected))
         for mode, times in samples.items():
             print(f"{mode} median {median(times):.2f} ms, samples {[round(t, 2) for t in times]}")

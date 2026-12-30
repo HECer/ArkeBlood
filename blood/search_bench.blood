@@ -1,11 +1,11 @@
 namespace arke
 
-// Both modes run the same query engine and print every hit for verification.
+// All modes run the same query engine and print every hit for verification.
 // The fixture is immutable, so the benchmark needs no watcher.
 pub fn arke.search_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let args = std.os.args()
-    if args.len() < 3 || (args[1] != "scan" && args[1] != "index") { return 2 }
-    let enabled = args[1] == "index"
+    if args.len() < 3 || (args[1] != "scan" && args[1] != "index" && args[1] != "update") { return 2 }
+    let enabled = args[1] != "scan"
     let current = std.sync.Atomic.new<u64>(1)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
     let index: Option<SearchIndex> = .None
@@ -13,6 +13,12 @@ pub fn arke.search_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sy
     for i in 2..args.len() {
         let spec = SearchSpec { text: args[i].clone(), recursive: true }
         let prior = index.take()
+        if args[1] == "update" && i > 2 {
+            if prior.take() is .Some(previous) {
+                let changed: Vec<str> = ["projects-00"]
+                prior = update_index(args[0], ListingOptions {}, changed, move previous, current, 1)
+            }
+        }
         let hits = search_folder(args[0], spec, ListingOptions {}, current, 1, enabled, move prior)?
         if hits.reused != (enabled && i > 2) || hits.skipped > 0 || hits.capped { return 3 }
         for item in hits.items {

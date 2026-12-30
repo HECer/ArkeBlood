@@ -8,6 +8,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    branches: Vec<str> = [],
     index: Option<SearchIndex> = .None,
     watch_ready: bool = false,
     editor: Editor = Editor {},
@@ -33,6 +34,7 @@ struct Browser {
 }
 
 struct ReadRequest {
+    branches: Vec<str> = [],
     index: Option<SearchIndex> = .None,
     query: SearchSpec = SearchSpec {},
     generation: u64,
@@ -58,7 +60,8 @@ fn browser(path: str) -> Browser {
 
 fn navigate(mut s: Browser, path: str, action: Action) {
     let already_loading = s.loading
-    if action == .Changed || action == .Refresh { s.index = .None }
+    let incremental = action == .Changed && !s.branches.is_empty() && s.watch_ready && s.query.recursive
+    if (action == .Changed && !incremental) || action == .Refresh { s.index = .None }
     let options = s.options
     if action == .Hidden { options.show_hidden = !options.show_hidden }
     s.generation += 1
@@ -82,7 +85,8 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     let reuse = action == .SearchTree && s.query.recursive && query.recursive &&
         path == s.path && s.watch_ready && !s.dirty && !already_loading
     s.queued = .Some(ReadRequest {
-        index: if reuse { s.index.take() } else { .None },
+        index: if reuse || incremental { s.index.take() } else { .None },
+        branches: if incremental { s.branches.clone() } else { [] },
         first: first, query: move query,
         generation: s.generation, path: path.clone(), action: action.clone(), options: options,
     })
@@ -99,9 +103,16 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
             .None
         } else if !request.query.text.is_empty() {
             let prior = request.index.take()
+            if !request.branches.is_empty() {
+                if prior.take() is .Some(index) {
+                    prior = update_index(request.path, request.options, request.branches, move index, current, request.generation)
+                }
+            }
             let found = search_folder(request.path, request.query, request.options, current, request.generation, true, move prior)?
             request.index = move found.index
-            if found.reused { notice = "Indexed results" }
+            if found.reused {
+                notice = if request.branches.is_empty() { "Indexed results" } else { "Index updated" }
+            }
             if found.similar { notice = "Similar names" }
             if found.capped { notice = "Limited to $SEARCH_LIMIT results" }
             if found.skipped > 0 { notice = "$notice  Skipped ${found.skipped} folders" }
@@ -352,7 +363,7 @@ pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let current = std.sync.Atomic.new<u64>(0)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
     let paths = std.sync.Channel.new<WatchTarget>(1)
-    let changes = std.sync.Channel.new<u64>(1)
+    let changes = std.sync.Channel.new<WatchBatch>(1)
     defer std.sync.Channel.release(move paths)
     defer std.sync.Channel.release(move changes)
     let code: u8 = 0
@@ -388,7 +399,7 @@ fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     else if s.ready { sh.every("changes", std.time.millis(250), .Poll) }
 }
 
-fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<u64>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
+fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
     let edits = std.sync.Channel.new<NameEdit>(1)
     let replies = std.sync.Channel.new<str>(1)
     defer std.sync.Channel.release(move edits)
@@ -415,7 +426,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     code
 }
 
-fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<u64>,
+fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>,
     jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>) -> u8 needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<u64, Action>()
@@ -444,19 +455,26 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 subscription += 1
             }
         }
-        while changes.try_recv() is .Ok(id) {
-            if id == subscription {
-                s.watch_ready = true
-                s.dirty = true
-                s.index = .None
-            } else if id == 0 {
+        while changes.try_recv() is .Ok(batch) {
+            if batch.id == 0 {
                 s.watch_ready = false
                 s.index = .None
+                s.branches.clear()
+            } else if batch.id == subscription {
+                if s.watch_ready && !s.dirty && !s.loading && recursive && recursive == s.query.recursive && s.path == watching {
+                    s.branches = move batch.branches
+                } else {
+                    s.branches.clear()
+                }
+                s.watch_ready = true
+                s.dirty = true
+                if s.branches.is_empty() { s.index = .None }
             }
         }
         if !s.editor.open && !s.transfer.confirming && !s.loading && s.dirty {
             s.dirty = false
             handle(mut s, .Changed)
+            s.branches.clear()
         }
         current.store(s.generation, .Release)
         while results.try_recv() is .Ok(reply) {
