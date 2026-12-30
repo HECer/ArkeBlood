@@ -1,0 +1,76 @@
+namespace arke
+
+fn read_pending(mut s: Browser) -> ReadResult needs { std.sys.Fs } {
+    let current = std.sync.Atomic.new<u64>(s.generation)
+    defer { let _ = std.sync.Atomic.into_inner(move current) }
+    assert s.queued is .Some(_)
+    let request = s.queued.take() ?? ReadRequest { generation: 0, path: "", action: .Refresh, options: ListingOptions {} }
+    read_folder(move request, current)
+}
+
+test "failed navigation keeps the current directory and history" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        handle(mut s, .Choose { index: 0 })
+        let child = read_pending(mut s)
+        finish_read(mut s, move child)
+        assert s.entries.is_empty()
+        assert s.history.len() == 1
+        navigate(mut s, "/missing", .Up)
+        let failed = read_pending(mut s)
+        finish_read(mut s, move failed)
+        assert !s.status.is_empty()
+        assert s.history.len() == 1
+        handle(mut s, .Back)
+        let back = read_pending(mut s)
+        finish_read(mut s, move back)
+        assert s.path == "/library"
+        assert s.entries.len() == 1
+        assert s.history.is_empty()
+        assert s.status.is_empty()
+    }
+}
+
+test "only the latest request can update history and visibility" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        let first = read_pending(mut s)
+        navigate(mut s, "/missing", .Up)
+        navigate(mut s, "/library/docs", .Choose { index: 0 })
+        let latest = read_pending(mut s)
+        finish_read(mut s, move latest)
+        finish_read(mut s, move first)
+        assert s.path == "/library/docs"
+        assert s.entries.is_empty()
+        assert s.history.len() == 1
+        handle(mut s, .Hidden)
+        let hidden = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move hidden)
+        assert !s.options.show_hidden
+        assert !s.loading
+        assert s.status.is_empty()
+        handle(mut s, .Back)
+        let back = read_pending(mut s)
+        handle(mut s, .Refresh)
+        finish_read(mut s, move back)
+        assert s.loading
+        assert s.history.len() == 1
+        assert s.path == "/library/docs"
+    }
+}
+
+test "a cancelled worker skips a readable folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let current = std.sync.Atomic.new<u64>(2)
+        defer { let _ = std.sync.Atomic.into_inner(move current) }
+        let request = ReadRequest { generation: 1, path: "/library", action: .Refresh, options: ListingOptions {} }
+        let result = read_folder(move request, current)
+        assert result.entries is .None
+    }
+}

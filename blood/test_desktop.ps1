@@ -1,4 +1,6 @@
 # Run in a Windows desktop session after building explorer.exe.
+param([switch]$Delayed)
+$binary = if ($Delayed) { "delayed.exe" } else { "explorer.exe" }
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
 $p = $null
@@ -8,7 +10,7 @@ try {
     foreach ($number in 1..101) {
         [System.IO.File]::WriteAllText((Join-Path $child "item$number.txt"), '')
     }
-    $p = Start-Process -FilePath "$PSScriptRoot/explorer.exe" -ArgumentList ('"' + $root + '"') -PassThru
+    $p = Start-Process -FilePath "$PSScriptRoot/$binary" -ArgumentList ('"' + $root + '"') -PassThru
     for ($i = 0; $i -lt 100 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) {
         if ($p.HasExited) { throw "Window exited with $($p.ExitCode)" }
         Start-Sleep -Milliseconds 100
@@ -32,7 +34,19 @@ try {
         }
         throw "Missing UI element $name"
     }
+    if ($Delayed) {
+        Wait-Control Cancel
+        Invoke-Control Cancel
+        for ($i = 0; $i -lt 60 -and (Find-Control Cancel); $i++) {
+            Start-Sleep -Milliseconds 100
+        }
+        if (Find-Control Cancel) { throw "Cancel did not dismiss the pending read" }
+        Invoke-Control Refresh
+        Wait-Control '資料  /'
+        if (Find-Control "Cannot read $root") { throw "Stale failure displayed" }
+    }
     Wait-Control $root
+    Wait-Control '資料  /'
     Invoke-Control '資料  /'
     Wait-Control $child
     Wait-Control '1–100 of 101 items'
@@ -42,6 +56,7 @@ try {
     Wait-Control 'item1.txt'
     Invoke-Control Back
     Wait-Control $root
+    Wait-Control '資料  /'
     Invoke-Control '資料  /'
     Wait-Control $child
     Invoke-Control Up

@@ -6,15 +6,15 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 
 | Area | Verified in Blood | Outstanding |
 | --- | --- | --- |
-| Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters | Windows locale keys, protected attributes, metadata, links, cancellation, live refresh |
-| Explorer UI | Windows native window, folder navigation, refresh, hidden toggle and paging | Nonblocking reads, full rendering, tabs, panes, selection, commands, accessibility and settings |
+| Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters | Windows locale keys, protected attributes, metadata, links, live refresh |
+| Explorer UI | Windows native window, folder navigation, background reads, cancellation, refresh, hidden toggle and paging | Interrupting active OS reads, full rendering, tabs, panes, selection, commands, accessibility and settings |
 | File operations | Read-only enumeration | Copy, move, rename, delete, trash, restore, conflicts, progress and undo |
 | Search | Filename patterns | Queries, index service, updates, ranking and result views |
 | Content | None | Archives, formats, previews, thumbnails, video, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI builds | Localization, supported platforms, installers, updates, CI and clean Blood-only builds |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
-Next, expose entry metadata and cancellable enumeration to the desktop view.
+Next, expose entry metadata and live directory changes to the desktop view.
 Use disposable fixture trees for write operations. Measure startup, large folder
 navigation, interactive latency, memory, search and file operations on identical
 fixtures and hardware. Repeat after optimization and publish the measurements

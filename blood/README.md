@@ -5,9 +5,11 @@ home folder or pass an absolute directory path. Choose a directory to enter it.
 Back, Up, Refresh and Show hidden operate on the current view. Selecting a file
 displays its path. File launching and editing are still pending.
 
-The browser displays up to 100 entries per page. It reads and sorts the entire
-folder synchronously, so a slow folder can block interaction. See
-[MIGRATION.md](MIGRATION.md) for the remaining work.
+The browser displays up to 100 entries per page. Two workers read and sort
+folders outside the UI thread. A newer request replaces any queued request.
+Cancel keeps the current view and ignores late replies. It cannot interrupt an
+OS call or a sort already in progress, so shutdown can still wait for a worker.
+See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
 ## Filename utilities
 Run `arke.exe --list DIRECTORY [PATTERN]` to list one folder with directories first.
@@ -36,6 +38,9 @@ blood test
 blood build --release -o explorer.exe
 # Use PowerShell 7.4+ in an interactive Windows desktop session.
 ./test_desktop.ps1
+# Hold the startup response until the UI accepts Cancel and Refresh.
+blood build arke.delayed.main -o delayed.exe
+./test_desktop.ps1 -Delayed
 blood build arke.main --release -o arke.exe
 "*.png", "file10.PNG", "file2.png", "readme" | ./arke.exe --sort
 rustc --test ../crates/core/src/wildcard.rs -o tests.exe
