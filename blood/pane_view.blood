@@ -1,5 +1,24 @@
 namespace arke
 
+fn draw_plan(plan: PanePlan, mut v: ui.View<Action>) {
+    let verb = if plan.moving { "Move" } else { "Copy" }
+    v.text("question", "$verb ${plan.names.len()} selected items to the other pane?", ui.StyleId.none())
+    v.text("source", "From  ${plan.source}", ui.StyleId.none())
+    v.text("target", "To  ${plan.destination}", ui.StyleId.none())
+    v.text("conflict", "Existing files will not be overwritten. Stop keeps completed output.", ui.StyleId.none())
+    v.key(.Escape, ui.Mods {}, .Dismiss)
+    v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("cancelAcross", "Cancel", .Dismiss)
+        v.button("skipAcross", "$verb and skip conflicts", .ConfirmOther { keep: false,
+            revision: plan.from_revision, target: plan.to_revision })
+        v.button("keepAcross", "$verb and keep both", .ConfirmOther { keep: true,
+            revision: plan.from_revision, target: plan.to_revision })
+    }
+    v.scroll("names", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..plan.names.len() { v.text("name$i", plan.names[i], ui.StyleId.none()) }
+    }
+}
+
 fn draw_side(s: Browser, p: Pane, width: ui.Sizing, mut v: ui.View<Action>) {
     let key = if p.right { "right" } else { "left" }
     let side = if p.right { "Right" } else { "Left" }

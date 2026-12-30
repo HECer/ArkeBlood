@@ -42,6 +42,21 @@ last delayed regression. That workflow passed separately with the same
 binary. The outer timer now accommodates all four bounded UI runs and
 the runner reports the last steps on failure.
 
+## Pane transfers and shutdown
+
+The NTFS integration host pauses between capture and execution. It
+checks replacement of a source, a destination and a source between
+collision and retry. Additional fixtures cover pre-cancellation, hard
+links, a descendant destination, Unicode names, the Zone.Identifier
+stream, nested and empty directories, move undo and collisions. Symlink
+fixtures depend on host permissions. The release and delayed UI drivers
+exercise cancellation before approval, copy, move keeping both, selection
+in the destination and undo. The delayed host holds a synthetic write
+while the driver sends WM_CLOSE, chooses Stay, sends WM_CLOSE again,
+requests cancellation and acknowledges the result. It does not force
+an OS write to stall. Native tests cover ZIP and transfer close state,
+stale confirmations, changed destinations and clipboard preservation.
+
 Outstanding verification includes keyboard and pointer traversal, a
-20-tab resource check, split overhead, transfer identity races, conflicts
-and shutdown while writing.
+20-tab resource check, split overhead, interruption of real long-running
+writes, disk exhaustion, metadata preservation and power loss.

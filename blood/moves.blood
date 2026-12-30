@@ -2,6 +2,7 @@ namespace arke
 
 // A record describes the next direction to run, including any keep-both suffix.
 struct MoveRecord {
+    proof: Option<PaneProof> = .None,
     source: str,
     target: str,
     identity: std.sys.FileId,
@@ -66,6 +67,11 @@ fn move_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<b
         let result: Option<MoveRecord> = try {
             if fresh {
                 move_entry(job, job.names[i], stop)?
+            } else if !stopped && job.records[i].proof is .Some(proof) {
+                let record = job.records[i]
+                let code = checked_attempt(proof, record.source, record.target, true, stop)
+                if code == 0 { fail std.sys.IoError { kind: .Invalid, path: record.source.clone() } }
+                if code == 1 { .Some(record.clone()) } else { .None }
             } else if !stopped && run_move(job.records[i])? {
                 .Some(job.records[i].clone())
             } else { .None }
@@ -79,6 +85,7 @@ fn move_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<b
         }
         if move result is .Some(record) {
             r.inverse.push(MoveRecord {
+                proof: if record.proof is .Some(proof) { .Some(reverse_item(proof)) } else { .None },
                 source: move record.target, target: move record.source, identity: record.identity,
             })
             if fresh { let _ = r.completed.insert(job.names[i].clone()) }

@@ -1,0 +1,59 @@
+namespace arke
+
+fn transfer_fixture() -> Browser {
+    let s = browser("C:/books")
+    s.pane.ready = true
+    s.pane.loading = false
+    s.pane.queued = .None
+    s.pane.watch_ready = true
+    s.pane.stamp = [1, 2, 3]
+    s.pane.revision = 8
+    s.pane.entries = [Item { name: "a", key: "a", kind: .File, hidden: false }]
+    let _ = s.transfer.selected.insert("a")
+    s.split = true
+    s.other = Pane { id: 2, path: "C:/target", right: true, ready: true, watch_ready: true,
+        stamp: [1, 4, 5], revision: 10 }
+    s
+}
+
+test "pane transfers reject stale selection, an identical target and a changed confirmation" {
+    let s = transfer_fixture()
+    ask_other(mut s, true, 7, 10)
+    assert !s.transfer.busy
+    s.other.stamp = s.pane.stamp.clone()
+    ask_other(mut s, true, 8, 10)
+    assert !s.transfer.busy
+    s.other.stamp = [1, 4, 5]
+    s.other.query = SearchSpec { text: "hidden", recursive: true }
+    ask_other(mut s, true, 8, 10)
+    assert !s.transfer.busy
+    s.other.query = SearchSpec {}
+    ask_other(mut s, true, 8, 10)
+    assert s.transfer.busy && s.transfer.operation == .Inspect
+    if s.transfer.job.take() is .Some(job) {
+        s.transfer.busy = false
+        s.transfer.plan = move job.panes
+        s.transfer.confirming = true
+    }
+    assert s.transfer.plan is .Some(_)
+    s.other.revision += 1
+    handle(mut s, .ConfirmOther { keep: true, revision: 8, target: 10 })
+    assert !s.transfer.confirming && !s.transfer.busy && s.transfer.job is .None
+}
+
+test "transfer terminal selects only matching arrivals and keeps the clipboard intact" {
+    let s = transfer_fixture()
+    s.transfer.names = ["outside"]
+    ask_other(mut s, false, 8, 10)
+    let .Some(job) = s.transfer.job.take() else { assert false; return }
+    let .Some(plan) = job.panes else { assert false; return }
+    s.transfer.operation = .Copy
+    let report = TransferReport { done: true }
+    let _ = report.arrivals.insert("a")
+    pane_terminal(mut s, report.clone(), plan.clone())
+    assert s.other.selected.contains("a") && s.transfer.names[0] == "outside"
+    s.other.selected = Set.new<str>()
+    s.other.revision += 1
+    pane_terminal(mut s, move report, plan.clone())
+    assert s.other.selected.len() == 0
+}

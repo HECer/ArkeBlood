@@ -1,11 +1,36 @@
 namespace arke
 
+// Hold a synthetic write pending until Stop so the native window close
+// protocol can be exercised deterministically, without touching user data.
+fn held_write() -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    let s = browser("C:/fixture")
+    s.pane.ready = true
+    s.pane.loading = false
+    s.transfer.busy = true
+    let runner = ui.app.Runner.open<u64, Action>()
+    defer runner.close()
+    loop {
+        if s.transfer.stopping && s.transfer.busy {
+            s.transfer.busy = false
+            s.transfer.message = "Stopped after one file"
+            runner.invalidate_all()
+        }
+        if !runner.next(mut s, shell,
+            |_id, state, mut v| { draw_browser(state, mut v) },
+            |mut state, move msg, mut cmds| {
+                handle(mut state, msg)
+                if state.quit { cmds.quit() }
+            }) { break }
+    }
+    if s.quit && s.transfer.stopping && !s.transfer.busy { 0 } else { 4 }
+}
+
 // The UI automation host holds the startup reply until a second request arrives.
 // No sleeps or test-only switches are needed in the release executable.
-fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs } {
+fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
     let first = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
     let second = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
-    if results.send(read_folder(move second, current)) is .Err(_) { return }
+    if results.send(read_view(move second, current)) is .Err(_) { return }
     if results.send(ReadResult { request: move first, entries: .None }) is .Err(_) { return }
     worker(requests, results, current, right)
 }
@@ -13,6 +38,9 @@ fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Chan
 pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
+    if args[0] == "--held-write" {
+        provide { ui.WindowHost } { return held_write() }
+    }
     let requests = std.sync.Channel.new<ReadRequest>(2)
     let results = std.sync.Channel.new<ReadResult>(2)
     defer std.sync.Channel.release(move requests)

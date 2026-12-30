@@ -2,6 +2,8 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    CloseRequest, Stay, StopClose, Acknowledge,
+    AskOther { moving: bool, revision: u64, target: u64 }, ConfirmOther { keep: bool, revision: u64, target: u64 },
     LeavePanes, Split, FocusSide { id: u64 }, SideRow { id: u64, index: u64, revision: u64, select: bool },
     Resize { percent: u64 }, OtherFolder { index: u64, revision: u64 }, ChooseSplit,
     Cross { id: u64, forward: bool },
@@ -24,6 +26,9 @@ struct Browser {
     recent: Vec<str> = [],
     excess: u64 = 0,
     quit: bool = false,
+    closing: bool = false,
+    wait_close: bool = false,
+    closing_name: bool = false,
     bundle: ZipView = ZipView {},
     preview_changed: bool = false,
     preview: Preview = Preview {},
@@ -40,6 +45,7 @@ struct Browser {
 }
 
 struct Pane {
+    stamp: Vec<u64> = [],
     id: u64 = 0,
     right: bool = false,
     selected: Set<str> = Set.new<str>(),
@@ -84,6 +90,7 @@ struct ReadRequest {
 }
 
 struct ReadResult {
+    stamp: Vec<u64> = [],
     missing: bool = false,
     preview: Preview = Preview {},
     notice: str = "",
@@ -240,6 +247,7 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
             s.pane.watch_ready = false
         }
         s.pane.index = move result.request.index
+        s.pane.stamp = move result.stamp
         s.pane.query = move result.request.query
         s.pane.notice = move result.notice
         match result.request.action {
@@ -290,11 +298,27 @@ fn change_page(mut s: Browser, first: u64, action: Action) {
 }
 
 fn handle(mut s: Browser, action: Action) {
+    if s.closing || action == .CloseRequest { close_action(mut s, action); return }
     if s.transfer.busy && s.transfer.operation == .Inspect {
         if action == .StopTransfer { s.transfer.stopping = true }
         return
     }
     if s.transfer.confirming {
+        if s.transfer.plan is .Some(_) {
+            if action == .Dismiss { s.transfer.plan = .None; s.transfer.confirming = false }
+            if action is .ConfirmOther { keep, revision, target } {
+                if s.transfer.plan.take() is .Some(plan) {
+                    s.transfer.confirming = false
+                    if revision != plan.from_revision || target != plan.to_revision || !current_plan(s, plan) {
+                        s.transfer.message = "Folder changed. Select again."
+                        return
+                    }
+                    let op = if plan.moving { Operation.Move } else { Operation.Copy }
+                    queue_plan(mut s.transfer, move plan, op, keep)
+                }
+            }
+            return
+        }
         if action == .Dismiss { s.transfer.confirming = false }
         if action == .ConfirmRecycle {
             s.transfer.confirming = false
@@ -338,6 +362,10 @@ fn handle(mut s: Browser, action: Action) {
         return
     }
     if action is .Tab { cmd } { tab_command(mut s, cmd); return }
+    if action is .AskOther { moving, revision, target } {
+        ask_other(mut s, moving, revision, target)
+        return
+    }
     if action == .Split {
         if s.split { close_side(mut s, false) } else {
             let path = s.pane.path.clone()
@@ -508,12 +536,17 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let end = if count < s.pane.first + PAGE_SIZE { count } else { s.pane.first + PAGE_SIZE }
     let summary = if count > PAGE_SIZE { "${s.pane.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        if s.closing { draw_close(s, mut v); return }
         if !s.preview.path.is_empty() {
             draw_preview(s, mut v)
             return
         }
         if !s.bundle.path.is_empty() { draw_archive(s, mut v); return }
         if s.transfer.confirming {
+            if s.transfer.plan is .Some(plan) {
+                draw_plan(plan, mut v)
+                return
+            }
             v.text("question", "Send ${s.transfer.confirm_names.len()} selected items to the Recycle Bin?", ui.StyleId.none())
             v.text("location", s.pane.path, ui.StyleId.none())
             v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
@@ -560,7 +593,18 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                 v.text("notice", s.pane.notice, ui.StyleId.none())
             }
         }
-        if !s.pane.query.recursive { transfer_bar(s, mut v) }
+        if !s.pane.query.recursive || s.transfer.busy { transfer_bar(s, mut v) }
+        if s.split && !s.transfer.busy && !s.pane.search_open && !s.other.search_open &&
+            !s.pane.editing_path && s.transfer.selected.len() > 0 {
+            let copy = Action.AskOther { moving: false, revision: s.pane.revision, target: s.other.revision }
+            let cut = Action.AskOther { moving: true, revision: s.pane.revision, target: s.other.revision }
+            v.key(.Char { ch: 99 }, ui.Mods { opt: true }, copy.clone())
+            v.key(.Char { ch: 109 }, ui.Mods { opt: true }, cut.clone())
+            v.row("across", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("copyAcross", "Copy to other pane", copy.clone())
+                v.button("moveAcross", "Move to other pane", cut.clone())
+            }
+        }
         v.row("address", ui.Box { gap: 8.0 }) { mut v =>
             if s.pane.editing_path {
                 v.field("addressInput", "Folder path", s.pane.address, ui.FieldSpec {}, |move value| { Action.PathInput { text: move value } })
@@ -654,16 +698,20 @@ fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.E
     code
 }
 
-fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs } {
+fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
     loop {
         let request = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
-        let reply = if request.right { read_folder(move request, right) } else { read_folder(move request, current) }
+        let reply = if request.right { read_view(move request, right) } else { read_view(move request, current) }
         if results.send(move reply) is .Err(_) { return }
     }
 }
 
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     sh.window(1, "Arke", 980.0, 680.0)
+    if writing(s) || s.closing {
+        sh.on_close(.CloseRequest)
+        sh.on_quit(.CloseRequest)
+    }
     if s.transfer.busy || s.editor.busy { sh.every("transfer", std.time.millis(16), .Poll) }
 }
 
@@ -757,7 +805,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         }
         if changed && !s.bundle.path.is_empty() { s.bundle.stale = true; runner.invalidate_all() }
         if changed && !s.preview.path.is_empty() { s.preview_changed = true; runner.invalidate_all() }
-        if s.bundle.path.is_empty() && s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming {
+        if s.bundle.path.is_empty() && s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming &&
+            !s.closing && !(s.transfer.busy && (s.transfer.operation == .Inspect || s.transfer.across)) {
             refresh_dirty(mut s)
             if s.split && s.other.dirty && !s.other.loading {
                 exchange_panes(mut s)

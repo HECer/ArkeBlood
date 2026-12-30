@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','RustBaseline','Extract','Bin','Clean','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -10,7 +10,7 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath +
             '" -Suite ' + $Suite + ' -Log "' + $output + '"'
-        # All includes four separately bounded private desktop sessions.
+        # All includes five separately bounded private desktop sessions.
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
             'Clean' { 3600000 }
@@ -114,6 +114,10 @@ try {
     }
     Invoke-Checked blood --frozen check
     if ($Suite -in 'Native','All') { Invoke-Checked blood test }
+    if ($Suite -in 'Checked','All') {
+        Invoke-Checked blood build arke.checked_test.main --release -o checked_test.exe
+        Invoke-Checked python test_checked.py
+    }
     if ($Suite -in 'Extract','All') {
         Invoke-Checked blood build arke.extract_test.main --release -o extract_test.exe
         Invoke-Checked python test_extract.py
@@ -166,6 +170,7 @@ try {
     }
     if ($Suite -in 'Delayed','All') {
         Invoke-Checked blood build arke.delayed.main -o delayed.exe
+        & "$PSScriptRoot/test_desktop.ps1" -ShutdownOnly *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -WorkspaceOnly -Delayed *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -Delayed *>> $Log
     }

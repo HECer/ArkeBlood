@@ -45,7 +45,7 @@ static int identity(HANDLE h, uint64_t *id) {
 }
 
 // No UNC, device paths, substituted drives, junctions or case-sensitive parents.
-static HANDLE parent(const WCHAR *path, uint64_t *id) {
+static HANDLE walk_parent(const WCHAR *path, uint64_t *id, const uint64_t *excluded) {
     if (!path || !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
         path[1] != ':' || path[2] != '\\' || wcspbrk(path+3,L":/")) return NULL;
     WCHAR drive[] = {path[0], ':', 0}, root[] = {path[0], ':', '\\', 0};
@@ -70,6 +70,7 @@ static HANDLE parent(const WCHAR *path, uint64_t *id) {
         CloseHandle(h);
         h = child;
         if (!regular(h,1)) goto fail;
+        if (excluded && (!identity(h,id) || !memcmp(id,excluded,24))) goto fail;
         part = end+1;
     }
     if (!*part || !identity(h,id)) goto fail;
@@ -78,6 +79,8 @@ fail:
     CloseHandle(h);
     return NULL;
 }
+
+static HANDLE parent(const WCHAR *path, uint64_t *id) { return walk_parent(path,id,NULL); }
 
 static HANDLE zone_stream(HANDLE dir, const WCHAR *name, HANDLE file, int create, NTSTATUS *status) {
     WCHAR leaf[280];
@@ -209,5 +212,171 @@ int32_t arke_zip_unique(const WCHAR *data, size_t len, uint64_t count) {
     ok = 1;
 done:
     free(names);
+    return ok;
+}
+
+NTSYSAPI NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID,
+    PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS, BOOLEAN, PUNICODE_STRING, BOOLEAN);
+
+// Guarded local transfers reuse the same NTFS walk as archive extraction.
+// proof[0..9] identifies the two parents and the item. The last three
+// words are handles returned to the worker only for the current attempt.
+#define PANE_WORDS 13
+#define PANE_COLLISION 2
+int32_t arke_pane_folder(const WCHAR *path, uint64_t *stamp, size_t n) {
+    if (n != 3) return 0;
+    HANDLE dir = parent(path,stamp);
+    if (!dir) return 0;
+    return CloseHandle(dir);
+}
+
+static int safe_leaf(const WCHAR *name) {
+    size_t n = wcslen(name);
+    return n && n <= 255 && !wcspbrk(name,L":\\/") && name[n-1]!=L'.' && name[n-1]!=L' ';
+}
+
+static HANDLE checked_input(HANDLE dir, const WCHAR *leaf, int moving, uint64_t *info) {
+    if (!safe_leaf(leaf)) return NULL;
+    HANDLE h = relative(dir,leaf,moving ? DELETE | FILE_READ_ATTRIBUTES : GENERIC_READ,
+                        FILE_SHARE_READ,FILE_OPEN,0,NULL);
+    if (!h) return NULL;
+    BY_HANDLE_FILE_INFORMATION attrs;
+    if (!GetFileInformationByHandle(h,&attrs)) goto reject;
+    int directory = !!(attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    if (!regular(h,directory) || !identity(h,info) ||
+        (!directory && attrs.nNumberOfLinks != 1) ||
+        (attrs.dwFileAttributes & (FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_OFFLINE))) goto reject;
+    info[3] = directory;
+    return h;
+reject:
+    CloseHandle(h);
+    return NULL;
+}
+
+// 0 captures identities without writes, 1 and 2 recheck before copying
+// or moving. No path-based fallback if a parent has changed.
+int32_t arke_pane_open(const WCHAR *src, const WCHAR *dst, uint64_t *proof, size_t n, int32_t op) {
+    if (n != PANE_WORDS || op < 0 || op > 2) return 0;
+    uint64_t actual[10] = {0};
+    HANDLE a = parent(src,actual), b = NULL, item = NULL;
+    if (!a) return 0;
+    item = checked_input(a,wcsrchr(src,L'\\')+1,op == 2,actual+6);
+    if (!item) goto fail;
+    b = walk_parent(dst,actual+3,actual[9] ? actual+6 : NULL);
+    if (!b || !memcmp(actual,actual+3,24) || !safe_leaf(wcsrchr(dst,L'\\')+1)) goto fail;
+    if (!op) {
+        memcpy(proof,actual,sizeof(actual));
+        CloseHandle(a); CloseHandle(b); CloseHandle(item);
+        return 1;
+    }
+    if (memcmp(proof,actual,sizeof(actual))) goto fail;
+    proof[10] = (uintptr_t)a;
+    proof[11] = (uintptr_t)b;
+    proof[12] = (uintptr_t)item;
+    return 1;
+fail:
+    if (item) CloseHandle(item);
+    if (b) CloseHandle(b);
+    CloseHandle(a);
+    return 0;
+}
+
+NTSYSAPI NTSTATUS NTAPI NtSetInformationFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS);
+
+int32_t arke_pane_rename(uint64_t file, uint64_t parent_id, const WCHAR *name) {
+    if (!safe_leaf(name)) return 0;
+    size_t bytes = wcslen(name)*sizeof(WCHAR);
+    FILE_RENAME_INFO *info = calloc(1,sizeof(*info)+bytes);
+    if (!info) return 0;
+    info->RootDirectory = (HANDLE)(uintptr_t)parent_id;
+    info->FileNameLength = (DWORD)bytes;
+    memcpy(info->FileName,name,bytes);
+    IO_STATUS_BLOCK io;
+    NTSTATUS status = NtSetInformationFile((HANDLE)(uintptr_t)file,&io,info,
+        (ULONG)(sizeof(*info)+bytes),(FILE_INFORMATION_CLASS)10); // FileRenameInformation
+    free(info);
+    if (NT_SUCCESS(status)) return 1;
+    return (ULONG)status == 0xc0000035UL ? PANE_COLLISION : 0;
+}
+
+// Returning an explicit collision lets Blood retry with its normal naming
+// policy. Other failures never trigger a retry.
+int32_t arke_pane_create(uint64_t parent_id, const WCHAR *leaf, int32_t directory,
+                         uint64_t *out, size_t n) {
+    if (n!=1 || !safe_leaf(leaf)) return 0;
+    NTSTATUS status = 0;
+    HANDLE h = relative((HANDLE)(uintptr_t)parent_id,leaf,
+        directory ? DIR_ACCESS : (GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES),
+        directory ? FILE_SHARE_READ : 0,FILE_CREATE,
+        directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE,&status);
+    if (!h) return (ULONG)status == 0xc0000035UL ? PANE_COLLISION : 0;
+    *out = (uintptr_t)h;
+    return 1;
+}
+
+int32_t arke_pane_child(uint64_t dir, const WCHAR *name, uint64_t *out, size_t n) {
+    if (n != 2) return 0;
+    uint64_t info[4];
+    HANDLE h = checked_input((HANDLE)(uintptr_t)dir,name,0,info);
+    if (!h) return 0;
+    out[0] = (uintptr_t)h;
+    out[1] = info[3];
+    return 1;
+}
+
+// A fresh directory handle has a private enumeration cursor.
+int32_t arke_pane_next(uint64_t dir, WCHAR *out, size_t n) {
+    if (n != 256) return -1;
+    uint64_t buf[128];
+    for (;;) {
+        IO_STATUS_BLOCK io;
+        NTSTATUS status = NtQueryDirectoryFile((HANDLE)(uintptr_t)dir,NULL,NULL,NULL,
+            &io,buf,sizeof(buf),(FILE_INFORMATION_CLASS)12,TRUE,NULL,FALSE);
+        if ((ULONG)status == 0x80000006UL) return 0;
+        if (!NT_SUCCESS(status) || io.Information < 12) return -1;
+        DWORD bytes;
+        memcpy(&bytes,(BYTE*)buf+8,4);
+        if (bytes < 2 || bytes%2 || bytes > 510 || 12+bytes > io.Information) return -1;
+        memcpy(out,(BYTE*)buf+12,bytes);
+        out[bytes/2] = 0;
+        if (wcscmp(out,L".") && wcscmp(out,L"..")) return (int32_t)(bytes/2);
+    }
+}
+
+int32_t arke_pane_chunk(uint64_t src, uint64_t dst, uint8_t *buf, size_t n) {
+    if (n!=65536) return -1;
+    DWORD got, written;
+    if (!ReadFile((HANDLE)(uintptr_t)src,buf,(DWORD)n,&got,NULL)) return -1;
+    if (!got) return 0;
+    return WriteFile((HANDLE)(uintptr_t)dst,buf,got,&written,NULL) && written==got ? 1 : -1;
+}
+
+// Preserve the download marker byte-for-byte. Refuse files with unhandled
+// alternate streams rather than silently dropping data.
+int32_t arke_pane_streams(uint64_t src, uint64_t dst, uint64_t a, uint64_t b,
+                           const WCHAR *from, const WCHAR *to) {
+    HANDLE source = (HANDLE)(uintptr_t)src, target = (HANDLE)(uintptr_t)dst;
+    uint64_t buf[2048];
+    if (!GetFileInformationByHandleEx(source,FileStreamInfo,buf,sizeof(buf))) return 0;
+    FILE_STREAM_INFO *info = (FILE_STREAM_INFO*)buf;
+    int marker = 0;
+    for (;;) {
+        size_t len = info->StreamNameLength/2;
+        if (len == 22 && !_wcsnicmp(info->StreamName,L":Zone.Identifier:$DATA",len)) marker = 1;
+        else if (len != 7 || wcsncmp(info->StreamName,L"::$DATA",7)) return 0;
+        if (!info->NextEntryOffset) break;
+        info = (FILE_STREAM_INFO*)((BYTE*)info+info->NextEntryOffset);
+    }
+    if (!marker) return 1;
+    HANDLE in = zone_stream((HANDLE)(uintptr_t)a,from,source,0,NULL);
+    if (!in) return 0;
+    HANDLE out = zone_stream((HANDLE)(uintptr_t)b,to,target,1,NULL);
+    DWORD got, written;
+    LARGE_INTEGER size;
+    int ok = out && GetFileSizeEx(in,&size) && size.QuadPart <= sizeof(buf) &&
+             ReadFile(in,buf,sizeof(buf),&got,NULL) && got==size.QuadPart &&
+             WriteFile(out,buf,got,&written,NULL) && got==written;
+    if (out) CloseHandle(out);
+    CloseHandle(in);
     return ok;
 }

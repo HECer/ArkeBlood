@@ -4,6 +4,7 @@ namespace arke
 enum Operation { Copy, Move, Undo, Redo, Inspect, Recycle, Restore }
 
 struct TransferBatch {
+    panes: Option<PanePlan> = .None,
     identities: Vec<std.sys.FileId> = [],
     bin: Vec<Recycled> = [],
     operation: Operation = .Copy,
@@ -15,6 +16,8 @@ struct TransferBatch {
 }
 
 struct TransferReport {
+    panes: Option<PanePlan> = .None,
+    arrivals: Set<str> = Set.new<str>(),
     identities: Vec<std.sys.FileId> = [],
     bin: Vec<Recycled> = [],
     inverse: Vec<MoveRecord> = [],
@@ -131,7 +134,11 @@ fn transfer_worker(jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Chan
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
         let report = TransferReport {}
-        if job.operation == .Inspect {
+        if job.panes.take() is .Some(plan) {
+            if job.operation == .Inspect { inspect_plan(mut plan, mut report, stop) }
+            else { perform_plan(plan, job.keep_both, mut report, stop, reports) }
+            report.panes = .Some(move plan)
+        } else if job.operation == .Inspect {
             inspect_batch(job, mut report, stop)
         } else if job.operation == .Recycle || job.operation == .Restore {
             bin_batch(job, mut report, stop, reports)

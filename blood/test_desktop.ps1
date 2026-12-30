@@ -1,5 +1,5 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
+param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
 if (!$IsolatedDesktop) {
@@ -7,6 +7,7 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
         if ($WorkspaceOnly) { $arguments += ' -WorkspaceOnly' }
+        if ($ShutdownOnly) { $arguments += ' -ShutdownOnly' }
         if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
         if ($Delayed) { $arguments += ' -Delayed' }
@@ -26,7 +27,7 @@ if (!$IsolatedDesktop) {
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Desktop isolation failed' }
 # Keep UI automation independent of the interactive session's graphics driver.
 $env:BLOOD_UI_FORCE_WARP = '1'
-$binary = if ($Delayed) { "delayed.exe" } else { "explorer.exe" }
+$binary = if ($Delayed -or $ShutdownOnly) { "delayed.exe" } else { "explorer.exe" }
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
 $p = $null
@@ -37,7 +38,8 @@ try {
     foreach ($number in 1..101) {
         [System.IO.File]::WriteAllText((Join-Path $child "item$number.txt"), '')
     }
-    $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), ('"' + $root + '"'), $Log)
+    $launchArgs = if ($ShutdownOnly) { '--held-write' } else { '"' + $root + '"' }
+    $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), $launchArgs, $Log)
     Add-Type -AssemblyName UIAutomationClient
     $element=[System.Windows.Automation.AutomationElement]
     # A UIA handle obtained before the provider starts may have no descendants.
@@ -76,6 +78,20 @@ try {
         $labels = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
             ForEach-Object { $_.Current.Name } | Select-Object -Last 8
         throw "Missing UI element $name. Last controls $labels"
+    }
+    if ($ShutdownOnly) {
+        Wait-Control 'Stop copy'
+        if (![ArkeTestDesktop]::CloseBrowser($p.Id, $window)) { throw 'Close never posted' }
+        Wait-Control Stay
+        Invoke-Control Stay
+        Wait-Control 'Stop copy'
+        if (![ArkeTestDesktop]::CloseBrowser($p.Id, $window)) { throw 'Second close never posted' }
+        Wait-Control 'Stop and close'
+        Invoke-Control 'Stop and close'
+        Wait-Control 'Stopped after one file'
+        Invoke-Control 'Close window'
+        if (!$p.WaitForExit(15000) -or $p.ExitCode -ne 0) { throw 'Acknowledgement did not finish shutdown' }
+        return
     }
     if ($Delayed) {
         Wait-Control Cancel
@@ -207,6 +223,33 @@ public static class ArkeInput {
         if (Find-Control 'Copy (1)') { throw 'Selection leaked between panes' }
         Invoke-Control 'Focus Right pane'
         Wait-Control 'Copy (1)'
+        $arrival = Join-Path $root 'added-right.txt'
+        $duplicate = Join-Path $root 'added-right - Copy.txt'
+        Invoke-Control 'Copy to other pane'
+        Wait-Control 'Copy and skip conflicts'
+        Invoke-Control Cancel
+        Wait-Control 'Copy to other pane'
+        if (Test-Path -LiteralPath $arrival) { throw 'Copy before confirmation' }
+        Invoke-Control 'Copy to other pane'
+        Wait-Control 'Copy and skip conflicts'
+        Invoke-Control 'Copy and skip conflicts'
+        Wait-Control 'Deselect Left added-right.txt'
+        if ([IO.File]::ReadAllText($arrival) -ne 'right') { throw 'Incorrect pane copy' }
+        Invoke-Control 'Move to other pane'
+        Wait-Control 'Move and keep both'
+        Invoke-Control 'Move and keep both'
+        Wait-Control 'Deselect Left added-right - Copy.txt'
+        Wait-Control 'Undo move'
+        if ((Test-Path -LiteralPath $rightFile) -or [IO.File]::ReadAllText($duplicate) -ne 'right') {
+            throw 'Incorrect pane move'
+        }
+        Invoke-Control 'Undo move'
+        Wait-Control 'Right added-right.txt'
+        Wait-Control 'Redo move'
+        if ((Test-Path -LiteralPath $duplicate) -or [IO.File]::ReadAllText($rightFile) -ne 'right') {
+            throw 'Incorrect pane undo'
+        }
+        [IO.File]::Delete($arrival)
         Invoke-Control 'Close pane'
         Wait-Control '資料  /'
         Wait-Control 'Select added-left.txt'

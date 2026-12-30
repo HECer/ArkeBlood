@@ -48,6 +48,14 @@ struct Editor {
 
 // Both Win32 calls are thread-safe. Last-error state belongs to this worker thread.
 shareable extern service RenameWin {
+    fn pane_folder(@ptr path: [u16], mut stamp: [u64]) -> i32 = "arke_pane_folder"
+    fn pane_open(@ptr src: [u16], @ptr dst: [u16], mut proof: [u64], op: i32) -> i32 = "arke_pane_open"
+    fn pane_rename(file: u64, parent: u64, @ptr name: [u16]) -> i32 = "arke_pane_rename"
+    fn pane_create(parent: u64, @ptr name: [u16], dir: i32, mut result: [u64]) -> i32 = "arke_pane_create"
+    fn pane_child(parent: u64, @ptr name: [u16], mut result: [u64]) -> i32 = "arke_pane_child"
+    fn pane_next(dir: u64, mut name: [u16]) -> i32 = "arke_pane_next"
+    fn pane_chunk(src: u64, dst: u64, mut data: [u8]) -> i32 = "arke_pane_chunk"
+    fn pane_streams(src: u64, dst: u64, parent: u64, destination: u64, @ptr name: [u16], @ptr target: [u16]) -> i32 = "arke_pane_streams"
     fn zip_read(@ptr path: [u16], mut data: [u8], mut proof: [u64]) -> i32 = "arke_zip_read"
     fn zip_parent(@ptr path: [u16], proof: [u64]) -> u64 = "arke_zip_parent"
     fn zip_create(parent: u64, @ptr name: [u16], directory: i32) -> u64 = "arke_zip_create"

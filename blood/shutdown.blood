@@ -1,0 +1,74 @@
+namespace arke
+
+fn writing(s: Browser) -> bool {
+    s.editor.busy || s.bundle.extracting || (s.transfer.busy && s.transfer.operation != .Inspect)
+}
+
+fn close_action(mut s: Browser, action: Action) {
+    if action == .CloseRequest {
+        if !s.closing {
+            if !writing(s) { s.quit = true; return }
+            s.closing_name = s.editor.busy
+            s.closing = true
+            s.wait_close = false
+        }
+        return
+    }
+    if action == .Stay {
+        s.closing = false
+        s.wait_close = false
+    } else if action == .StopClose && writing(s) {
+        s.wait_close = true
+        if s.transfer.busy { s.transfer.stopping = true }
+        if s.bundle.extracting { s.bundle.stopping = true }
+    } else if action == .Acknowledge && !writing(s) {
+        s.quit = true
+    }
+}
+
+fn draw_close(s: Browser, mut v: ui.View<Action>) {
+    v.key(.Escape, ui.Mods {}, .Stay)
+    if writing(s) {
+        let prompt = if s.wait_close { "Waiting for the current operation to finish…" } else { "A file operation is in progress." }
+        v.text("prompt", prompt, ui.StyleId.none())
+        v.text("policy", "Completed files are kept. An in-progress system call may finish before stopping.", ui.StyleId.none())
+    } else {
+        v.text("prompt", "Operation ended. Review the result before closing.", ui.StyleId.none())
+    }
+    let status = if !s.bundle.path.is_empty() { s.bundle.outcome.clone() }
+        else if !s.editor.error.is_empty() { s.editor.error.clone() }
+        else if s.closing_name { s.pane.status.clone() }
+        else { s.transfer.message.clone() }
+    v.text("result", status, ui.StyleId.none())
+    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("stay", "Stay", .Stay)
+        if !writing(s) { v.button("ack", "Close window", .Acknowledge) }
+        else if !s.wait_close { v.button("stop", "Stop and close", .StopClose) }
+    }
+}
+
+test "shutdown keeps the event loop alive and requires acknowledgement after cancellation" {
+    let s = browser("/files")
+    s.transfer.busy = true
+    handle(mut s, .CloseRequest)
+    assert s.closing && !s.transfer.stopping && !s.quit
+    handle(mut s, .Stay)
+    assert !s.closing && !s.transfer.stopping
+    handle(mut s, .CloseRequest)
+    handle(mut s, .StopClose)
+    handle(mut s, .Acknowledge)
+    assert s.wait_close && s.transfer.stopping && !s.quit
+    s.transfer.busy = false
+    handle(mut s, .CloseRequest)
+    assert !s.quit
+    handle(mut s, .Acknowledge)
+    assert s.quit
+}
+
+test "shutdown cancellation reaches ZIP extraction" {
+    let s = browser("/files")
+    s.bundle.extracting = true
+    handle(mut s, .CloseRequest)
+    handle(mut s, .StopClose)
+    assert !s.quit && s.bundle.stopping
+}

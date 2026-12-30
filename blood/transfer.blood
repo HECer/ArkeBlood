@@ -1,6 +1,8 @@
 namespace arke
 
 struct Transfer {
+    across: bool = false,
+    plan: Option<PanePlan> = .None,
     bin: Vec<BinGroup> = [],
     confirming: bool = false,
     confirm_names: Vec<str> = [],
@@ -114,6 +116,7 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
     if s.transfer.job.take() is .Some(job) {
         stop.store(false, .Release)
         if jobs.try_send(move job) is .Err(_) {
+            s.transfer.across = false
             s.transfer.busy = false
             s.transfer.message = "Transfer unavailable"
         }
@@ -133,6 +136,13 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
         s.transfer.message = "$label · ${r.copied} $verb · ${r.skipped} skipped · ${r.failed} failed"
         if !r.problem.is_empty() { s.transfer.message.push(" · ${r.problem}") }
         if r.done {
+            if r.panes.take() is .Some(plan) {
+                s.transfer.across = false
+                pane_terminal(mut s, move r, move plan)
+                s.transfer.busy = false
+                s.transfer.stopping = false
+                return
+            }
             if s.transfer.operation == .Inspect {
                 s.transfer.confirming = !r.stopped && r.failed == 0 && r.identities.len() == s.transfer.confirm_names.len()
                 s.transfer.identities = move r.identities
