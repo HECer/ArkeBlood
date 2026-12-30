@@ -1,13 +1,21 @@
 namespace arke
 
-struct CopyBatch {
+@derive(Copy, Eq)
+enum Operation { Copy, Move, Undo, Redo }
+
+struct TransferBatch {
+    operation: Operation = .Copy,
+    records: Vec<MoveRecord> = [],
     source: str,
     destination: str,
     names: Vec<str>,
     keep_both: bool,
 }
 
-struct CopyReport {
+struct TransferReport {
+    inverse: Vec<MoveRecord> = [],
+    completed: Set<str> = Set.new<str>(),
+    pending: Vec<MoveRecord> = [],
     copied: u64 = 0,
     skipped: u64 = 0,
     failed: u64 = 0,
@@ -83,7 +91,7 @@ fn copy_tree(source: str, target: str, stop: std.sync.Atomic<bool>)
     }
 }
 
-fn copy_entry(job: CopyBatch, name: str, stop: std.sync.Atomic<bool>) -> bool
+fn copy_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> bool
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let src = child_path(job.source, name)
     let info = std.sys.Fs.lstat(src)?
@@ -114,27 +122,31 @@ fn copy_entry(job: CopyBatch, name: str, stop: std.sync.Atomic<bool>) -> bool
     false
 }
 
-fn copy_worker(jobs: std.sync.Channel<CopyBatch>, reports: std.sync.Channel<CopyReport>,
-               stop: std.sync.Atomic<bool>) needs { std.sys.Fs } {
+fn transfer_worker(jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>,
+               stop: std.sync.Atomic<bool>) needs { std.sys.Fs, RenameWin } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
-        let report = CopyReport {}
-        for name in job.names {
-            if stop.load(.Acquire) { break }
-            try {
-                let copied = copy_entry(job, name, stop)?
-                if !stop.load(.Acquire) {
-                    if copied { report.copied += 1 } else { report.skipped += 1 }
+        let report = TransferReport {}
+        if job.operation != .Copy {
+            move_batch(job, mut report, stop, reports)
+        } else {
+            for name in job.names {
+                if stop.load(.Acquire) { break }
+                try {
+                    let copied = copy_entry(job, name, stop)?
+                    if !stop.load(.Acquire) {
+                        if copied { report.copied += 1 } else { report.skipped += 1 }
+                    }
+                } catch {
+                    std.sys.IoError { path, .. } => {
+                        report.failed += 1
+                        report.problem = path.clone()
+                    }
                 }
-            } catch {
-                std.sys.IoError { path, .. } => {
-                    report.failed += 1
-                    report.problem = path.clone()
-                }
+                let _ = reports.try_send(TransferReport {
+                    copied: report.copied, skipped: report.skipped, failed: report.failed,
+                })
             }
-            let _ = reports.try_send(CopyReport {
-                copied: report.copied, skipped: report.skipped, failed: report.failed,
-            })
         }
         report.done = true
         report.stopped = stop.load(.Acquire)

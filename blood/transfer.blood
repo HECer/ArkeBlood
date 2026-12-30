@@ -1,10 +1,15 @@
 namespace arke
 
 struct Transfer {
+    cut: bool = false,
+    operation: Operation = .Copy,
+    undo: Vec<MoveGroup> = [],
+    redo: Vec<MoveGroup> = [],
+    history_revision: u64 = 0,
     selected: Set<str> = Set.new<str>(),
     source: str = "",
     names: Vec<str> = [],
-    job: Option<CopyBatch> = .None,
+    job: Option<TransferBatch> = .None,
     busy: bool = false,
     stopping: bool = false,
     message: str = "",
@@ -38,8 +43,11 @@ fn transfer_action(mut s: Browser, action: Action) {
             }
         }
         .Clear => s.transfer.selected = Set.new<str>()
-        .Copy => {
+        .UndoMove { revision } => queue_history(mut s.transfer, .Undo, revision)
+        .RedoMove { revision } => queue_history(mut s.transfer, .Redo, revision)
+        .Copy | .Cut => {
             if s.transfer.selected.len() == 0 || s.transfer.busy { return }
+            s.transfer.cut = action == .Cut
             s.transfer.source = s.path.clone()
             s.transfer.names = Vec.new<str>()
             for entry in s.entries {
@@ -49,15 +57,18 @@ fn transfer_action(mut s: Browser, action: Action) {
         }
         .Paste { keep_both } => {
             if s.transfer.busy || s.transfer.names.is_empty() || (s.loading && !s.refreshing) { return }
-            s.transfer.job = .Some(CopyBatch {
+            if s.transfer.cut && s.transfer.source == s.path { return }
+            s.transfer.operation = if s.transfer.cut { .Move } else { .Copy }
+            s.transfer.job = .Some(TransferBatch {
+                operation: s.transfer.operation,
                 source: s.transfer.source.clone(), destination: s.path.clone(),
                 names: s.transfer.names.clone(), keep_both: keep_both,
             })
             s.transfer.busy = true
             s.transfer.stopping = false
-            s.transfer.message = "Copying…"
+            s.transfer.message = if s.transfer.cut { "Moving…" } else { "Copying…" }
         }
-        .StopCopy => s.transfer.stopping = true
+        .StopTransfer => s.transfer.stopping = true
         _ => {}
     }
 }
@@ -68,35 +79,52 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
         v.button("all", "Select all", .SelectAll)
         if t.selected.len() > 0 {
             v.button("clear", "Clear", .Clear)
-            if !t.busy { v.button("copy", "Copy (${t.selected.len()})", .Copy) }
+            if !t.busy {
+                v.button("copy", "Copy (${t.selected.len()})", .Copy)
+                v.button("cut", "Cut (${t.selected.len()})", .Cut)
+            }
         }
         if t.busy {
-            v.button("stop", "Stop copy", .StopCopy)
-        } else if !t.names.is_empty() {
-            v.button("paste", "Paste (${t.names.len()})", .Paste { keep_both: false })
+            v.button("stop", if t.operation == .Copy { "Stop copy" } else { "Stop move" }, .StopTransfer)
+        } else if !t.names.is_empty() && (!t.cut || t.source != s.path) {
+            let verb = if t.cut { "Move here" } else { "Paste" }
+            v.button("paste", "$verb (${t.names.len()})", .Paste { keep_both: false })
             if t.source != s.path {
-                v.button("both", "Paste keeping both", .Paste { keep_both: true })
+                v.button("both", if t.cut { "Move keeping both" } else { "Paste keeping both" }, .Paste { keep_both: true })
             }
+        }
+    }
+    if !t.busy && (!t.undo.is_empty() || !t.redo.is_empty()) {
+        v.row("history", ui.Box { gap: 8.0 }) { mut v =>
+            if !t.undo.is_empty() { v.button("undo", "Undo move", .UndoMove { revision: t.history_revision }) }
+            if !t.redo.is_empty() { v.button("redo", "Redo move", .RedoMove { revision: t.history_revision }) }
         }
     }
     if !t.message.is_empty() { v.text("progress", t.message, ui.StyleId.none()) }
 }
 
-fn process_copy(mut s: Browser, jobs: std.sync.Channel<CopyBatch>, reports: std.sync.Channel<CopyReport>,
+fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>,
                 stop: std.sync.Atomic<bool>) {
     if s.transfer.job.take() is .Some(job) {
         stop.store(false, .Release)
         if jobs.try_send(move job) is .Err(_) {
             s.transfer.busy = false
-            s.transfer.message = "Copy unavailable"
+            s.transfer.message = "Transfer unavailable"
         }
     }
     if s.transfer.stopping { stop.store(true, .Release) }
     while reports.try_recv() is .Ok(r) {
-        let label = if r.stopped { "Stopped" } else if r.done { "Finished" } else { "Copying" }
-        s.transfer.message = "$label · ${r.copied} copied · ${r.skipped} skipped · ${r.failed} failed"
+        let verb = match s.transfer.operation {
+            .Copy => "copied"
+            .Move => "moved"
+            .Undo => "restored"
+            .Redo => "redone"
+        }
+        let label = if r.stopped { "Stopped" } else if r.done { "Finished" } else { "Working" }
+        s.transfer.message = "$label · ${r.copied} $verb · ${r.skipped} skipped · ${r.failed} failed"
         if !r.problem.is_empty() { s.transfer.message.push(" · ${r.problem}") }
         if r.done {
+            if s.transfer.operation != .Copy { settle_moves(mut s.transfer, move r) }
             s.transfer.busy = false
             s.transfer.stopping = false
             s.dirty = true

@@ -1,0 +1,48 @@
+namespace arke
+
+fn example_move(name: str) -> MoveRecord {
+    MoveRecord {
+        source: child_path("out", name), target: child_path("in", name),
+        identity: std.sys.FileId { dev: 1, low: 2, high: 0 },
+    }
+}
+
+test "partial move retains skipped names and rejects stale undo buttons" {
+    let t = Transfer { operation: .Move, cut: true, source: "in", names: ["a", "b"] }
+    let report = TransferReport { inverse: [example_move("a")] }
+    let _ = report.completed.insert("a")
+    settle_moves(mut t, move report)
+    assert t.names.len() == 1 && t.names[0] == "b"
+    assert t.undo.len() == 1
+    queue_history(mut t, .Undo, 0)
+    assert !t.busy
+    queue_history(mut t, .Undo, 1)
+    assert t.busy
+    assert t.job is .Some(_)
+}
+
+test "partial undo keeps conflicts separate from successful redo records" {
+    let t = Transfer { operation: .Undo }
+    t.undo.push(MoveGroup { records: [example_move("a"), example_move("b")] })
+    settle_moves(mut t, TransferReport {
+        pending: [example_move("b")], inverse: [example_move("a")],
+    })
+    assert t.undo.len() == 1 && t.undo[0].records.len() == 1
+    assert t.undo[0].records[0].source == child_path("out", "b")
+    assert t.redo.len() == 1 && t.redo[0].records.len() == 1
+    t.operation = .Move
+    settle_moves(mut t, TransferReport { inverse: [example_move("c")] })
+    assert t.redo.is_empty()
+    assert t.undo.len() == 2
+}
+
+test "cutting into the same folder never submits a job" {
+    let s = browser("home")
+    s.loading = false
+    s.transfer.cut = true
+    s.transfer.source = "home"
+    s.transfer.names.push("report")
+    transfer_action(mut s, .Paste { keep_both: true })
+    assert !s.transfer.busy
+    assert s.transfer.job is .None
+}

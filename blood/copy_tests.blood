@@ -42,7 +42,7 @@ test "copy never replaces an existing file and respects cancellation" {
         std.sys.write_text("/to/data.txt", "original")?
         let stop = std.sync.Atomic.new<bool>(false)
         defer { let _ = std.sync.Atomic.into_inner(move stop) }
-        let job = CopyBatch { source: "/from", destination: "/to", names: ["data.txt"], keep_both: false }
+        let job = TransferBatch { source: "/from", destination: "/to", names: ["data.txt"], keep_both: false }
         assert !copy_entry(job, "data.txt", stop)?
         job.keep_both = true
         assert copy_entry(job, "data.txt", stop)?

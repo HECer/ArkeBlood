@@ -23,7 +23,7 @@ Choose **New folder** or select one item and choose **Rename**. The editor
 checks Windows naming rules and the 255 UTF-16 unit limit. Save runs on a
 worker. If the destination already exists, the editor stays open so you can
 change the name. Rename uses the Windows API with replacement disabled.
-Non-Windows rename and undo are pending.
+Non-Windows rename and undo for name edits are pending.
 
 ## Copy files and folders
 
@@ -38,6 +38,20 @@ between files. An active file can finish, and a stopped or failed tree can
 leave a partial copy. The last failing path is shown. Links and special files
 are unsupported, and the copy does not promise Windows metadata or alternate
 stream parity. The system clipboard and undo are still pending.
+
+## Move files and folders on Windows
+
+Select entries, choose **Cut**, navigate to another folder on the same volume
+and choose **Move here**. Existing targets are skipped. **Move keeping both**
+tries numbered names instead. Skipped and failed names remain in the app's cut
+list for retry. **Stop move** takes effect between top-level entries.
+
+**Undo move** and **Redo move** replay successful paths, including any numbered
+names, during the current session. A conflicting target or changed source
+identity leaves that entry pending. Identity is checked before the native move.
+This check and the move are separate operations, so avoid concurrent external
+renames. Each move disables replacement. Cross-volume moves, links, history
+across restarts and the Windows clipboard are still pending.
 
 ## Filename utilities
 Run `arke.exe --list DIRECTORY [PATTERN]` to list one folder with directories first.
@@ -70,6 +84,7 @@ blood test --engine vm -k "Explorer fallback order"
 blood test
 blood build --release -o explorer.exe
 # Use PowerShell 7.4+ with permission to create a private Windows desktop.
+# Add -MovesOnly to run just the move, conflict and history scenario.
 ./test_desktop.ps1
 # Hold the startup response until the UI accepts Cancel and Refresh.
 blood build arke.delayed.main -o delayed.exe

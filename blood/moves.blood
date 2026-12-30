@@ -1,0 +1,138 @@
+namespace arke
+
+// A record describes the next direction to run, including any keep-both suffix.
+struct MoveRecord {
+    source: str,
+    target: str,
+    identity: std.sys.FileId,
+}
+
+struct MoveGroup { records: Vec<MoveRecord> }
+
+// No replacement and no implicit copy/delete fallback across volumes.
+fn move_exclusive(from_path: str, to_path: str) -> u32 needs { RenameWin } {
+    if !(std.os.target() is .Windows) { return 50 }
+    let source = std.sys.to_win32_wide_path(from_path)
+    let target = std.sys.to_win32_wide_path(to_path)
+    if RenameWin.move_file(source, target, 0) != 0 { return 0 }
+    RenameWin.last_error()
+}
+
+fn run_move(record: MoveRecord) -> bool needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
+    let source = std.sys.Fs.lstat(record.source)?
+    if source.file_id() != .Some(record.identity) {
+        fail std.sys.IoError { kind: .Invalid, path: record.source.clone() }
+    }
+    // Windows may report access denied for a directory collision. The
+    // exclusive native call still protects against a race after this check.
+    if std.sys.Fs.exists(record.target)? { return false }
+    let code = move_exclusive(record.source, record.target)
+    if code == 0 { return true }
+    if code == 80 || code == 183 { return false }
+    fail std.sys.IoError { kind: .Other { code: code.to_i32() }, path: record.source.clone() }
+}
+
+fn move_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> Option<MoveRecord>
+    needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
+    if job.source == job.destination { return .None }
+    let src = child_path(job.source, name)
+    let info = std.sys.Fs.lstat(src)?
+    if !name_error(name).is_empty() || (info.kind != .File && info.kind != .Dir) {
+        fail std.sys.IoError { kind: .Invalid, path: src.clone() }
+    }
+    if info.kind == .Dir { check_destination(info, job.destination)? }
+    let .Some(id) = info.file_id() else {
+        fail std.sys.IoError { kind: .Invalid, path: src.clone() }
+    }
+    let record = MoveRecord { source: move src, target: child_path(job.destination, name), identity: id }
+    let n: u64 = 0
+    while !stop.load(.Acquire) {
+        if run_move(record)? { return .Some(move record) }
+        if !job.keep_both { break }
+        n += 1
+        record.target = child_path(job.destination, copy_name(name, n, info.kind == .Dir))
+    }
+    .None
+}
+
+fn move_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<bool>,
+              reports: std.sync.Channel<TransferReport>) needs { std.sys.Fs, RenameWin } {
+    let fresh = job.operation == .Move
+    let count = if fresh { job.names.len() } else { job.records.len() }
+    for i in 0..count {
+        let stopped = stop.load(.Acquire)
+        if stopped && fresh { break }
+        let failed = false
+        let result: Option<MoveRecord> = try {
+            if fresh {
+                move_entry(job, job.names[i], stop)?
+            } else if !stopped && run_move(job.records[i])? {
+                .Some(job.records[i].clone())
+            } else { .None }
+        } catch {
+            std.sys.IoError { path, .. } => {
+                r.failed += 1
+                r.problem = path.clone()
+                failed = true
+                .None
+            }
+        }
+        if move result is .Some(record) {
+            r.inverse.push(MoveRecord {
+                source: move record.target, target: move record.source, identity: record.identity,
+            })
+            if fresh { let _ = r.completed.insert(job.names[i].clone()) }
+        } else {
+            if !failed && !stopped { r.skipped += 1 }
+            if !fresh { r.pending.push(job.records[i].clone()) }
+        }
+        if !stopped {
+            let _ = reports.try_send(TransferReport {
+                copied: r.inverse.len(), skipped: r.skipped, failed: r.failed,
+            })
+        }
+    }
+    r.copied = r.inverse.len()
+}
+
+fn queue_history(mut t: Transfer, operation: Operation, revision: u64) {
+    if t.busy || revision != t.history_revision { return }
+    let history = if operation == .Undo {
+        if t.undo.is_empty() { return }
+        t.undo[t.undo.len() - 1].records.clone()
+    } else {
+        if t.redo.is_empty() { return }
+        t.redo[t.redo.len() - 1].records.clone()
+    }
+    t.job = .Some(TransferBatch {
+        operation: operation, records: move history, names: [], source: "", destination: "", keep_both: false,
+    })
+    t.operation = operation
+    t.busy = true
+    t.stopping = false
+    t.message = if operation == .Undo { "Undoing move…" } else { "Redoing move…" }
+}
+
+// Only successful moves leave the cut list or change direction in history.
+// Keep conflicts and interrupted entries available for a later retry.
+fn settle_moves(mut t: Transfer, move r: TransferReport) {
+    t.history_revision += 1
+    if t.operation == .Move {
+        let remaining = Vec.new<str>()
+        for name in t.names {
+            if !r.completed.contains(name) { remaining.push(name.clone()) }
+        }
+        t.names = move remaining
+        if !r.inverse.is_empty() { t.redo.clear() }
+    } else if t.operation == .Undo {
+        let _ = t.undo.pop() ?? MoveGroup { records: [] }
+        if !r.pending.is_empty() { t.undo.push(MoveGroup { records: move r.pending }) }
+    } else {
+        let _ = t.redo.pop() ?? MoveGroup { records: [] }
+        if !r.pending.is_empty() { t.redo.push(MoveGroup { records: move r.pending }) }
+    }
+    if r.inverse.is_empty() { return }
+    let group = MoveGroup { records: move r.inverse }
+    if t.operation == .Undo { t.redo.push(move group) }
+    else { t.undo.push(move group) }
+}

@@ -1,11 +1,12 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
+param([switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
 if (!$IsolatedDesktop) {
     $logPath = [System.IO.Path]::GetTempFileName()
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
+        if ($MovesOnly) { $arguments += ' -MovesOnly' }
         if ($Delayed) { $arguments += ' -Delayed' }
         $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments)
         if ($code -ne 0) { throw "Isolated desktop test exited $code. $(Get-Content -Raw -LiteralPath $logPath)" }
@@ -63,6 +64,17 @@ try {
     }
     Wait-Control $root
     Wait-Control '資料  /'
+    . "$PSScriptRoot/move_checks.ps1"
+    function Close-TestWindow {
+        if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000) -or $p.ExitCode -ne 0) {
+            throw 'Explorer did not exit cleanly'
+        }
+    }
+    if ($MovesOnly) {
+        Test-MoveHistory $root
+        Close-TestWindow
+        return
+    }
     Invoke-Control '資料  /'
     Wait-Control $child
     Wait-Control '1–100 of 101 items'
@@ -265,9 +277,8 @@ public static class ArkeInput {
     if ([System.IO.File]::ReadAllText((Join-Path $destination '名前.txt')) -ne 'keep me') {
         throw 'Rename changed file contents'
     }
-    if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000) -or $p.ExitCode -ne 0) {
-        throw 'Explorer did not exit cleanly'
-    }
+    Test-MoveHistory $destination
+    Close-TestWindow
     Write-Output 'Desktop navigation passed'
 } catch {
     $_ | Out-String | Set-Content -LiteralPath $Log

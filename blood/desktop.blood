@@ -3,7 +3,7 @@ namespace arke
 @derive(Eq)
 enum Action {
     NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
-    Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Paste { keep_both: bool }, StopCopy,
+    Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Cut, UndoMove { revision: u64 }, RedoMove { revision: u64 }, Paste { keep_both: bool }, StopTransfer,
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
@@ -280,8 +280,8 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let replies = std.sync.Channel.new<str>(1)
     defer std.sync.Channel.release(move edits)
     defer std.sync.Channel.release(move replies)
-    let jobs = std.sync.Channel.new<CopyBatch>(1)
-    let reports = std.sync.Channel.new<CopyReport>(4)
+    let jobs = std.sync.Channel.new<TransferBatch>(1)
+    let reports = std.sync.Channel.new<TransferReport>(4)
     let stop = std.sync.Atomic.new<bool>(false)
     defer std.sync.Channel.release(move jobs)
     defer std.sync.Channel.release(move reports)
@@ -289,7 +289,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let code: u8 = 0
     scope {
         let editor = fork { name_worker(edits, replies) }
-        let copier = fork { copy_worker(jobs, reports, stop) }
+        let copier = fork { transfer_worker(jobs, reports, stop) }
         code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies)
         stop.store(true, .Release)
         edits.close()
@@ -303,7 +303,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
 }
 
 fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>,
-    jobs: std.sync.Channel<CopyBatch>, reports: std.sync.Channel<CopyReport>, stop: std.sync.Atomic<bool>,
+    jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>) -> u8 needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
@@ -317,7 +317,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             if !s.editor.busy { runner.invalidate_all() }
         }
         if s.transfer.busy {
-            process_copy(mut s, jobs, reports, stop)
+            process_transfer(mut s, jobs, reports, stop)
             if !s.transfer.busy { runner.invalidate_all() }
         }
         if s.ready && s.path != watching {

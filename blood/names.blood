@@ -68,10 +68,8 @@ fn apply_name(edit: NameEdit) -> str needs { std.sys.Fs, RenameWin } {
     // Never use the replacing rename fallback on unsupported platforms.
     if !(std.os.target() is .Windows) { return "Rename unavailable on this platform" }
     if !name_error(edit.original).is_empty() { return "Invalid source name" }
-    let source = std.sys.to_win32_wide_path(child_path(edit.parent, edit.original))
-    let target = std.sys.to_win32_wide_path(child_path(edit.parent, edit.name))
-    if RenameWin.move_file(source, target, 0) != 0 { return "" }
-    let code = RenameWin.last_error()
+    let code = move_exclusive(child_path(edit.parent, edit.original), child_path(edit.parent, edit.name))
+    if code == 0 { return "" }
     if code == 80 || code == 183 { "Name already exists" }
     else if code == 2 || code == 3 { "Source no longer exists" }
     else { "Cannot rename item (error $code)" }
