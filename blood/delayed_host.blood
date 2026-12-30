@@ -24,7 +24,7 @@ pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
     defer std.sync.Channel.release(move paths)
     defer std.sync.Channel.release(move changes)
     let code: u8 = 0
-    provide { ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
+    provide { RenameWin, ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
         scope {
             let watcher = fork { monitor(paths, changes) }
             let task = fork { delayed_start(requests, results, current) }

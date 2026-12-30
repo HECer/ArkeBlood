@@ -1,11 +1,13 @@
 namespace arke
 
-@derive(Copy, Eq)
+@derive(Eq)
 enum Action {
+    NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
     Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Paste { keep_both: bool }, StopCopy,
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    editor: Editor = Editor {},
     transfer: Transfer = Transfer {},
     revision: u64 = 0,
     generation: u64 = 0,
@@ -53,7 +55,7 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     if action != .Changed { s.status = "Loading $path" }
     s.queued = .Some(ReadRequest {
         first: if path == s.path { s.first } else { 0 },
-        generation: s.generation, path: path.clone(), action: action, options: options,
+        generation: s.generation, path: path.clone(), action: action.clone(), options: options,
     })
 }
 
@@ -121,12 +123,20 @@ fn change_page(mut s: Browser, first: u64, action: Action) {
     s.generation += 1
     s.loading = true
     s.queued = .Some(ReadRequest {
-        generation: s.generation, path: s.path.clone(), action: action, options: s.options,
+        generation: s.generation, path: s.path.clone(), action: action.clone(), options: s.options,
         first: first, names: page_names(s.entries, first),
     })
 }
 
 fn handle(mut s: Browser, action: Action) {
+    if s.editor.open {
+        edit_action(mut s, action)
+        return
+    }
+    if action == .NewFolder || action == .Rename {
+        if s.ready && !s.transfer.busy && (!s.loading || s.refreshing) { edit_action(mut s, action) }
+        return
+    }
     match action {
         .Poll => {}
         .Cancel => {
@@ -172,10 +182,18 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let end = if count < s.first + PAGE_SIZE { count } else { s.first + PAGE_SIZE }
     let summary = if count > PAGE_SIZE { "${s.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        if s.editor.open {
+            draw_editor(s, mut v)
+            return
+        }
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
             if s.loading && !s.refreshing { v.button("cancel", "Cancel", .Cancel) }
             v.button("back", "Back", .Back)
             v.button("up", "Up", .Up)
+            if s.ready && !s.transfer.busy {
+                v.button("new", "New folder", .NewFolder)
+                if s.transfer.selected.len() == 1 { v.button("rename", "Rename", .Rename) }
+            }
             v.button("refresh", "Refresh", .Refresh)
             v.button("hidden", if s.options.show_hidden { "Hide hidden" } else { "Show hidden" }, .Hidden)
         }
@@ -225,7 +243,7 @@ pub fn arke.gui.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     defer std.sync.Channel.release(move paths)
     defer std.sync.Channel.release(move changes)
     let code: u8 = 0
-    provide { ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
+    provide { RenameWin, ui.WindowHost, std.tasks.PoolTasks, std.os.Libc } {
         scope {
             let watcher = fork { monitor(paths, changes) }
             let a = fork { worker(requests, results, current) }
@@ -253,11 +271,15 @@ fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<Rea
 
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     sh.window(1, "Arke", 980.0, 680.0)
-    if s.loading || s.transfer.busy { sh.every("read", std.time.millis(16), .Poll) }
+    if s.loading || s.transfer.busy || s.editor.busy { sh.every("read", std.time.millis(16), .Poll) }
     else if s.ready { sh.every("changes", std.time.millis(250), .Poll) }
 }
 
-fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks } {
+fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin } {
+    let edits = std.sync.Channel.new<NameEdit>(1)
+    let replies = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move edits)
+    defer std.sync.Channel.release(move replies)
     let jobs = std.sync.Channel.new<CopyBatch>(1)
     let reports = std.sync.Channel.new<CopyReport>(4)
     let stop = std.sync.Atomic.new<bool>(false)
@@ -266,9 +288,13 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     defer { let _ = std.sync.Atomic.into_inner(move stop) }
     let code: u8 = 0
     scope {
+        let editor = fork { name_worker(edits, replies) }
         let copier = fork { copy_worker(jobs, reports, stop) }
-        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop)
+        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies)
         stop.store(true, .Release)
+        edits.close()
+        replies.close()
+        std.tasks.Task.join_ok(move editor)
         jobs.close()
         reports.close()
         std.tasks.Task.join_ok(move copier)
@@ -277,7 +303,8 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
 }
 
 fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<str>, changes: std.sync.Channel<bool>,
-    jobs: std.sync.Channel<CopyBatch>, reports: std.sync.Channel<CopyReport>, stop: std.sync.Atomic<bool>) -> u8 needs { ui.WindowHost } {
+    jobs: std.sync.Channel<CopyBatch>, reports: std.sync.Channel<CopyReport>, stop: std.sync.Atomic<bool>,
+    edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>) -> u8 needs { ui.WindowHost } {
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
     // A worker can discard a cancelled request before sorting a large directory.
@@ -285,6 +312,10 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let watching = ""
     let active: u64 = 0
     loop {
+        if s.editor.busy {
+            process_name(mut s, edits, replies)
+            if !s.editor.busy { runner.invalidate_all() }
+        }
         if s.transfer.busy {
             process_copy(mut s, jobs, reports, stop)
             if !s.transfer.busy { runner.invalidate_all() }
@@ -293,7 +324,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             if paths.try_send(s.path.clone()) is .Ok(_) { watching = s.path.clone() }
         }
         if changes.try_recv() is .Ok(_) { s.dirty = true }
-        if !s.loading && s.dirty {
+        if !s.editor.open && !s.loading && s.dirty {
             s.dirty = false
             handle(mut s, .Changed)
         }

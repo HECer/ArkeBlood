@@ -1,5 +1,21 @@
-# Run in a Windows desktop session after building explorer.exe.
-param([switch]$Delayed)
+# Launch the driver and application on an isolated, noninteractive desktop.
+param([switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
+$ErrorActionPreference = 'Stop'
+if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
+if (!$IsolatedDesktop) {
+    $logPath = [System.IO.Path]::GetTempFileName()
+    try {
+        $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
+        if ($Delayed) { $arguments += ' -Delayed' }
+        $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments)
+        if ($code -ne 0) { throw "Isolated desktop test exited $code. $(Get-Content -Raw -LiteralPath $logPath)" }
+        Write-Output 'Isolated desktop navigation passed'
+    } finally {
+        [System.IO.File]::Delete($logPath)
+    }
+    return
+}
+if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Desktop isolation failed' }
 $binary = if ($Delayed) { "delayed.exe" } else { "explorer.exe" }
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
@@ -10,7 +26,7 @@ try {
     foreach ($number in 1..101) {
         [System.IO.File]::WriteAllText((Join-Path $child "item$number.txt"), '')
     }
-    $p = Start-Process -FilePath "$PSScriptRoot/$binary" -ArgumentList ('"' + $root + '"') -PassThru
+    $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), ('"' + $root + '"'))
     for ($i = 0; $i -lt 100 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) {
         if ($p.HasExited) { throw "Window exited with $($p.ExitCode)" }
         Start-Sleep -Milliseconds 100
@@ -177,10 +193,85 @@ try {
     Invoke-Control 'Paste (1)'
     Wait-Control "Finished · 0 copied · 0 skipped · 1 failed · $gone"
     if (Test-Path -LiteralPath (Join-Path $destination 'gone.txt')) { throw 'Missing source was copied' }
+    function Set-NameField([string]$text) {
+        Wait-Control Name
+        $field = Find-Control Name
+        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        # Blood 0.0.26 exposes text fields through a read-only UIA value.
+        # Route input to our window only, independently of desktop focus.
+        if (-not ('ArkeInput' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ArkeInput {
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    public static void Type(IntPtr w, int x, int y, int count, string text) {
+        var p = new Point{x=x,y=y};
+        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
+        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        SendMessage(w,0x201,(IntPtr)1,pos);
+        SendMessage(w,0x202,IntPtr.Zero,pos);
+        SendMessage(w,0x100,(IntPtr)0x23,(IntPtr)1);
+        SendMessage(w,0x101,(IntPtr)0x23,(IntPtr)1);
+        for(int i=0;i<count;i++) {
+            SendMessage(w,0x100,(IntPtr)8,(IntPtr)1);
+            SendMessage(w,0x101,(IntPtr)8,(IntPtr)1);
+        }
+        foreach(char c in text) SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
+    }
+}
+'@
+        }
+        $bounds = $field.Current.BoundingRectangle
+        [ArkeInput]::Type($p.MainWindowHandle, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
+        for ($i = 0; $i -lt 50; $i++) {
+            if ($value.Current.Value -ceq $text) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "Editor did not accept $text, got $($value.Current.Value)"
+    }
+    Invoke-Control 'New folder'
+    Set-NameField 'NUL.txt'
+    Invoke-Control Save
+    Wait-Control 'Reserved device name'
+    Set-NameField 'renamed'
+    Invoke-Control Save
+    Wait-Control 'Name already exists'
+    Set-NameField '資料 folder'
+    Invoke-Control Save
+    Wait-Control '資料 folder  /'
+    Wait-Control 'Deselect 資料 folder'
+    Invoke-Control Rename
+    Set-NameField 'new folder name'
+    Invoke-Control Save
+    Wait-Control 'new folder name  /'
+    if (Test-Path -LiteralPath (Join-Path $destination '資料 folder')) { throw 'Old folder remains' }
+    Invoke-Control Clear
+    Wait-Control 'Select résumé.txt'
+    Invoke-Control 'Select résumé.txt'
+    Wait-Control Rename
+    Invoke-Control Rename
+    Set-NameField 'résumé - Copy.txt'
+    Invoke-Control Save
+    Wait-Control 'Name already exists'
+    if ([System.IO.File]::ReadAllText($existing) -ne 'keep me' -or
+        [System.IO.File]::ReadAllText($duplicate) -ne 'source bytes') { throw 'Conflict modified files' }
+    Set-NameField '名前.txt'
+    Invoke-Control Save
+    Wait-Control '名前.txt'
+    if ([System.IO.File]::ReadAllText((Join-Path $destination '名前.txt')) -ne 'keep me') {
+        throw 'Rename changed file contents'
+    }
     if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000) -or $p.ExitCode -ne 0) {
         throw 'Explorer did not exit cleanly'
     }
     Write-Output 'Desktop navigation passed'
+} catch {
+    $_ | Out-String | Set-Content -LiteralPath $Log
+    throw
 } finally {
     if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     $dir = Get-Item -LiteralPath $root

@@ -1,0 +1,70 @@
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// Keep the test driver and app on the same private desktop. Never switch to it.
+public static class ArkeTestDesktop {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Startup {
+        public int size;
+        public string reserved, desktop, title;
+        public int x, y, width, height, cols, rows, fill, flags;
+        public short show, reservedSize;
+        public IntPtr reservedBytes, input, output, error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Info { public IntPtr process, thread; public int pid, tid; }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(int tid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder value, int size, out int used);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcess(string app, StringBuilder command, IntPtr ps, IntPtr ts, bool inherit,
+        uint flags, IntPtr environment, string directory, ref Startup startup, out Info info);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+    public static bool OnDesktop(string name) {
+        var current = new StringBuilder(256);
+        return name.StartsWith("ArkeTest-") &&
+            GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()), 2, current, 512, out _) &&
+            current.ToString() == name;
+    }
+
+    public static Process Launch(string name, string exe, string args) {
+        if (!name.StartsWith("ArkeTest-") || !Guid.TryParseExact(name.Substring(9), "N", out _))
+            throw new ArgumentException("Expected a private desktop name");
+        var startup = new Startup {size = Marshal.SizeOf<Startup>(), desktop = name};
+        var cmd = new StringBuilder("\"" + exe + "\" " + args);
+        if (!CreateProcess(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000,
+                           IntPtr.Zero, null, ref startup, out Info info))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            var process = Process.GetProcessById(info.pid);
+            _ = process.Handle;
+            return process;
+        } finally {
+            CloseHandle(info.thread);
+            CloseHandle(info.process);
+        }
+    }
+
+    public static int Run(string shell, string args) {
+        var name = "ArkeTest-" + Guid.NewGuid().ToString("N");
+        var desktop = CreateDesktop(name, IntPtr.Zero, IntPtr.Zero, 0, 0x01ff, IntPtr.Zero);
+        if (desktop == IntPtr.Zero)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            using var driver = Launch(name, shell, args + " -IsolatedDesktop " + name);
+            if (!driver.WaitForExit(300000)) {
+                driver.Kill(true);
+                throw new TimeoutException("Desktop test exceeded five minutes");
+            }
+            return driver.ExitCode;
+        } finally { CloseDesktop(desktop); }
+    }
+}

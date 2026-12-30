@@ -2,7 +2,7 @@ Package {
     name: "arke"
     version: "0.1.0"
     entry: "arke.gui.main"
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["MoveFileExW", "GetLastError"], windows: Link { libs: ["kernel32"] } }
     grants: [Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }]
     deps: [
         Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true },

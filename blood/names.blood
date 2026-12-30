@@ -1,0 +1,173 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+// Match arke-core path::validate_file_name. Windows counts UTF-16 code units.
+fn name_error(name: str) -> str {
+    if name.trim().is_empty() { return "Enter a name" }
+    let units: u64 = 0
+    for c in name.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || c == 60 || c == 62 || c == 58 ||
+           c == 34 || c == 47 || c == 92 || c == 124 || c == 63 || c == 42 {
+            return "Invalid character in name"
+        }
+        units += if c > 65535 { 2 } else { 1 }
+    }
+    if name.ends_with(".") || name.ends_with(" ") { return "Remove the final period or space" }
+    if units > 255 { return "The name exceeds 255 UTF-16 units" }
+    let end = name.find(".") ?? name.len()
+    let stem = std.text.ascii_lower_str(name[0..end].trim_end())
+    if stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+        ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.len() == 4 &&
+         stem.byte(3) >= 49 && stem.byte(3) <= 57) {
+        return "Reserved device name"
+    }
+    ""
+}
+
+fn suggested_folder(entries: Vec<Item>) -> str {
+    let taken = Set.new<str>()
+    for entry in entries { let _ = taken.insert(entry.key.clone()) }
+    if !taken.contains("new folder") { return "New folder" }
+    let n: u64 = 2
+    while taken.contains("new folder ($n)") { n += 1 }
+    "New folder ($n)"
+}
+
+struct NameEdit { parent: str, original: str, name: str }
+
+struct Editor {
+    open: bool = false,
+    busy: bool = false,
+    original: str = "",
+    draft: str = "",
+    error: str = "",
+    queued: Option<NameEdit> = .None,
+}
+
+// Both Win32 calls are thread-safe. Last-error state belongs to this worker thread.
+shareable extern service RenameWin {
+    fn move_file(@ptr source: [u16], @ptr target: [u16], flags: u32) -> i32 = "MoveFileExW"
+    fn last_error() -> u32 = "GetLastError"
+}
+
+fn apply_name(edit: NameEdit) -> str needs { std.sys.Fs, RenameWin } {
+    let error = name_error(edit.name)
+    if !error.is_empty() { return error }
+    if edit.original.is_empty() {
+        return try {
+            std.sys.Fs.create_dir(child_path(edit.parent, edit.name))?
+            ""
+        } catch {
+            std.sys.IoError { kind: .Exists, .. } => "Name already exists"
+            std.sys.IoError { .. } => "Cannot create folder"
+        }
+    }
+    if edit.name == edit.original { return "" }
+    // Never use the replacing rename fallback on unsupported platforms.
+    if !(std.os.target() is .Windows) { return "Rename unavailable on this platform" }
+    if !name_error(edit.original).is_empty() { return "Invalid source name" }
+    let source = std.sys.to_win32_wide_path(child_path(edit.parent, edit.original))
+    let target = std.sys.to_win32_wide_path(child_path(edit.parent, edit.name))
+    if RenameWin.move_file(source, target, 0) != 0 { return "" }
+    let code = RenameWin.last_error()
+    if code == 80 || code == 183 { "Name already exists" }
+    else if code == 2 || code == 3 { "Source no longer exists" }
+    else { "Cannot rename item (error $code)" }
+}
+
+fn edit_action(mut s: Browser, action: Action) {
+    if s.editor.busy { return }
+    match action {
+        .NewFolder => s.editor = Editor { open: true, draft: suggested_folder(s.entries) }
+        .Rename => {
+            if s.transfer.selected.len() != 1 { return }
+            let name = s.transfer.selected.items_view()[0]
+            s.editor = Editor { open: true, original: name.clone(), draft: name.clone() }
+        }
+        .Draft { text } => {
+            s.editor.draft = text.clone()
+            s.editor.error = ""
+        }
+        .Dismiss => s.editor = Editor {}
+        .SaveName => {
+            s.editor.error = name_error(s.editor.draft)
+            if !s.editor.error.is_empty() { return }
+            s.editor.busy = true
+            s.editor.queued = .Some(NameEdit {
+                parent: s.path.clone(), original: s.editor.original.clone(), name: s.editor.draft.clone(),
+            })
+        }
+        _ => {}
+    }
+}
+
+fn draw_editor(s: Browser, mut v: ui.View<Action>) {
+    let title = if s.editor.original.is_empty() { "New folder" } else { "Rename ${s.editor.original}" }
+    v.text("editTitle", title, ui.StyleId.none())
+    v.text("editPath", s.path, ui.StyleId.none())
+    if s.editor.busy {
+        v.text("saving", "Saving…", ui.StyleId.none())
+    } else {
+        v.field("name", "Name", s.editor.draft, ui.FieldSpec {}, |move value| { Action.Draft { text: move value } })
+        if !s.editor.error.is_empty() { v.text("error", s.editor.error, ui.StyleId.none()) }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("save", "Save", .SaveName)
+            v.button("cancelEdit", "Cancel", .Dismiss)
+        }
+    }
+}
+fn name_worker(edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>)
+    needs { std.sys.Fs, RenameWin } {
+    loop {
+        let edit = try { edits.recv()? } catch { std.sync.ChannelClosed {} => return }
+        if replies.send(apply_name(edit)) is .Err(_) { return }
+    }
+}
+
+fn process_name(mut s: Browser, edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>) {
+    if s.editor.queued.take() is .Some(edit) {
+        if edits.try_send(move edit) is .Err(_) {
+            s.editor.error = "Name operation unavailable"
+            s.editor.busy = false
+        }
+    }
+    if replies.try_recv() is .Ok(error) {
+        s.editor.busy = false
+        if !error.is_empty() {
+            s.editor.error = move error
+            return
+        }
+        s.transfer.selected = Set.new<str>()
+        let _ = s.transfer.selected.insert(s.editor.draft.clone())
+        s.status = s.editor.draft.clone()
+        s.editor = Editor {}
+        s.dirty = true
+    }
+}
+
+test "validate Windows file names and device aliases" {
+    let bad = ["", "  ", ".", "..", "a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "a\tb", "name.", "name ", "CON", "con.txt", "Nul", "COM1", "lpt9.log", "AUX .txt"]
+    for name in bad { assert !name_error(name).is_empty() }
+    let good = ["a.b.c", "Report 2026.docx", ".gitignore", "COM0", "CONSOLE.txt", "資料"]
+    for name in good { assert name_error(name).is_empty() }
+}
+
+test "length counts UTF-16 units" {
+    let name = ""
+    for i in 0..127 { name.push("😀") }
+    assert name_error(name).is_empty()
+    name.push("x")
+    assert name_error(name).is_empty()
+    name.push("報")
+    assert !name_error(name).is_empty()
+}
+
+test "new folder numbering ignores case" {
+    let entries = [
+        std.sys.DirEntry { name: "NEW FOLDER", kind: .Dir },
+        std.sys.DirEntry { name: "New folder (2)", kind: .File },
+    ]
+    assert suggested_folder(select_items(entries, "*", ListingOptions {})) == "New folder (3)"
+}

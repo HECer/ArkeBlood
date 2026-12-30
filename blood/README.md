@@ -17,6 +17,14 @@ Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
+## Create and rename
+
+Choose **New folder** or select one item and choose **Rename**. The editor
+checks Windows naming rules and the 255 UTF-16 unit limit. Save runs on a
+worker. If the destination already exists, the editor stays open so you can
+change the name. Rename uses the Windows API with replacement disabled.
+Non-Windows rename and undo are pending.
+
 ## Copy files and folders
 
 Select individual names or use **Select all** across pages. **Copy** remembers
@@ -48,6 +56,11 @@ locale-specific sort keys are outside this package.
 
 Run from this directory in a Visual Studio x64 developer shell with Blood
 0.0.26, Clang 20.1.8, the Windows SDK, and Python 3.12 on PATH.
+Run tests in the background. The Windows UI test script creates a private
+desktop for both the test driver and the application and never switches to
+it. If isolation is unavailable, the script fails before opening the explorer.
+Use the script for GUI testing and keep the interactive desktop free.
+
 Only the comparison steps starting with rustc need Rust 1.100.0.
 
 ```powershell
@@ -56,7 +69,7 @@ blood check
 blood test --engine vm -k "Explorer fallback order"
 blood test
 blood build --release -o explorer.exe
-# Use PowerShell 7.4+ in an interactive Windows desktop session.
+# Use PowerShell 7.4+ with permission to create a private Windows desktop.
 ./test_desktop.ps1
 # Hold the startup response until the UI accepts Cancel and Refresh.
 blood build arke.delayed.main -o delayed.exe
