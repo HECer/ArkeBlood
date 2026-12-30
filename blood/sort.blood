@@ -1,0 +1,68 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+fn group(c: u8) -> u8 {
+    if digit(c) { return 1 }
+    if c >= 128 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return 2 }
+    0
+}
+
+fn compare_size(a: u64, b: u64) -> Ordering {
+    if a < b { return Ordering.Less }
+    if a > b { return Ordering.Greater }
+    Ordering.Equal
+}
+
+// Compare pre-folded names. Byte order preserves UTF-8 scalar order.
+// Comparing significant digit counts first avoids parsing or overflowing integers.
+pub fn natural_cmp(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        let x = a.byte(i)
+        let y = b.byte(j)
+        if digit(x) && digit(y) {
+            let left = i
+            let right = j
+            while i < a.len() && a.byte(i) == 48 { i += 1 }
+            while j < b.len() && b.byte(j) == 48 { j += 1 }
+            let zeros_a = i - left
+            let zeros_b = j - right
+            let first = Ordering.Equal
+            while i < a.len() && digit(a.byte(i)) && j < b.len() && digit(b.byte(j)) {
+                if first == Ordering.Equal && a.byte(i) != b.byte(j) {
+                    first = if a.byte(i) < b.byte(j) { Ordering.Less } else { Ordering.Greater }
+                }
+                i += 1
+                j += 1
+            }
+            if i < a.len() && digit(a.byte(i)) { return Ordering.Greater }
+            if j < b.len() && digit(b.byte(j)) { return Ordering.Less }
+            if first != Ordering.Equal { return first }
+            if zeros_a != zeros_b { return compare_size(zeros_a, zeros_b) }
+        } else {
+            if x != y {
+                if group(x) < group(y) || (group(x) == group(y) && x < y) {
+                    return Ordering.Less
+                }
+                return Ordering.Greater
+            }
+            i += 1
+            j += 1
+        }
+    }
+    compare_size(a.len() - i, b.len() - j)
+}
+
+test "Explorer fallback order" {
+    let names = ["", "(draft)", "_folder one", "0", "00", "1a", "01 folder two", "a", "a_b", "a1", "a報", "b1c", "b01c", "file1", "file2", "file02", "file10", "file999999999999999999999", "file1000000000000000000000", "中", "中文", "中文2", "中文10", "報告", "報表", "專案_1", "照片_1"]
+    for i in 0..names.len() {
+        for j in 0..names.len() {
+            assert natural_cmp(names[i], names[j]) == compare_size(i, j)
+        }
+    }
+}

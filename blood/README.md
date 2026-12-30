@@ -1,0 +1,53 @@
+# Arke filename utilities in Blood
+
+This package implements the Explorer-style wildcard matcher and the fallback
+natural comparator from arke-core. The desktop explorer still runs on Rust.
+The CLI reads UTF-8 lines from stdin. The first line is a pattern and the
+remaining lines are names. It prints matches in input order unless given
+`--sort`, which uses natural order on the supplied strings as-is. The Rust
+application normally folds names before calling this comparator. Windows
+locale-specific sort keys are outside this package.
+
+## Reproduce on Windows x64
+
+Run from this directory in a Visual Studio x64 developer shell with Blood
+0.0.26, Clang 20.1.8, the Windows SDK, Rust 1.100.0 and Python 3.12 on PATH.
+
+```powershell
+blood check
+blood test --engine vm
+blood test
+blood build --release -o arke.exe
+"*.png", "file10.PNG", "file2.png", "readme" | ./arke.exe --sort
+rustc --test ../crates/core/src/wildcard.rs -o tests.exe
+./tests.exe
+rustc --edition 2024 -O reference.rs -o reference.exe
+python compare.py
+```
+
+The Python driver checks byte-for-byte output for 140,400 pattern/name
+pairs. It compiles the three standalone comparator functions directly from
+the Rust source and checks the order of 19,611 shuffled names, including
+long numbers and multibyte characters. Changes to the Rust function layout
+may require updating the extraction in `verify_sort`.
+
+For each timing, both executables filter the same 300,000 names. The driver
+checks an untimed warmup, alternates execution order over ten trials, and
+verifies every output. It reports median wall time in milliseconds, including
+process launch, pipes, parsing, matching and output. Sorting is disabled for
+timings. No filesystem, UI or indexer performance is measured.
+
+## Windows x64 sample results
+
+With the versions above, the six Blood tests passed on the VM and native
+backend. All four original Rust wildcard tests passed. Both differential
+checks passed. One local run after compilation gave these medians.
+
+| Pattern | Rust (ms) | Blood (ms) |
+| --- | ---: | ---: |
+| `*.png` | 86.44 | 83.01 |
+| `report_??????_??.txt` | 64.38 | 72.48 |
+| `*port*報*missing` | 79.16 | 86.75 |
+
+The small differences are sensitive to machine load. This sample cannot
+establish which language would run the complete explorer faster.

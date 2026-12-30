@@ -1,0 +1,99 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+pub fn has_wildcard(text: str) -> bool {
+    text.contains("*") || text.contains("?")
+}
+
+pub struct Wildcard { tokens: Vec<std.text.Char> }
+
+pub fn compile_pattern(pattern: str) -> Wildcard {
+    let tokens = Vec.new<std.text.Char>()
+    let star = false
+    let source = if pattern == "*.*" { "*" } else { pattern.clone() }
+    for c in source.chars() {
+        if c != 42 || !star {
+            tokens.push(std.text.lower_char(c))
+        }
+        star = c == 42
+    }
+    Wildcard { tokens: move tokens }
+}
+
+// Track UTF-8 byte offsets so retrying the latest star needs no allocation.
+pub fn is_match(pattern: Wildcard, name: str) -> bool {
+    let t: u64 = 0
+    let n: u64 = 0
+    let after: u64 = 0
+    let start: u64 = 0
+    let size = pattern.tokens.len()
+    while n < name.len() {
+        if t < size && pattern.tokens[t] == 42 {
+            t += 1
+            after = t
+            start = n
+            continue
+        }
+        let ch = std.text.decode_char(name, n)
+        if t < size && (pattern.tokens[t] == 63 || pattern.tokens[t] == std.text.lower_char(ch.c)) {
+            t += 1
+            n += ch.len
+        } else if after > 0 {
+            start += std.text.decode_char(name, start).len
+            n = start
+            t = after
+        } else {
+            return false
+        }
+    }
+    t == size || (t + 1 == size && pattern.tokens[t] == 42)
+}
+
+fn matches(p: str, name: str) -> bool {
+    is_match(compile_pattern(p), name)
+}
+
+test "wildcard detection" {
+    assert has_wildcard("a?")
+    assert has_wildcard("*")
+    assert !has_wildcard("abc")
+}
+
+test "empty names and Explorer all-files convention" {
+    assert matches("", "")
+    assert !matches("", "a")
+    assert !matches("?", "")
+    assert matches("**", "")
+    assert !matches("**.*", "README")
+}
+
+test "star_dot_star_matches_everything" {
+    assert matches("*.*", "a.txt")
+    assert matches("*.*", "README")
+    assert matches("*.*", ".gitignore")
+    assert matches("*", "")
+}
+
+test "extension_and_prefix_patterns" {
+    assert matches("*.png", "Photo.PNG")
+    assert !matches("*.png", "photo.png.bak")
+    assert !matches("*.png", "png")
+    assert matches("report*", "Report_2026.docx")
+    assert !matches("report*", "my report")
+}
+
+test "middle_star_and_question_mark" {
+    assert matches("a*b", "ab")
+    assert matches("a*b", "axxbxb")
+    assert !matches("a*b", "axxbx")
+    assert matches("a?c", "abc")
+    assert !matches("a?c", "ac")
+    assert !matches("a?c", "abbc")
+    assert matches("??.txt", "報告.txt")
+    assert matches("*報告*", "2026報告.docx")
+    assert matches("a**b", "a-b")
+    assert matches("*a*a*", "banana")
+    assert !matches("*a*a*c", "banana")
+}

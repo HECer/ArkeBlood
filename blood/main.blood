@@ -1,0 +1,30 @@
+namespace arke
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let sort = args.len() > 0 && args[0] == "--sort"
+    let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    let rows = input.lines()
+    if rows.is_empty() { return }
+    let pattern = compile_pattern(rows[0])
+    let output = ""
+    let selected = Vec.new<str>()
+    for i in 1..rows.len() {
+        if is_match(pattern, rows[i]) {
+            if sort {
+                selected.push(rows[i].clone())
+            } else {
+                output.push(rows[i])
+                output.push("\n")
+            }
+        }
+    }
+    if sort {
+        selected.sort_by(natural_cmp)
+        for name in selected {
+            output.push(name)
+            output.push("\n")
+        }
+    }
+    std.sys.Stdio.write_out(output)?
+}

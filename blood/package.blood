@@ -1,0 +1,5 @@
+Package {
+    name: "arke"
+    version: "0.1.0"
+    entry: "arke.main"
+}
