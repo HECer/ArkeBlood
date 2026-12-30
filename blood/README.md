@@ -35,7 +35,29 @@ of declared uncompressed data. The tree allows 40,000 nodes including
 the root, 128 path components and 8 MiB of component names. Preview is
 limited to 8 MiB per file. Unsafe paths, conflicting names, special files,
 encryption and unsupported formats cause the entire archive to be rejected.
-Extraction, editing, nested ZIPs and other archive formats are pending.
+Editing, nested ZIPs and other archive formats are pending.
+
+### Extract all
+
+On local fixed NTFS drives, choose **Extract all** from any ZIP folder.
+Confirm the full destination, file count and byte count with **Extract
+snapshot**. This uses the entire displayed archive, even if its file
+has since changed or disappeared. Refresh first to use the current file.
+For example, extracting `book.zip` creates a new sibling folder named
+`book.zip.extracted`. An existing folder or file there blocks extraction.
+
+The worker checks names and size limits before creating the destination.
+Every member must fit the 8 MiB limit. It verifies each file's size and
+CRC before writing. **Stop** keeps completed files and created folders.
+An error stops the operation and reports the affected file. If deleting
+an incomplete file fails, the result calls that out explicitly.
+
+Files receive a fresh Windows download warning (Internet zone 3 or the
+source's stricter restricted zone 4). Member streams and URLs are never
+copied. Unsupported source locations, case-sensitive directories, links
+in the parent path and ambiguous download metadata can leave the viewer
+in browse-only mode. This version cannot extract selected members, merge
+directories or write to another destination.
 
 ## File preview
 
@@ -180,8 +202,10 @@ Run from this directory in a Visual Studio x64 developer shell with Blood
 Use PowerShell 7.4+ with permission to create private Windows desktops.
 The runner starts the build and tests on a private desktop and fails if
 isolation is unavailable. It limits Blood to two jobs. The default suite
-checks the frozen package, runs native and listing tests, and exercises
-both release and delayed UI builds. Fetch dependencies before the first run.
+checks the frozen package, runs native, listing, startup and extraction
+tests, and exercises both release and delayed UI builds. Fetch dependencies
+before the first run. See [desktop benchmarks](BENCHMARKS.md) for paired
+release results and instructions for rebuilding the historical reference.
 
 The private UI driver sets `BLOOD_UI_FORCE_WARP=1` for software rendering
 and captures application diagnostics on failure. This avoids dependence
@@ -196,9 +220,13 @@ blood pkg fetch
 ./test_background.ps1 -Suite Clean
 # Blood search engine with fresh scans and with index reuse.
 ./test_background.ps1 -Suite SearchBench
+# Exercise exclusive creation, download marking and snapshot replacement
+./test_background.ps1 -Suite Extract
+# Verify the startup harness without a Rust installation
+./test_background.ps1 -Suite StartupSmoke
 # Separate checks using disposable files in the real Windows Recycle Bin.
 ./test_background.ps1 -Suite Bin
-# Component comparisons require Rust 1.100.0.
+# Optional component comparisons use Rust 1.100.0 and full Git history.
 ./test_background.ps1 -Suite Comparison
 ```
 
@@ -231,7 +259,7 @@ process. After an untimed warmup per mode it alternated order for six trials.
 This 6.8× speedup applies to repeated Blood searches on an unchanged
 fixture. Timing includes process startup and output. It excludes fixture
 creation, the UI, watcher setup, updates and metadata rendering. The machine
-was in use. Rust desktop timings remain outstanding.
+was in use. Paired recursive-search measurements remain outstanding.
 
 The incremental update benchmark adds a third mode. Before each query after
 the first, it marks one of the 32 top-level folders as changed and rereads

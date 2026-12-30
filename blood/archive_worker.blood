@@ -1,7 +1,7 @@
 namespace arke
 
 @derive(Eq)
-enum ZipOp { Open, List, Member, Release, Close }
+enum ZipOp { Open, List, Member, Release, Close, Extract }
 
 struct ZipPlace { id: u64 = 0, first: u64 = 0, name: str = "" }
 
@@ -17,12 +17,16 @@ struct ZipJob {
 }
 
 struct ZipPage {
+    extractable: bool = false,
+    files: u64 = 0,
+    bytes: u64 = 0,
     trail: Vec<ZipPlace> = [],
     rows: Vec<ZipNode> = [],
     total: u64 = 0,
 }
 
 struct ZipReply {
+    outcome: str = "",
     serial: u64,
     op: ZipOp,
     page: ZipPage = ZipPage {},
@@ -46,7 +50,8 @@ fn zip_page(tree: ZipTree, trail: Vec<ZipPlace>) -> ZipPage {
         if node.id != 0 && node.parent == spot.id { all.push(node.clone()) }
     }
     all.sort_by(zip_order)
-    let page = ZipPage { trail: trail.clone(), total: all.len() }
+    let page = ZipPage { trail: trail.clone(), total: all.len(), extractable: tree.proof.len() == 4,
+        files: tree.files, bytes: tree.bytes }
     let end = if spot.first + PAGE_SIZE < all.len() { spot.first + PAGE_SIZE } else { all.len() }
     for i in spot.first..end { page.rows.push(all[i].clone()) }
     page
@@ -70,7 +75,7 @@ fn member_page(name: str, bytes: Vec<u8>, offset: u64, hex: bool) -> Preview {
     }
 }
 
-fn zip_execute(mut store: ZipStore, job: ZipJob, current: std.sync.Atomic<u64>) -> ZipReply needs { std.sys.Fs } {
+fn zip_execute(mut store: ZipStore, job: ZipJob, current: std.sync.Atomic<u64>) -> ZipReply needs { std.sys.Fs, RenameWin } {
     let reply = ZipReply { serial: job.serial, op: job.op.clone() }
     if job.op == .Close { store = ZipStore {}; return reply }
     // A reply only becomes committed when the UI echoes its version.
@@ -100,6 +105,7 @@ fn zip_execute(mut store: ZipStore, job: ZipJob, current: std.sync.Atomic<u64>) 
     }
     if store.active is .Some(tree) {
         if job.version != store.version { reply.error = "Archive changed"; return reply }
+        if job.op == .Extract { return reply }
         if job.op == .List { reply.page = zip_page(tree, job.trail); return reply }
         if job.member < tree.nodes.len() {
             let node = tree.nodes[job.member]
@@ -121,11 +127,20 @@ fn zip_execute(mut store: ZipStore, job: ZipJob, current: std.sync.Atomic<u64>) 
     reply
 }
 
-fn archive_worker(jobs: std.sync.Channel<ZipJob>, replies: std.sync.Channel<ZipReply>, current: std.sync.Atomic<u64>) needs { std.sys.Fs } {
+fn archive_worker(jobs: std.sync.Channel<ZipJob>, replies: std.sync.Channel<ZipReply>, current: std.sync.Atomic<u64>,
+                  stop: std.sync.Atomic<bool>, completed: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
     let store = ZipStore {}
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
         let reply = zip_execute(mut store, job, current)
+        if job.op == .Extract {
+            reply.outcome = "Archive changed. Nothing extracted."
+            if store.active is .Some(tree) {
+                if job.version == store.version && job.serial == current.load(.Acquire) && job.path == tree.path {
+                    reply.outcome = extract_snapshot(tree, stop, completed)
+                }
+            }
+        }
         if replies.send(move reply) is .Err(_) { return }
     }
 }

@@ -10,12 +10,30 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Explorer UI | Windows native window, folder navigation, background reads, cancellation, refresh, hidden toggle, paging and name-based multi-selection | Interrupting active OS reads, full rendering, tabs, panes, keyboard ranges, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
 | Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index and incremental branch updates | Persistent drive index, per-entry deltas, ranking, pinyin, accent normalization, fuzzy path matching, date, content and tag predicates |
-| Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing and member preview | Legacy encodings, text selection, preview pane, archive extraction and writes, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
+| Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, archive writes, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI builds, clean package CI without Rust on PATH | Localization, other supported platforms, installers, updates, repository-wide Rust removal and release CI |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
 Next, extend query support and add persistent indexing.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
+
+## Windows release measurements, December 30
+
+See [startup, memory and listing measurements](BENCHMARKS.md). Remaining
+comparisons include input latency, scrolling, recursive and indexed search,
+transfers and other operating systems.
+
+## Whole ZIP extraction
+
+The [reviewed design](../docs/designs/blood-extract.md) requires explicit
+confirmation. The Blood worker owns traversal, validation, decompression,
+cancellation and completion. The native adapter in `extract_win.c` provides
+NTFS handle operations and Windows ordinal name checks. The integration
+suite exercises actual streams, collisions, source removal, directory
+replacement, symlink refusal when available, CRC failures, oversized files
+and partial results. The native tests also check stale confirmation,
+repeated Stop, queued navigation and late replies. Physical disk failures,
+power loss and all Windows permission combinations remain unverified.
 
 ## Parent path search, December 30
 

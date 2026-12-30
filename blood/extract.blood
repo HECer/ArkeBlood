@@ -1,0 +1,147 @@
+namespace arke
+
+fn extract_name(name: str) -> bool {
+    if !name_error(name).is_empty() { return false }
+    let end = name.find(".") ?? name.len()
+    let stem = std.text.ascii_lower_str(name[0..end].trim_end())
+    if stem == "conin$$" || stem == "conout$$" { return false }
+    if stem.starts_with("com") || stem.starts_with("lpt") {
+        let digit = stem[3..stem.len()]
+        if digit == "¹" || digit == "²" || digit == "³" { return false }
+    }
+    true
+}
+
+struct ZipPlan {
+    first: Vec<u64> = [],
+    next: Vec<u64> = [],
+    folder: str = "",
+    reason: str = "",
+}
+
+fn plan_extract(tree: ZipTree, stop: std.sync.Atomic<bool>) -> ZipPlan needs { RenameWin } {
+    let source = std.path.file_name_in(std.path.host_flavor(), tree.path) ?? ""
+    let folder = "$source.extracted"
+    if tree.proof.len() != 4 || !extract_name(folder) || !extract_name(source) {
+        return ZipPlan { reason: "Unsupported source or output name" }
+    }
+    let n = tree.nodes.len()
+    let first = Vec.filled<u64>(n, 0)
+    let next = Vec.filled<u64>(n, 0)
+    let names = Vec.new<u16>()
+    let total: u64 = 0
+    for i in 1..n {
+        if stop.load(.Acquire) { return ZipPlan { reason: "Stopped before creating output" } }
+        let id = n-i
+        let node = tree.nodes[id]
+        if !extract_name(node.name) { return ZipPlan { reason: "Invalid Windows name" } }
+        if node.size > MEMBER_BYTES { return ZipPlan { reason: "Extraction limit is 8 MiB per file" } }
+        total += node.size
+        if total > 536870912 { return ZipPlan { reason: "Extraction limit is 512 MiB" } }
+        names.push(node.parent.to_u16())
+        names.append_move(std.sys.utf8_to_utf16_nul(node.name))
+        next[id] = first[node.parent]
+        first[node.parent] = id
+    }
+    if RenameWin.zip_unique(names, n-1) != 1 { return ZipPlan { reason: "Conflicting Windows names" } }
+    ZipPlan { first: move first, next: move next, folder: move folder }
+}
+
+fn save_member(tree: ZipTree, node: ZipNode, parent: u64, stop: std.sync.Atomic<bool>) -> str needs { RenameWin } {
+    let number = node.entry ?? return "Missing ZIP member"
+    let bytes = try { tree.archive.bytes_at(number, archive_limits())? } catch {
+        _ => return "Decode or checksum failed"
+    }
+    if bytes.len() != node.size { return "Incorrect length" }
+    let name = std.sys.utf8_to_utf16_nul(node.name)
+    if stop.load(.Acquire) { return "Stopped" }
+    let file = RenameWin.zip_create(parent, name, 0)
+    if file == 0 { return "Cannot create file" }
+    let error = ""
+    if RenameWin.zip_mark(parent, name, file, tree.proof[3]) != 1 { error = "Cannot mark download" }
+    let pos: u64 = 0
+    while error.is_empty() && pos < bytes.len() {
+        if stop.load(.Acquire) { error = "Stopped"; break }
+        let end = if bytes.len()-pos > 65536 { pos+65536 } else { bytes.len() }
+        if RenameWin.zip_write(file, bytes.view_range(pos, end)) != 1 { error = "Write failed" }
+        pos = end
+    }
+    let discard: i32 = if error.is_empty() { 0 } else { 1 }
+    if RenameWin.zip_close(file, discard) != 1 {
+        return if discard == 1 { "$error, incomplete file cleanup failed" } else { "File close failed" }
+    }
+    error
+}
+
+struct ExtractDir { id: u64, handle: u64, child: u64 }
+
+fn failed_member(tree: ZipTree, stack: Vec<ExtractDir>, node: ZipNode, error: str) -> str {
+    let path = ""
+    for dir in stack {
+        if dir.id != 0 { path.push(tree.nodes[dir.id].name); path.push("/") }
+    }
+    path.push(node.name)
+    "$error at $path"
+}
+
+// The stack owns only the active ancestor handles. ZIP names never become
+// paths for filesystem calls. A failure unwinds the stack without deletion.
+fn write_tree(tree: ZipTree, plan: ZipPlan, root: u64, stop: std.sync.Atomic<bool>,
+              completed: std.sync.Atomic<u64>) -> str needs { RenameWin } {
+    let stack = Vec.new<ExtractDir>()
+    stack.push(ExtractDir { id: 0, handle: root, child: plan.first[0] })
+    let error = ""
+    while !stack.is_empty() {
+        let top = stack.len()-1
+        let dir = stack[top].handle
+        let id = stack[top].child
+        if !error.is_empty() || id == 0 {
+            let _ = RenameWin.zip_close(dir, 0)
+            stack.truncate(top)
+            continue
+        }
+        stack[top].child = plan.next[id]
+        if stop.load(.Acquire) { error = "Stopped"; continue }
+        let node = tree.nodes[id]
+        if node.folder {
+            let wide = std.sys.utf8_to_utf16_nul(node.name)
+            let child = RenameWin.zip_create(dir, wide, 1)
+            if child == 0 {
+                error = failed_member(tree, stack, node, "Cannot create folder")
+            } else if RenameWin.zip_directory(child) != 1 {
+                let _ = RenameWin.zip_close(child, 0)
+                error = failed_member(tree, stack, node, "Unsupported folder")
+            } else {
+                stack.push(ExtractDir { id: id, handle: child, child: plan.first[id] })
+            }
+        } else {
+            let message = save_member(tree, node, dir, stop)
+            if !message.is_empty() { error = failed_member(tree, stack, node, message) }
+            else { completed.store(completed.load(.Acquire)+1, .Release) }
+        }
+    }
+    error
+}
+
+fn extract_snapshot(tree: ZipTree, stop: std.sync.Atomic<bool>, completed: std.sync.Atomic<u64>) -> str needs { RenameWin } {
+    let plan = plan_extract(tree, stop)
+    if !plan.reason.is_empty() { return plan.reason.clone() }
+    let path = std.sys.utf8_to_utf16_nul(tree.path.replace("/", "\\"))
+    let parent = RenameWin.zip_parent(path, tree.proof)
+    if parent == 0 { return "Source folder changed or unavailable" }
+    defer { let _ = RenameWin.zip_close(parent, 0) }
+    let name = std.sys.utf8_to_utf16_nul(plan.folder)
+    if stop.load(.Acquire) { return "Stopped before creating output" }
+    let root = RenameWin.zip_create(parent, name, 1)
+    if root == 0 { return "Cannot create output folder. Existing items were kept." }
+    let original = tree.path
+    let dest = "$original.extracted"
+    if RenameWin.zip_directory(root) != 1 {
+        let _ = RenameWin.zip_close(root, 0)
+        return "Unsupported output folder: $dest"
+    }
+    let error = write_tree(tree, plan, root, stop, completed)
+    let count = completed.load(.Acquire)
+    if error.is_empty() { return "Extracted $count files to $dest" }
+    "$error. Kept $count files in $dest"
+}

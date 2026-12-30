@@ -21,6 +21,10 @@ struct ZipNode {
 struct ZipTree {
     archive: zip.Archive,
     nodes: Vec<ZipNode> = [],
+    proof: Vec<u64> = [],
+    path: str = "",
+    files: u64 = 0,
+    bytes: u64 = 0,
 }
 
 fn zip_order(a: ZipNode, b: ZipNode) -> Ordering {
@@ -73,9 +77,32 @@ fn zip_tree(move archive: zip.Archive, current: std.sync.Atomic<u64>, generation
 }
 
 fn load_archive(path: str, current: std.sync.Atomic<u64>, generation: u64) -> Option<ZipTree>
-    needs { std.sys.Fs } fails { std.sys.IoError } {
+    needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
     let before = std.sys.Fs.lstat(path)?
     if before.kind != .File || before.len > ZIP_BYTES { return .None }
+    if std.os.target() is .Windows && path.len() > 3 && path.byte(1) == 58 && !path.contains("\0") {
+        let wide = std.sys.utf8_to_utf16_nul(path.replace("/", "\\"))
+        let data = Vec.filled<u8>(before.len, 0)
+        let proof = Vec.filled<u64>(4, 0)
+        if RenameWin.zip_read(wide, mut data.items.slice_mut(0, before.len), mut proof.items.slice_mut(0, 4)) == 1 {
+            let after = std.sys.Fs.lstat(path)?
+            if after.kind != .File || after.file_id() != before.file_id() || after.len != before.len ||
+                after.modified.ns != before.modified.ns || current.load(.Acquire) != generation { return .None }
+            let archive = try { zip.Archive.from_bytes_with(data.view_of(), archive_limits())? } catch {
+                _ => return .None
+            }
+            if move zip_tree(move archive, current, generation) is .Some(tree) {
+                tree.proof = move proof
+                tree.path = path.clone()
+                for node in tree.nodes {
+                    if !node.folder { tree.files += 1; tree.bytes += node.size }
+                }
+                return .Some(move tree)
+            }
+            return .None
+        }
+    }
+    // Keep unsupported volumes and ambiguous origin metadata browse-only.
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
     let opened = std.sys.Fs.stat_fd(fd)?

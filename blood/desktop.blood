@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    AskExtract { serial: u64 }, ConfirmExtract { serial: u64, version: u64 }, StopExtract,
     BrowseZip { index: u64, revision: u64 }, ZipChoose { index: u64, serial: u64 }, CloseZip,
     Peek { index: u64, revision: u64 }, LoadPreview { offset: u64, hex: bool }, ToggleHex,
     Find, QueryInput { text: str }, Filter, SearchTree, EndSearch,
@@ -457,6 +458,10 @@ fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
 fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Fs, std.tasks.Tasks, RenameWin, std.sys.Clock } {
     let edits = std.sync.Channel.new<NameEdit>(1)
     let archives = std.sync.Channel.new<ZipJob>(1)
+    let zip_stop = std.sync.Atomic.new<bool>(false)
+    let zip_count = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move zip_stop) }
+    defer { let _ = std.sync.Atomic.into_inner(move zip_count) }
     let pages = std.sync.Channel.new<ZipReply>(1)
     defer std.sync.Channel.release(move archives)
     defer std.sync.Channel.release(move pages)
@@ -473,8 +478,10 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     scope {
         let editor = fork { name_worker(edits, replies) }
         let copier = fork { transfer_worker(jobs, reports, stop) }
-        let reader = fork { archive_worker(archives, pages, current) }
-        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies, archives, pages, mut timing)
+        let reader = fork { archive_worker(archives, pages, current, zip_stop, zip_count) }
+        code = window_loop(move s, requests, results, current, paths, changes, jobs, reports, stop, edits, replies,
+            archives, pages, zip_stop, zip_count, mut timing)
+        zip_stop.store(true, .Release)
         archives.close()
         pages.close()
         std.tasks.Task.join_ok(move reader)
@@ -492,7 +499,8 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
 fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>,
     jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>,
-    archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, zip_stop: std.sync.Atomic<bool>,
+    zip_count: std.sync.Atomic<u64>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
     // A worker can discard a cancelled request before sorting a large directory.
@@ -552,8 +560,17 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             s.branches.clear()
         }
         current.store(s.generation, .Release)
+        if s.bundle.extracting && archive_busy {
+            if s.bundle.stopping { zip_stop.store(true, .Release) }
+            let done = zip_count.load(.Acquire)
+            if s.bundle.done != done { s.bundle.done = done; runner.invalidate_all() }
+        }
         if !archive_busy {
             if s.bundle.queued.take() is .Some(job) {
+                if job.op == .Extract {
+                    zip_count.store(0, .Release)
+                    zip_stop.store(s.bundle.stopping, .Release)
+                }
                 if archives.try_send(move job) is .Err(_) { return 2 }
                 archive_busy = true
             }

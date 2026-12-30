@@ -1,0 +1,75 @@
+namespace arke
+
+// Integration driver. The parent test changes disposable fixtures between
+// loading the snapshot and authorizing its extraction.
+pub fn arke.extract_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 1 { return 2 }
+    let current = std.sync.Atomic.new<u64>(1)
+    let stop = std.sync.Atomic.new<bool>(false)
+    let count = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move current) }
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    defer { let _ = std.sync.Atomic.into_inner(move count) }
+    provide { RenameWin } {
+        let snapshot = load_archive(args[0], current, 1)?
+        if snapshot is .Some(tree) {
+            if tree.proof.len() != 4 { std.sys.Stdio.write_out("Browse only\n")?; return 0 }
+            std.sys.Stdio.write_out("Ready\n")?
+            let command = std.sys.Stdio.read_all_bytes(32)?
+            if command.len() != 1 { return 3 }
+            if command.byte(0) == 0 { stop.store(true, .Release) }
+            else if command.byte(0) != 1 { return 3 }
+            let message = extract_snapshot(tree, stop, count)
+            std.sys.Stdio.write_out("$message\n")?
+            return 0
+        }
+    }
+    4
+}
+
+test "extraction rejects Windows device aliases and invalid components" {
+    for name in ["..", ".", "a/b", "a\\b", "aux.log", "cOnIn$$", "conout$$.dat",
+                 "COM¹", "lpt².dat", "LPT³ .txt", "foo:bar", "a.", "b "] {
+        assert !extract_name(name)
+    }
+    assert extract_name("COM10.txt") && extract_name("résumé 資料")
+}
+
+test "ZIP confirmation and stop preserve the terminal reply and invalidate old actions" {
+    let s = browser("C:/books")
+    s.queued = .None
+    s.loading = false
+    s.bundle = ZipView { version: 7, path: "C:/books/a.zip",
+        page: ZipPage { extractable: true, files: 100 } }
+    let first = s.generation
+    handle(mut s, .AskExtract { serial: first })
+    assert s.bundle.confirming
+    let old = s.generation
+    handle(mut s, .Dismiss)
+    handle(mut s, .AskExtract { serial: first })
+    assert !s.bundle.confirming
+    let next = s.generation
+    handle(mut s, .AskExtract { serial: next })
+    let approved = s.generation
+    handle(mut s, .ConfirmExtract { serial: old, version: 7 })
+    handle(mut s, .ConfirmExtract { serial: approved, version: 6 })
+    assert s.bundle.confirming && s.bundle.queued is .None
+    handle(mut s, .ConfirmExtract { serial: approved, version: 7 })
+    let running = s.generation
+    assert s.loading && s.bundle.extracting
+    if s.bundle.queued.take() is .Some(job) {
+        assert job.op == .Extract && job.serial == running && job.version == 7
+    } else { assert false }
+    for action in [Action.CloseZip, .Cancel, .Back, .Refresh, .StopExtract, .StopExtract] {
+        handle(mut s, action)
+        assert s.generation == running && s.bundle.extracting
+    }
+    assert s.bundle.stopping && s.bundle.queued is .None
+    finish_zip(mut s, ZipReply { op: .Extract, serial: old, outcome: "obsolete" })
+    assert s.bundle.extracting
+    finish_zip(mut s, ZipReply { op: .Extract, serial: running, outcome: "done" })
+    assert s.dirty && !s.loading && !s.bundle.extracting && s.bundle.outcome == "done"
+    handle(mut s, .StopExtract)
+    assert !s.bundle.stopping
+}

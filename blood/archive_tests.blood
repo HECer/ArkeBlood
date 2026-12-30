@@ -1,7 +1,7 @@
 namespace arke
 
 test "ZIP member errors stay local and the archive remains readable" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         let current = std.sync.Atomic.new<u64>(4)
         defer { let _ = std.sync.Atomic.into_inner(move current) }
         let file = zip.Archive.new()
@@ -42,7 +42,7 @@ test "ZIP member errors stay local and the archive remains readable" {
 }
 
 test "ZIP entry count, implicit node limits and unsupported member flags" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         let current = std.sync.Atomic.new<u64>(1)
         defer { let _ = std.sync.Atomic.into_inner(move current) }
         let file = zip.Archive.new()
@@ -75,7 +75,7 @@ test "ZIP entry count, implicit node limits and unsupported member flags" {
 }
 
 test "ZIP cancellation ignores stale pages and preserves the outer selection" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library")?
         std.sys.write_text("/library/a.zip", "not a ZIP")?
         let s = browser("/library")
@@ -145,7 +145,7 @@ test "ZIP tree sorts implicit and empty folders before naturally ordered files" 
 }
 
 test "ZIP member previews keep a committed snapshot across refresh cancellation" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         let current = std.sync.Atomic.new<u64>(1)
         defer { let _ = std.sync.Atomic.into_inner(move current) }
         let store = ZipStore {}

@@ -1,6 +1,7 @@
 """Compare the release CLI with the original Rust functions on Windows."""
 import random
 import re
+import sys
 from itertools import product
 from pathlib import Path
 from statistics import median
@@ -9,7 +10,8 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parent
-PROGRAMS = [ROOT / "reference.exe", ROOT / "arke.exe"]
+BASELINE = Path(sys.argv[1])
+PROGRAMS = [BASELINE / "reference.exe", ROOT / "arke.exe"]
 
 
 def execute(program, data, *args):
@@ -40,7 +42,7 @@ def verify():
 
 def verify_sort():
     # Compile the actual standalone Rust comparator without linking the UI.
-    source = (ROOT.parent / "crates/core/src/sort.rs").read_text(encoding="utf-8")
+    source = (BASELINE / "crates/core/src/sort.rs").read_text(encoding="utf-8")
     parts = ["use std::cmp::Ordering;"]
     for name in ("natural_cmp", "char_rank", "trim_zeros"):
         match = re.search(rf"^(?:pub |const )?fn {name}\(.*?^}}", source, re.M | re.S)

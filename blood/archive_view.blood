@@ -1,6 +1,11 @@
 namespace arke
 
 struct ZipView {
+    confirming: bool = false,
+    extracting: bool = false,
+    stopping: bool = false,
+    done: u64 = 0,
+    outcome: str = "",
     path: str = "",
     version: u64 = 0,
     page: ZipPage = ZipPage {},
@@ -17,6 +22,7 @@ fn queue_zip(mut s: Browser, op: ZipOp, move trail: Vec<ZipPlace>, offset: u64, 
     s.generation += 1
     s.loading = op != .Close && op != .Release
     s.bundle.error = ""
+    s.bundle.outcome = ""
     s.bundle.queued = .Some(ZipJob { serial: s.generation, version: s.bundle.version,
         op: op.clone(), path: s.bundle.path.clone(), trail: move trail, member: s.bundle.member,
         offset: offset, hex: hex })
@@ -25,6 +31,15 @@ fn queue_zip(mut s: Browser, op: ZipOp, move trail: Vec<ZipPlace>, offset: u64, 
 fn finish_zip(mut s: Browser, move reply: ZipReply) {
     if reply.serial != s.generation || reply.op == .Close || reply.op == .Release { return }
     s.loading = false
+    if reply.op == .Extract {
+        s.bundle.extracting = false
+        s.bundle.stopping = false
+        s.bundle.outcome = move reply.outcome
+        s.dirty = true
+        s.branches.clear()
+        s.index = .None
+        return
+    }
     if !reply.error.is_empty() {
         s.bundle.error = move reply.error
         if reply.op == .Open { s.bundle.stale = true }
@@ -46,6 +61,23 @@ fn close_zip(mut s: Browser) {
 }
 
 fn archive_action(mut s: Browser, action: Action) {
+    if s.bundle.extracting {
+        if action == .StopExtract { s.bundle.stopping = true }
+        return
+    }
+    if s.bundle.confirming {
+        if action == .Dismiss || action == .Back || action == .Cancel {
+            s.bundle.confirming = false
+            s.generation += 1
+        } else if action is .ConfirmExtract { serial, version } {
+            if serial != s.generation || version != s.bundle.version { return }
+            s.bundle.confirming = false
+            s.bundle.extracting = true
+            s.bundle.done = 0
+            queue_zip(mut s, .Extract, [], 0, false)
+        }
+        return
+    }
     if action == .CloseZip { close_zip(mut s); return }
     if action == .Cancel || !s.preview.path.is_empty() && action == .Back {
         s.preview = Preview {}
@@ -62,6 +94,13 @@ fn archive_action(mut s: Browser, action: Action) {
             .Previous => if offset >= PREVIEW_PAGE { queue_zip(mut s, .Member, [], offset-PREVIEW_PAGE, hex) }
             .ToggleHex => queue_zip(mut s, .Member, [], offset, !hex)
             _ => {}
+        }
+        return
+    }
+    if action is .AskExtract { serial } {
+        if serial == s.generation && s.bundle.version != 0 && s.bundle.page.extractable {
+            s.bundle.confirming = true
+            s.generation += 1
         }
         return
     }
@@ -96,6 +135,24 @@ fn archive_action(mut s: Browser, action: Action) {
 
 fn draw_archive(s: Browser, mut v: ui.View<Action>) {
     let a = s.bundle
+    if a.confirming || a.extracting {
+        v.text("dest", "${a.path}.extracted", ui.StyleId.none())
+        if a.extracting {
+            v.text("progress", "${a.done} of ${a.page.files} files extracted", ui.StyleId.none())
+            if a.stopping { v.text("stopping", "Stopping extraction", ui.StyleId.none()) }
+            else { v.button("stopExtract", "Stop", .StopExtract) }
+        } else {
+            v.text("scope", "Extract all ${a.page.files} files (${a.page.bytes} bytes) from the displayed snapshot?", ui.StyleId.none())
+            v.text("source", "Uses the displayed version even if the ZIP has changed or was deleted.", ui.StyleId.none())
+            v.text("policy", "Files are marked as untrusted. Existing items are never overwritten.", ui.StyleId.none())
+            v.text("partial", "Stopping keeps completed files and folders.", ui.StyleId.none())
+            v.row("confirmZip", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("dismiss", "Cancel", .Dismiss)
+                v.button("confirm", "Extract snapshot", .ConfirmExtract { serial: s.generation, version: a.version })
+            }
+        }
+        return
+    }
     v.row("zipControls", ui.Box { gap: 8.0 }) { mut v =>
         v.button("zipClose", "Close ZIP", .CloseZip)
         if s.loading { v.button("zipCancel", "Cancel", .Cancel) }
@@ -103,11 +160,16 @@ fn draw_archive(s: Browser, mut v: ui.View<Action>) {
             v.button("zipBack", "Back", .Back)
             v.button("zipUp", "Up", .Up)
             v.button("zipRefresh", "Refresh ZIP", .Refresh)
+            if a.page.extractable { v.button("extract", "Extract all", .AskExtract { serial: s.generation }) }
         }
     }
     let location = a.path.clone()
     for part in a.page.trail { location.push("/"); location.push(part.name) }
     v.text("zipPath", location, ui.StyleId.none())
+    if !a.outcome.is_empty() { v.text("result", a.outcome, ui.StyleId.none()) }
+    if !s.loading && a.version != 0 && !a.page.extractable {
+        v.text("readonly", "Browse only. Extraction requires a verified local NTFS folder and readable download zone.", ui.StyleId.none())
+    }
     if !a.error.is_empty() { v.text("zipError", a.error, ui.StyleId.none()) }
     if a.stale { v.text("zipStale", "Snapshot may be outdated. Refresh ZIP to reload.", ui.StyleId.none()) }
     if s.loading || a.page.trail.is_empty() { return }

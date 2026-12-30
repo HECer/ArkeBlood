@@ -40,16 +40,35 @@ function Test-ArchiveViewer([string]$root) {
     if ((Get-FileHash -LiteralPath $path).Hash -ne $original -or
         (Test-Path -LiteralPath (Join-Path $root 'docs'))) { throw 'Archive preview modified the fixture' }
     Invoke-Control Search
-    Set-NameField 'book.zip' 'Search names'
+    Set-NameField 'file: book.zip' 'Search names'
     Invoke-Control 'Search subfolders'
     Wait-Control '1 item'
     Invoke-Control 'Browse ZIP book.zip'
     Wait-Control '2 ZIP items'
+    Wait-Control 'Extract all'
+    Invoke-Control 'Extract all'
+    Wait-Control 'Extract snapshot'
+    Invoke-Control Cancel
+    Wait-Control 'Extract all'
+    $out = "$path.extracted"
+    if (Test-Path -LiteralPath $out) { throw 'Cancel created output' }
     [IO.File]::Delete($path)
     Wait-Control 'Snapshot may be outdated. Refresh ZIP to reload.'
     Invoke-Control 'Refresh ZIP'
     Wait-Control 'Cannot open ZIP. Check format, paths and size limits.'
     Wait-Control 'docs  /'
+    Invoke-Control 'Extract all'
+    Wait-Control $out
+    Invoke-Control 'Extract snapshot'
+    Wait-Control "Extracted 102 files to $out"
+    $saved = Join-Path $out 'docs/資料.txt'
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($saved)) -ne [Convert]::ToBase64String($bytes)) { throw 'Extraction changed member bytes' }
+    if (![IO.File]::ReadAllText("${saved}:Zone.Identifier").Contains('ZoneId=3')) { throw 'Missing download zone' }
+    if (!(Test-Path -LiteralPath "$out/empty" -PathType Container)) { throw 'Missing empty directory' }
+    Invoke-Control 'Extract all'
+    Wait-Control 'Extract snapshot'
+    Invoke-Control 'Extract snapshot'
+    Wait-Control 'Cannot create output folder. Existing items were kept.'
     Invoke-Control Back
     Wait-Control '0 items'
     Invoke-Control 'Close search'

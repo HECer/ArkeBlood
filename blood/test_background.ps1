@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','Bin','Clean','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','RustBaseline','Extract','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -10,7 +10,8 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath +
             '" -Suite ' + $Suite + ' -Log "' + $output + '"'
-        $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments, 1200000)
+        $timeout = if ($Suite -eq 'RustBaseline') { 7200000 } else { 1200000 }
+        $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments, $timeout)
         Get-Content -LiteralPath $output
         if ($code) { throw "Background suite $Suite exited $code" }
     } finally { [IO.File]::Delete($output) }
@@ -31,13 +32,44 @@ try {
         & $program @args *>> $Log
         if ($LASTEXITCODE) { throw "$program exited $LASTEXITCODE" }
     }
+    if ($Suite -eq 'RustBaseline') {
+        # Optional historical comparison only. Never rebuild or replace
+        # an existing reference executable behind the user's back.
+        $binary = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/arke.exe'
+        if (Test-Path -LiteralPath $binary) { throw 'Baseline already exists' }
+        $work = [IO.Directory]::CreateTempSubdirectory('ArkeReference-').FullName
+        try {
+            Invoke-Checked git -C .. archive --format=zip -o "$work/reference.zip" 00edfa5389300ec144a1b2aa86dfda242087c554
+            [IO.Compression.ZipFile]::ExtractToDirectory("$work/reference.zip", "$work/source")
+            Push-Location "$work/source"
+            try {
+                $env:CARGO_TARGET_DIR = "$work/target"
+                $env:CARGO_PROFILE_RELEASE_LTO = 'thin'
+                $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
+                $env:CARGO_BUILD_JOBS = '2'
+                Invoke-Checked rustc -Vv
+                Invoke-Checked cargo build --locked --release -p arke-app --bin arke
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($binary))
+                [IO.File]::Copy("$work/target/release/arke.exe", $binary, $false)
+            } finally { Pop-Location }
+        } finally {
+            $dir = Get-Item -LiteralPath $work
+            if ($dir.FullName -ne $work -or $dir.LinkType -or
+                (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
+                throw "Inspect retained reference build at $work"
+            }
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+        return
+    }
     if ($Suite -eq 'Clean') {
         # Test committed sources with isolated package and compiler caches.
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeClean-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
-            Invoke-Checked git archive --format=zip -o $zip HEAD -- . ':(exclude)*.rs'
+            Invoke-Checked git archive --format=zip -o $zip HEAD -- .
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
+            if (Get-ChildItem -LiteralPath "$work/source" -Recurse -Filter '*.rs') { throw 'Rust source in Blood package' }
             $env:PATH = ($env:PATH -split ';' | Where-Object {
                 $_ -and !(Test-Path -LiteralPath (Join-Path $_ 'cargo.exe')) -and
                 !(Test-Path -LiteralPath (Join-Path $_ 'rustc.exe'))
@@ -69,6 +101,10 @@ try {
     }
     Invoke-Checked blood --frozen check
     if ($Suite -in 'Native','All') { Invoke-Checked blood test }
+    if ($Suite -in 'Extract','All') {
+        Invoke-Checked blood build arke.extract_test.main --release -o extract_test.exe
+        Invoke-Checked python test_extract.py
+    }
     if ($Suite -eq 'SearchBench') {
         Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
         Invoke-Checked python bench_search.py
@@ -84,10 +120,26 @@ try {
         Invoke-Checked python test_listing.py
     }
     if ($Suite -eq 'Comparison') {
-        Invoke-Checked rustc --test ../crates/core/src/wildcard.rs -o tests.exe
-        Invoke-Checked ./tests.exe
-        Invoke-Checked rustc --edition 2024 -O reference.rs -o reference.exe
-        Invoke-Checked python compare.py
+        # The application and normal suites need no Rust checkout. Recover
+        # both the baseline and its tiny differential driver from history.
+        $work = [IO.Directory]::CreateTempSubdirectory('ArkeCompare-').FullName
+        try {
+            Invoke-Checked git -C .. archive --format=zip -o "$work/core.zip" 00edfa5389300ec144a1b2aa86dfda242087c554 -- crates/core/src/wildcard.rs crates/core/src/sort.rs
+            Invoke-Checked git -C .. archive --format=zip -o "$work/driver.zip" 0097fb949dca9da8431ededacaf1dda2b9a4c52d -- blood/reference.rs
+            [IO.Compression.ZipFile]::ExtractToDirectory("$work/core.zip", $work)
+            [IO.Compression.ZipFile]::ExtractToDirectory("$work/driver.zip", $work)
+            Invoke-Checked rustc --test "$work/crates/core/src/wildcard.rs" -o "$work/tests.exe"
+            Invoke-Checked "$work/tests.exe"
+            Invoke-Checked rustc --edition 2024 -O "$work/blood/reference.rs" -o "$work/reference.exe"
+            Invoke-Checked python compare.py $work
+        } finally {
+            $dir = Get-Item -LiteralPath $work
+            if ($dir.FullName -ne $work -or $dir.LinkType -or
+                (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
+                throw "Inspect retained comparison at $work"
+            }
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
     }
     if ($Suite -eq 'Bin') {
         Invoke-Checked blood build --release -o explorer.exe

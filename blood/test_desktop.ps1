@@ -276,16 +276,18 @@ public static class ArkeInput {
     [System.IO.File]::Move($file, (Join-Path $root 'moved.txt'))
     Wait-Control 'moved.txt'
     [System.IO.File]::Delete((Join-Path $root 'moved.txt'))
-    Wait-Control '1 item'
+    # The ZIP test leaves its extracted tree beside the renamed folder.
+    Wait-Control 'book.zip.extracted  /'
+    Wait-Control '2 items'
     [System.IO.File]::WriteAllText($file, '')
     Invoke-Control Refresh
     Wait-Control 'updated.txt'
     [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::Hidden)
     Invoke-Control Refresh
-    Wait-Control '1 item'
+    Wait-Control '2 items'
     Invoke-Control 'Show hidden'
     Wait-Control 'Hide hidden'
-    Wait-Control '2 items'
+    Wait-Control '3 items'
     # Select by name, then force a re-sort before capturing the sources.
     $deep = Join-Path $moved 'nested/資料'
     [void][System.IO.Directory]::CreateDirectory($deep)

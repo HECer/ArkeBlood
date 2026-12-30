@@ -48,6 +48,14 @@ struct Editor {
 
 // Both Win32 calls are thread-safe. Last-error state belongs to this worker thread.
 shareable extern service RenameWin {
+    fn zip_read(@ptr path: [u16], mut data: [u8], mut proof: [u64]) -> i32 = "arke_zip_read"
+    fn zip_parent(@ptr path: [u16], proof: [u64]) -> u64 = "arke_zip_parent"
+    fn zip_create(parent: u64, @ptr name: [u16], directory: i32) -> u64 = "arke_zip_create"
+    fn zip_mark(parent: u64, @ptr name: [u16], file: u64, zone: u64) -> i32 = "arke_zip_mark"
+    fn zip_write(file: u64, data: [u8]) -> i32 = "arke_zip_write"
+    fn zip_close(file: u64, discard: i32) -> i32 = "arke_zip_close"
+    fn zip_directory(file: u64) -> i32 = "arke_zip_directory"
+    fn zip_unique(names: [u16], count: u64) -> i32 = "arke_zip_unique"
     fn move_file(@ptr source: [u16], @ptr target: [u16], flags: u32) -> i32 = "MoveFileExW"
     fn bin_operation(@ptr path: [u16], @ptr leaf: [u16], mut pidl: [u8], restore: i32) -> i32 = "arke_bin_operation"
     fn last_error() -> u32 = "GetLastError"
