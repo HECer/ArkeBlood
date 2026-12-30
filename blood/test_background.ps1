@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -14,6 +14,7 @@ if (!$IsolatedDesktop) {
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
             'Clean' { 3600000 }
+            'WorkspaceBench' { 3600000 }
             'All' { 3000000 }
             default { 1200000 }
         }
@@ -44,6 +45,34 @@ try {
         param([string]$program)
         & $program @args *>> $Log
         if ($LASTEXITCODE) { throw "$program exited $LASTEXITCODE" }
+    }
+    if ($Suite -eq 'WorkspaceBench') {
+        $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
+        try {
+            $zip = Join-Path $work 'source.zip'
+            Invoke-Checked git archive --format=zip -o $zip f5d6fc863c5610c88a6df3915943c7ff28eddbd5 -- .
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
+            Invoke-Checked blood --frozen check
+            Invoke-Checked blood build --release -o "$work/source/current.exe"
+            if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
+                throw 'Workspace builds must use the same locked packages'
+            }
+            $env:BLOOD_OFFLINE = '1'
+            Push-Location "$work/source"
+            try {
+                Invoke-Checked blood --frozen check
+                Invoke-Checked blood build --release -o before.exe
+            } finally { Pop-Location }
+            & "$PSScriptRoot/bench_workspace.ps1" -Work $work -IsolatedDesktop $IsolatedDesktop -Log $Log
+        } finally {
+            $dir = Get-Item -LiteralPath $work
+            if ($dir.FullName -ne $work -or $dir.LinkType -or
+                (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
+                throw "Inspect retained workspace fixture at $work"
+            }
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+        return
     }
     if ($Suite -eq 'RustBaseline') {
         # Optional historical comparison only. Never rebuild or replace

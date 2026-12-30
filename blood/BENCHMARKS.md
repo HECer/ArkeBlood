@@ -204,3 +204,60 @@ sample in any updated Blood run was 0.64 ms. Small-folder startup rose
 100000 startup_bench.exe prepare_sort_ms 24.67 [31.94, 35.02, 23.05, 21.88, 24.3, 25.05]
 100000 startup_bench.exe total_ms 163.94 [200.47, 190.32, 158.75, 155.9, 162.84, 165.03]
 ```
+
+## Window activation and footprint with 20 tabs
+
+Run `./test_background.ps1 -Suite WorkspaceBench` in the Blood directory
+after fetching the locked packages. The runner compares release builds
+from the current sources and the single-pane revision `f5d6fc86` using
+identical package locks and software rendering on a private Windows
+desktop. The measurements below used `b2b4b962` for the current build.
+The session warmed up each variant once, then rotated the launch order
+over six rounds. Each fresh process opened the same 128 empty files in
+20 tabs. The last tab was split only in the split trial.
+
+| Median | Before | Current single | Current split |
+| --- | ---: | ---: | ---: |
+| Launch to first accessible row, ms | 841.76 | 782.60 | 598.535 |
+| Activate tab 20 from tab 19, ms | 2054.27 | 2048.16 | 2054.455 |
+| Peak working set through activation, MiB | 126.53 | 126.595 | 128.245 |
+
+Startup is measured before opening additional tabs or splitting. Its
+variation across identical launches is substantial. Activation includes
+UI Automation invocation and observing the target tab label and first
+row in each visible list. All tabs use the same path. The observation
+does not identify the exact frame that displayed the new listing.
+Times cluster near two seconds even on the earlier release, so the
+experiment cannot isolate small differences in input-to-render latency.
+The medians did not exceed the design's single-pane regression thresholds.
+The split trial added 1.65 MiB to median peak working set compared with
+the new single-pane configuration. The user was working on the machine.
+The Rust comparison above covers startup and browsing. A comparable
+historical Rust tab activation measurement is outstanding.
+
+Raw observations follow. Round zero is warm-up.
+
+```csv
+round,variant,launch_ms,activation_ms,peak_MiB
+0,before,608.13,2051.46,126.47
+0,single,304.47,2062.08,127.05
+0,split,251.78,2078.98,127.82
+1,single,363.53,2045.65,126.49
+1,split,340.74,2061.94,127.75
+1,before,939.43,2054.95,126.82
+2,split,855.27,2056.46,128.28
+2,before,835.42,2049.94,126.49
+2,single,870.15,2045.24,126.46
+3,before,875.17,2060.19,126.27
+3,single,1096.3,2059.91,126.65
+3,split,1219,2052.45,128.26
+4,single,455.39,2043.89,127.55
+4,split,597.33,2047.52,128.64
+4,before,324.19,2053.59,126.57
+5,split,599.74,2047.29,128.23
+5,before,776.94,2058.34,126.36
+5,single,856.95,2059.14,126.54
+6,before,848.1,2039.81,126.81
+6,single,708.25,2050.67,126.8
+6,split,329.2,2068.71,127.96
+```

@@ -1,5 +1,44 @@
 namespace arke
 
+test "cycling twenty tabs never retains an inactive live listing or index" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        for i in 0..20 {
+            if i != 0 { new_tab(mut s, "/library", false) }
+            let reply = read_pending(mut s)
+            finish_read(mut s, move reply)
+            s.pane.draft = "docs"
+            handle(mut s, .SearchTree)
+            let found = read_pending(mut s)
+            finish_read(mut s, move found)
+            assert s.pane.index is .Some(_)
+            open_side(mut s, "/library/docs")
+            exchange_panes(mut s)
+            let second = read_pending(mut s)
+            finish_read(mut s, move second)
+            exchange_panes(mut s)
+            assert s.split && s.other.ready
+        }
+        assert s.tabs.items.len() == 20
+        for i in 0..20 {
+            tab_command(mut s, .Next)
+            assert s.pane.index is .None && s.other.index is .None
+            assert s.pane.entries.is_empty() && s.other.entries.is_empty()
+            assert !s.pane.watch_ready && !s.other.watch_ready
+            assert s.pane.loading && s.other.loading
+            let first = read_pending(mut s)
+            finish_read(mut s, move first)
+            assert s.pane.query.recursive && s.pane.entries.len() == 1
+            exchange_panes(mut s)
+            let second = read_pending(mut s)
+            finish_read(mut s, move second)
+            exchange_panes(mut s)
+            assert s.other.path == "/library/docs" && s.other.ready
+        }
+    }
+}
+
 test "split view owns two independent locations and restores the active side" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?

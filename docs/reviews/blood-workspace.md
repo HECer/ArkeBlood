@@ -57,6 +57,11 @@ requests cancellation and acknowledges the result. It does not force
 an OS write to stall. Native tests cover ZIP and transfer close state,
 stale confirmations, changed destinations and clipboard preservation.
 
-Outstanding verification includes keyboard and pointer traversal, a
-20-tab resource check, split overhead, interruption of real long-running
+The native 20-tab test cycles split views with indexed searches, checking
+that each restored view starts with no live index, ready watch or listing.
+The [paired workspace benchmark](../../blood/BENCHMARKS.md#window-activation-and-footprint-with-20-tabs)
+records activation and memory, including the limits of UI Automation.
+
+Outstanding verification includes keyboard and pointer traversal,
+native watcher handle counts, interruption of real long-running
 writes, disk exhaustion, metadata preservation and power loss.
