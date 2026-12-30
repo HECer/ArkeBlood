@@ -73,7 +73,8 @@ def measure(exe, folder, count, report, mode):
     private_desktop()
     args = [exe, folder]
     if exe == RUST:
-        args += ["--bench", mode, "--bench-out", report]
+        # Never hand the request to an installed Arke on another desktop.
+        args += ["--bench", mode, "--bench-out", report, "--no-resident"]
     elif mode == "list":
         args.append("--list")
     env = dict(os.environ, ARKE_NO_FOLDER_HANDLER="1", ARKE_RENDER_WARP="1",
