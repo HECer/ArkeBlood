@@ -1,0 +1,70 @@
+namespace arke
+
+// Picker order, language names and menu rules follow crates/lang at 00edfa53.
+@derive(Copy, Eq)
+enum Language {
+    Traditional, Simplified, English, Japanese, German, Spanish, Portuguese,
+    Russian, French, Korean, Thai, Vietnamese, Italian, Polish, Ukrainian, Slovak, Czech
+}
+
+struct LanguageInfo { id: Language, code: str, label: str }
+
+fn languages() -> Vec<LanguageInfo> {
+    [
+        LanguageInfo { id: .Traditional, code: "zh-TW", label: "繁體中文" },
+        LanguageInfo { id: .Simplified, code: "zh-CN", label: "简体中文" },
+        LanguageInfo { id: .English, code: "en", label: "English" },
+        LanguageInfo { id: .Japanese, code: "ja", label: "日本語" },
+        LanguageInfo { id: .German, code: "de", label: "Deutsch" },
+        LanguageInfo { id: .Spanish, code: "es", label: "Español" },
+        LanguageInfo { id: .Portuguese, code: "pt-BR", label: "Português (Brasil)" },
+        LanguageInfo { id: .Russian, code: "ru", label: "Русский" },
+        LanguageInfo { id: .French, code: "fr", label: "Français" },
+        LanguageInfo { id: .Korean, code: "ko", label: "한국어" },
+        LanguageInfo { id: .Thai, code: "th", label: "ภาษาไทย" },
+        LanguageInfo { id: .Vietnamese, code: "vi", label: "Tiếng Việt" },
+        LanguageInfo { id: .Italian, code: "it", label: "Italiano" },
+        LanguageInfo { id: .Polish, code: "pl", label: "Polski" },
+        LanguageInfo { id: .Ukrainian, code: "uk", label: "Українська" },
+        LanguageInfo { id: .Slovak, code: "sk", label: "Slovenčina" },
+        LanguageInfo { id: .Czech, code: "cs", label: "Čeština" },
+    ]
+}
+
+fn keys_after_text(id: Language) -> bool {
+    id == .Traditional || id == .Simplified || id == .Japanese || id == .Korean || id == .Thai
+}
+
+fn single_form(id: Language) -> bool { keys_after_text(id) || id == .Vietnamese }
+
+fn language_setting(code: str) -> str { std.text.ascii_lower_str(code).replace("-", "_") }
+
+// Preferences use exact IDs. Only the system and environment accept regional aliases.
+fn stored_language(setting: str) -> Option<Language> {
+    for lang in languages() {
+        if language_setting(lang.code) == setting { return .Some(lang.id) }
+    }
+    .None
+}
+
+fn locale_prefix(tag: str, code: str) -> bool { tag == code || tag.starts_with("$code-") }
+
+fn locale_language(name: str) -> Option<Language> {
+    let tag = std.text.ascii_lower_str(name).replace("_", "-")
+    if tag.contains("hant") { return .Some(.Traditional) }
+    if locale_prefix(tag, "zh-tw") || locale_prefix(tag, "zh-hk") || locale_prefix(tag, "zh-mo") {
+        return .Some(.Traditional)
+    }
+    if locale_prefix(tag, "zh") { return .Some(.Simplified) }
+    if locale_prefix(tag, "pt") { return .Some(.Portuguese) }
+    for lang in languages() {
+        if locale_prefix(tag, lang.code) { return .Some(lang.id) }
+    }
+    .None
+}
+
+fn effective_language(env: Option<str>, saved: Option<Language>, system: str) -> Language {
+    if env is .Some(name) { return locale_language(name) ?? Language.English }
+    if saved is .Some(id) { return id }
+    locale_language(system) ?? Language.English
+}

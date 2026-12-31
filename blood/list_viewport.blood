@@ -1,0 +1,31 @@
+namespace arke
+
+const LIST_ROW_HEIGHT: f32 = 40.0
+
+fn list_window(p: Pane, end: u64) -> ui.ListAt {
+    ui.ListAt { first: p.first, end: end, count: p.entries.len(),
+        anchor: p.first, top: 0.0 - p.scroll_y, sticky: .None }
+}
+
+fn wheel_list(mut p: Pane, dy: f32, height: f32) {
+    if height <= 0.0 || p.first >= p.entries.len() { return }
+    let left = p.entries.len() - p.first
+    let rows = if left > PAGE_SIZE { PAGE_SIZE } else { left }
+    let extent = rows.to_f32() * LIST_ROW_HEIGHT - height
+    let y = p.scroll_y + dy
+    p.scroll_y = if y <= 0.0 || extent <= 0.0 { 0.0 } else if y > extent { extent } else { y }
+}
+
+fn reveal_cursor(mut p: Pane) {
+    let cursor = p.selection.cursor
+    if cursor.name.is_empty() || cursor.index < p.first || cursor.index - p.first >= PAGE_SIZE { return }
+    let row = (cursor.index - p.first).to_f32() * LIST_ROW_HEIGHT
+    if p.viewport <= 0.0 {
+        p.scroll_y = row
+        return
+    }
+    let bottom = row + LIST_ROW_HEIGHT
+    if row < p.scroll_y { p.scroll_y = row }
+    else if bottom > p.scroll_y + p.viewport { p.scroll_y = bottom - p.viewport }
+    wheel_list(mut p, 0.0, p.viewport)
+}

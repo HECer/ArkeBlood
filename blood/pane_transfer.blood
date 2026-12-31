@@ -53,9 +53,7 @@ fn ask_other(mut s: Browser, moving: bool, revision: u64, target: u64) {
         from_revision: revision, to_revision: target,
         source_folder: s.pane.stamp.clone(), target_folder: s.other.stamp.clone(),
     }
-    for item in s.pane.entries {
-        if s.transfer.selected.contains(item.name) { plan.names.push(item.name.clone()) }
-    }
+    plan.names = local_targets(s.pane)
     if plan.names.is_empty() { return }
     queue_plan(mut s.transfer, move plan, .Inspect, false)
 }
@@ -110,7 +108,7 @@ fn perform_plan(plan: PanePlan, keep: bool, mut r: TransferReport, stop: std.syn
             if code == 2 && keep { number += 1; continue }
             if code == 1 {
                 r.copied += 1
-                let _ = r.arrivals.insert(target.clone())
+                mark_name(mut r.arrivals, target, proof.words[9] == 1)
                 if plan.moving {
                     let id = std.sys.FileId { dev: proof.words[6], low: proof.words[7], high: proof.words[8] }
                     r.inverse.push(MoveRecord { source: dst.clone(), target: src.clone(),
@@ -141,10 +139,10 @@ fn pane_terminal(mut s: Browser, move r: TransferReport, move plan: PanePlan) {
         s.transfer.redo.clear()
         s.transfer.undo.push(MoveGroup { records: move r.inverse })
     }
-    if s.pane.id == plan.to_id && s.pane.revision == plan.to_revision && !r.arrivals.is_empty() {
-        s.transfer.selected = move r.arrivals
-    } else if s.split && s.other.id == plan.to_id && s.other.revision == plan.to_revision && !r.arrivals.is_empty() {
-        s.other.selected = move r.arrivals
+    if s.pane.id == plan.to_id && s.pane.revision == plan.to_revision && !r.arrivals.names.is_empty() {
+        s.pane.selection = move r.arrivals
+    } else if s.split && s.other.id == plan.to_id && s.other.revision == plan.to_revision && !r.arrivals.names.is_empty() {
+        s.other.selection = move r.arrivals
     }
     if s.pane.path == plan.source || s.pane.path == plan.destination { s.pane.dirty = true }
     if s.split && (s.other.path == plan.source || s.other.path == plan.destination) { s.other.dirty = true }

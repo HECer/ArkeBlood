@@ -430,7 +430,11 @@ test "filter fallback and recursive navigation keep nested hits read only" {
         assert s.pane.entries.len() == 1 && s.pane.entries[0].name == child_path("docs", "report.txt")
         handle(mut s, .SelectAll)
         handle(mut s, .Rename)
-        assert s.transfer.selected.is_empty() && !s.editor.open
+        assert s.pane.selection.names.contains(child_path("docs", "report.txt")) && !s.editor.open
+        handle(mut s, .Copy)
+        handle(mut s, .Cut)
+        handle(mut s, .AskRecycle)
+        assert s.transfer.names.is_empty() && !s.transfer.busy && !s.transfer.confirming
         handle(mut s, .Choose { index: 0 })
         settle_search(mut s)
         assert !s.pane.search_open && s.pane.path.ends_with("docs")

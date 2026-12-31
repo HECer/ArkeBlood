@@ -1,0 +1,48 @@
+namespace arke
+
+struct PageMotion {
+    target: RowMark,
+    mode: PickMode,
+}
+
+fn move_cursor(mut s: Browser, key: ui.KeyIn, mode: PickMode, visible: u64) {
+    let count = s.pane.entries.len()
+    if !s.pane.ready || count == 0 { return }
+    let from = s.pane.selection.cursor.clone()
+    if s.pane.motion is .Some(pending) { from = pending.target.clone() }
+    else if s.pane.loading && !s.pane.refreshing { return }
+
+    let forward = key == .Down || key == .PageDown || key == .Home
+    let at = if forward { 0 } else { count - 1 }
+    let steps: u64 = 1
+    if !from.name.is_empty() && key != .Home && key != .End {
+        at = from.index
+        if at >= count || !same_row(from, s.pane.entries[at]) { return }
+        if (key == .PageUp || key == .PageDown) && visible > 0 { steps = visible }
+        if forward && at + 1 < count { at += 1 }
+        else if !forward && at > 0 { at -= 1 }
+    }
+    let dest = from.clone()
+    while at < count {
+        if selectable(s.pane.entries[at]) {
+            dest = row_mark(s.pane.entries[at], at)
+            steps -= 1
+            if steps == 0 { break }
+        }
+        if forward { at += 1 } else if at > 0 { at -= 1 } else { break }
+    }
+    if dest.name.is_empty() { return }
+    let first = dest.index / PAGE_SIZE * PAGE_SIZE
+    if first == s.pane.first {
+        if s.pane.motion is .Some(_) { handle(mut s, .Cancel) }
+        pick_row(mut s.pane.selection, s.pane.entries, dest.index, mode)
+        reveal_cursor(mut s.pane)
+        return
+    }
+    if s.pane.motion is .Some(old) && old.target.index / PAGE_SIZE == first / PAGE_SIZE {
+        s.pane.motion = .Some(PageMotion { target: move dest, mode: mode })
+        return
+    }
+    change_page(mut s, first, .ListPage { pane: s.pane.id, revision: s.pane.revision, forward: first > s.pane.first })
+    s.pane.motion = .Some(PageMotion { target: move dest, mode: mode })
+}

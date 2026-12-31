@@ -21,13 +21,13 @@ test "selection follows names across refreshes and clears on navigation" {
         let update = read_pending(mut s)
         finish_read(mut s, move update)
         handle(mut s, .Toggle { index: 1, revision: revision })
-        assert s.transfer.selected.len() == 1
-        assert s.transfer.selected.contains("b")
+        assert s.pane.selection.names.len() == 1
+        assert s.pane.selection.names.contains("b")
         handle(mut s, .Copy)
         handle(mut s, .Choose { index: 0 })
         let child = read_pending(mut s)
         finish_read(mut s, move child)
-        assert s.transfer.selected.len() == 0
+        assert s.pane.selection.names.len() == 0
         assert s.transfer.names.len() == 1
         assert s.transfer.names[0] == "b"
         assert s.transfer.source == "/library"

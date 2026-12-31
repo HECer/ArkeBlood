@@ -1,0 +1,95 @@
+namespace arke
+
+fn motion_key(key: ui.KeyIn) -> bool {
+    key == .Up || key == .Down || key == .Home || key == .End || key == .PageUp || key == .PageDown
+}
+
+fn list_keys(mut v: ui.View<Action>, p: Pane) {
+    let id = p.id
+    let rev = p.revision
+    v.on_input_masked(ui.InputMask.keys().with(.Down).with(.Wheel).with(.Focus), |move event| {
+        if event.kind is .Wheel { .. } || event.kind == .Focus {
+            return .Send(.ListInput { pane: id, revision: rev, event: move event })
+        }
+        if event.kind is .Down { button: .Left, .. } {
+            return .Send(.ListInput { pane: id, revision: rev, event: move event })
+        }
+        if event.kind is .Key { key, repeat } {
+            if event.mods.cmd && (key == .PageUp || key == .PageDown) { return .Pass }
+            if event.mods.opt && !(key == .Space && event.mods.cmd) { return .Pass }
+            if motion_key(key) || key == .Escape || key == .Enter || key == .Space ||
+                (event.mods.cmd && key is .Char { ch: 97 }) {
+                if repeat && !motion_key(key) { return .Take }
+                return .Send(.ListInput { pane: id, revision: rev, event: move event })
+            }
+        }
+        .Pass
+    })
+}
+
+fn list_input(mut s: Browser, id: u64, revision: u64, event: ui.InputEvent) {
+    if event.kind is .Wheel { dy, .. } {
+        if s.pane.motion is .Some(_) { return }
+        if s.pane.id == id && s.pane.revision == revision { wheel_list(mut s.pane, dy, event.rect.h) }
+        else if s.split && s.other.id == id && s.other.revision == revision { wheel_list(mut s.other, dy, event.rect.h) }
+        return
+    }
+    if id != s.pane.id {
+        if !s.split || id != s.other.id || revision != s.other.revision || s.pane.motion is .Some(_) { return }
+        focus_side(mut s, id)
+    }
+    if revision != s.pane.revision { return }
+    s.pane.viewport = event.rect.h
+    if event.kind is .Down { .. } {
+        handle(mut s, .Clear)
+        return
+    }
+    if event.kind is .Key { key, .. } {
+        if key == .Escape {
+            if s.pane.loading && !s.pane.refreshing { handle(mut s, .Cancel) }
+            else if s.pane.editing_path { handle(mut s, .EscapePath) }
+            else if s.pane.search_open { handle(mut s, .EndSearch) }
+            else { handle(mut s, .Clear) }
+            return
+        }
+        if motion_key(key) {
+            let mode = if event.mods.shift { PickMode.Range } else if event.mods.cmd { PickMode.Cursor } else { PickMode.Only }
+            let rows = if event.rect.h > LIST_ROW_HEIGHT { (event.rect.h / LIST_ROW_HEIGHT).to_u64() } else { 1 }
+            move_cursor(mut s, key, mode, rows)
+            return
+        }
+        if !s.pane.ready || (s.pane.loading && !s.pane.refreshing) { return }
+        if event.mods.cmd {
+            if key == .Enter { handle(mut s, .PickFolders) }
+            else if key == .Space {
+                if s.pane.selection.cursor.name.is_empty() { move_cursor(mut s, .Home, .Toggle, 1) }
+                else { pick_row(mut s.pane.selection, s.pane.entries, s.pane.selection.cursor.index, .Toggle) }
+            } else if key is .Char { ch: 97 } { handle(mut s, .SelectAll) }
+            return
+        }
+        let at = s.pane.selection.cursor.index
+        if s.pane.selection.cursor.name.is_empty() {
+            if key != .Space { return }
+            at = s.pane.entries.len()
+            for i in 0..s.pane.entries.len() {
+                if s.pane.entries[i].kind == .File && marked(s.pane.selection, s.pane.entries[i]) { at = i; break }
+            }
+        } else if at >= s.pane.entries.len() || !same_row(s.pane.selection.cursor, s.pane.entries[at]) { return }
+        if at >= s.pane.entries.len() { return }
+        if key == .Enter && event.mods.shift && s.pane.query.recursive {
+            handle(mut s, .Reveal { index: at, revision: revision })
+        } else if key == .Enter && (s.pane.query.recursive || s.pane.entries[at].kind == .Dir) {
+            handle(mut s, .OpenRow { index: at, revision: revision })
+        } else if !s.transfer.busy && s.pane.entries[at].kind == .File {
+            let path = child_path(s.pane.path, s.pane.entries[at].name)
+            queue_preview(mut s, path, 0, false)
+        }
+    }
+}
+
+fn list_id(s: Browser) -> ui.Id {
+    let root = ui.Id.root().child("root")
+    if !s.split { return root.child("list") }
+    let side = if s.pane.right { "right" } else { "left" }
+    root.child("panes").child(side).child("list")
+}

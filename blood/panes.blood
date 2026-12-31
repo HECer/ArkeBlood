@@ -3,30 +3,30 @@ namespace arke
 // Window-wide counters avoid reusing a revision or a cancellation token
 // when a pane is swapped, closed, restored, or assigned to another worker.
 fn advance_read(mut s: Browser) {
+    s.pane.motion = .None
     s.sequence += 1
     s.pane.generation = s.sequence
 }
 
 fn advance_view(mut s: Browser) {
+    if s.press is .Some(press) && press.pane == s.pane.id { s.press = .None }
     s.view_sequence += 1
     s.pane.revision = s.view_sequence
 }
 
 fn exchange_panes(mut s: Browser) {
-    std.mem.swap(mut s.pane.selected, mut s.transfer.selected)
     std.mem.swap(mut s.pane, mut s.other)
-    std.mem.swap(mut s.pane.selected, mut s.transfer.selected)
     let i = s.tabs.active
     let location = s.tabs.items[i].location
     s.tabs.items[i].location = s.other_location
     s.other_location = location
 }
 
-fn save_pane(p: Pane, selected: Set<str>) -> SavedPane {
+fn save_pane(p: Pane) -> SavedPane {
     SavedPane {
         path: p.path.clone(), query: p.query.clone(), first: p.first,
         draft: p.draft.clone(), search_open: p.search_open, options: p.options,
-        history: p.history.clone(), forward: p.forward.clone(), selected: selected.clone(),
+        history: p.history.clone(), forward: p.forward.clone(), selection: p.selection.clone(),
         id: p.id, right: p.right,
     }
 }
@@ -37,7 +37,7 @@ fn live_pane(mut s: Browser, move saved: SavedPane) -> Pane {
         id: saved.id, right: saved.right, path: move saved.path, query: move saved.query,
         first: saved.first, draft: move saved.draft, search_open: saved.search_open,
         options: saved.options, history: move saved.history, forward: move saved.forward,
-        selected: move saved.selected,
+        selection: move saved.selection,
     }
 }
 

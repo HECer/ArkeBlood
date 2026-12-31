@@ -18,7 +18,7 @@ function Test-MoveHistory([string]$base) {
     Invoke-Control 'Select Move source'
     Wait-Control 'Cut (2)'
     Invoke-Control 'Cut (2)'
-    Invoke-Control 'Move target  /'
+    Invoke-Control 'Open Move target'
     Wait-Control $target
     Wait-Control 'Move here (2)'
     Invoke-Control 'Move here (2)'

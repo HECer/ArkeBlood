@@ -1,24 +1,87 @@
 namespace arke
 
-fn folder_pointer(button: ui.Button, clicks: u32, mods: ui.Mods, id: u64,
-                  revision: u64, index: u64) -> ui.Reply<Action> {
-    if button == .Middle {
-        return .Send(.FolderTab { id: id, revision: revision, index: index, background: true })
-    }
-    if button == .Left && mods.cmd && !mods.shift && !mods.opt {
-        if clicks == 2 { return .Send(.FolderTab { id: id, revision: revision, index: index, background: false }) }
-        return .Take
-    }
-    .Pass
+struct RowPress {
+    pane: u64,
+    revision: u64,
+    index: u64,
+    x: f32, y: f32,
+    ctrl: bool,
+    cursor: RowMark = RowMark {},
+    anchor: RowMark = RowMark {},
 }
 
-fn folder_input(mut v: ui.View<Action>, id: u64, revision: u64, index: u64) {
-    v.on_input_masked(ui.InputMask.of(.Down), |move event| {
-        if event.kind is .Down { button, clicks } {
-            return folder_pointer(button, clicks, event.mods, id, revision, index)
-        }
-        .Pass
+fn row_name(mut v: ui.View<Action>, p: Pane, index: u64, label: str, press: Option<RowPress>) {
+    let pane = p.id
+    let revision = p.revision
+    let tracking = press is .Some(prior) && prior.pane == pane && prior.index == index && prior.revision == revision
+    if !p.selection.cursor.name.is_empty() && p.selection.cursor.index == index {
+        v.text_box("cursor", "›", .Fixed { pt: 12.0 }, .Hug, ui.StyleId.none())
+        v.describe_label("Cursor at row ${index+1} of ${p.entries.len()}")
+    } else { v.spacer("cursor", .Fixed { pt: 12.0 }, .Hug) }
+    v.text("name", label, ui.StyleId.none())
+    if !selectable(p.entries[index]) { return }
+    v.on_input_masked(ui.InputMask.pointer().with(.Blur), |move event| {
+        if event.kind is .Down { button, .. } && button != .Left && button != .Middle { return .Pass }
+        if (event.kind == .Move || event.kind == .Leave) && !tracking { return .Pass }
+        .Send(.RowInput { pane: pane, revision: revision, index: index, event: move event })
     })
+}
+
+fn row_input(mut s: Browser, pane: u64, revision: u64, index: u64, event: ui.InputEvent) {
+    let down = event.kind is .Down { .. }
+    if pane != s.pane.id {
+        if !down || !s.split || pane != s.other.id || !current_row(s.other, revision, index) { return }
+        focus_side(mut s, pane)
+    }
+    if !current_row(s.pane, revision, index) || !selectable(s.pane.entries[index]) { return }
+    let folder = s.pane.entries[index].kind == .Dir
+    if !(event.kind is .Down { .. }) && s.press is .Some(active) &&
+        (active.index != index || active.pane != pane || active.revision != revision) { return }
+    let previous = s.press.take()
+    if event.kind == .Move && previous is .Some(prior) &&
+        event.x <= prior.x + 4.0 && event.x >= prior.x - 4.0 && event.y <= prior.y + 4.0 && event.y >= prior.y - 4.0 {
+        s.press = .Some(prior.clone())
+        return
+    }
+    if event.kind is .Down { button, clicks } {
+        if button == .Middle {
+            if folder { open_row_tab(mut s, pane, revision, index, true) }
+            return
+        }
+        if button != .Left || event.mods.opt { return }
+        if event.mods.shift {
+            pick_row(mut s.pane.selection, s.pane.entries, index, .Range)
+        } else if event.mods.cmd {
+            if folder && clicks == 2 && previous is .Some(prior) && prior.ctrl &&
+                prior.pane == pane && prior.revision == revision && prior.index == index {
+                pick_row(mut s.pane.selection, s.pane.entries, index, .Toggle)
+                s.pane.selection.cursor = prior.cursor.clone()
+                s.pane.selection.anchor = prior.anchor.clone()
+                open_row_tab(mut s, pane, revision, index, false)
+                return
+            }
+            if folder {
+                s.press = .Some(RowPress { pane: pane, revision: revision, index: index, ctrl: true,
+                    x: event.x, y: event.y, cursor: s.pane.selection.cursor.clone(), anchor: s.pane.selection.anchor.clone() })
+            }
+            pick_row(mut s.pane.selection, s.pane.entries, index, .Toggle)
+        } else if clicks == 2 {
+            if folder || s.pane.query.recursive { handle(mut s, .OpenRow { index: index, revision: revision }) }
+            else { handle(mut s, .Peek { index: index, revision: revision }) }
+        } else if s.pane.selection.names.len() > 1 && marked(s.pane.selection, s.pane.entries[index]) {
+            s.press = .Some(RowPress { pane: pane, revision: revision, index: index, ctrl: false, x: event.x, y: event.y })
+        } else {
+            pick_row(mut s.pane.selection, s.pane.entries, index, .Only)
+        }
+    } else if event.kind is .Up { button: .Left } && previous is .Some(prior) &&
+        prior.pane == pane && prior.revision == revision && prior.index == index &&
+        event.x >= 0.0 && event.y >= 0.0 && event.x < event.rect.w && event.y < event.rect.h &&
+        event.x <= prior.x + 4.0 && event.x >= prior.x - 4.0 && event.y <= prior.y + 4.0 && event.y >= prior.y - 4.0 {
+        if prior.ctrl { s.press = .Some(prior.clone()) }
+        else if !event.mods.cmd && !event.mods.shift && !event.mods.opt {
+            pick_row(mut s.pane.selection, s.pane.entries, index, .Only)
+        }
+    }
 }
 
 // A pane keeps the full listing between pages. Only the displayed slice

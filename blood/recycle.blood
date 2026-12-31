@@ -111,9 +111,7 @@ fn queue_bin(mut s: Browser, op: Operation) {
         s.transfer.confirm_names = []
         s.transfer.identities = []
     } else {
-        for entry in s.pane.entries {
-            if s.transfer.selected.contains(entry.name) { job.names.push(entry.name.clone()) }
-        }
+        job.names = local_targets(s.pane)
         if job.names.is_empty() { return }
         s.transfer.confirm_names = job.names.clone()
     }

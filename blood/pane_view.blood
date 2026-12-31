@@ -39,22 +39,26 @@ fn draw_side(s: Browser, p: Pane, width: ui.Sizing, mut v: ui.View<Action>) {
         }
         let count = p.entries.len()
         let end = if count < p.first + PAGE_SIZE { count } else { p.first + PAGE_SIZE }
-        v.scroll("items${p.first}${p.path}", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
+        v.list("list", ui.Box { h: .Fill }, list_window(p, end)) { mut v =>
             for i in p.first..end {
                 let item = p.entries[i]
-                let selected = if active { s.transfer.selected.contains(item.name) } else { p.selected.contains(item.name) }
-                v.row("entry$i", ui.Box { gap: 6.0 }) { mut v =>
-                    if !p.query.recursive && (item.kind == .Dir || item.kind == .File) {
+                let selected = marked(p.selection, item)
+                v.row("entry$i", ui.Box { h: .Fixed { pt: LIST_ROW_HEIGHT }, gap: 6.0 }) { mut v =>
+                    if selectable(item) {
                         let pick = if selected { "Deselect" } else { "Select" }
                         let toggle = if active { Action.Toggle { index: i, revision: p.revision } }
                             else { Action.SideRow { id: p.id, index: i, revision: p.revision, select: true } }
-                        v.button("pick$i", "$pick $side ${item.name}", move toggle)
+                        v.button_box("pick$i", pick, .Fixed { pt: 94.0 }, .Hug, ui.StyleId.none(), move toggle)
+                        v.describe_label("$pick $side ${item.name}")
                     }
                     let open = if active { Action.OpenRow { index: i, revision: p.revision } }
                         else { Action.SideRow { id: p.id, index: i, revision: p.revision, select: false } }
                     let title = if item.kind == .Dir { "$side ${item.name}  /" } else { "$side ${item.name}" }
-                    v.button("item$i", title, move open)
-                    if item.kind == .Dir { folder_input(mut v, p.id, p.revision, i) }
+                    row_name(mut v, p, i, title, s.press)
+                    if selectable(item) && (p.query.recursive || item.kind == .Dir) {
+                        v.button("open$i", "Open", move open)
+                        v.describe_label("Open $side ${item.name}")
+                    }
                     if active && item.kind == .Dir {
                         v.button("other$i", "Other pane", .OtherFolder { index: i, revision: p.revision })
                     }
@@ -65,6 +69,7 @@ fn draw_side(s: Browser, p: Pane, width: ui.Sizing, mut v: ui.View<Action>) {
                 }
             }
         }
+        list_keys(mut v, p)
         if !active { v.text("info", "$count items  ${p.status}", ui.StyleId.none()) }
     }
 }

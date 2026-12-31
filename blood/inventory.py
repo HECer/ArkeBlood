@@ -11,6 +11,16 @@ MARKER = r"^[[:space:]]*#\[([[:alnum:]_]+::)*test(\]|\()"
 FUNCTION = r"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+"
 # Links identify shared assertions. No case is automatically certified as ported.
 LINKS = {
+    "crates/lang/src/lib.rs": {
+        "codes_and_names_are_unique_and_english_is_there":
+            "language identifiers and native labels are unique and round trip",
+        "a_language_is_found_by_its_code_and_its_setting":
+            "language identifiers and native labels are unique and round trip",
+        "only_the_scripts_without_letters_to_underline_write_keys_after_the_text":
+            "language identifiers and native labels are unique and round trip",
+        "system_locales_map_to_languages":
+            "locale scripts precede regions and unrecognized prefixes are rejected",
+    },
     "crates/core/src/sort.rs": {
         "natural_order": "Explorer fallback order",
         "symbols_go_before_digits": "Explorer fallback order",
@@ -35,6 +45,11 @@ LINKS = {
         "ctrl_t_opens_typed_paths_recent_folders_and_splits":
             "empty chooser opens the current directory and split choice activates its target",
         "reopen_duplicate_and_close_other_tabs": "tab groups preserve pinned order, reopen position and never reuse ids",
+    },
+    "crates/app/src/tests/list_parity.rs": {
+        "a_folder_selects_like_every_list": "local list clicks and keys reverse ranges from a fixed anchor",
+        "search_results_select_like_every_list":
+            "search list clicks and keys reverse ranges without enabling local commands",
     },
     "crates/app/src/tests/page_filter.rs": {
         "search_results_name_the_search_in_the_tab_and_path_bar":

@@ -2,6 +2,8 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    FocusList, ListInput { pane: u64, revision: u64, event: ui.InputEvent },
+    RowInput { pane: u64, revision: u64, index: u64, event: ui.InputEvent },
     ListPage { pane: u64, revision: u64, forward: bool },
     ShowHistory { forward: bool }, HideHistory,
     Jump { pane: u64, tab: u64, visit: u64, forward: bool },
@@ -15,15 +17,18 @@ enum Action {
     Tab { cmd: TabCommand },
     Forward, EditPath, PathInput { text: str }, Visit, EscapePath, Recover,
     OpenRow { index: u64, revision: u64 },
+    Reveal { index: u64, revision: u64 },
     AskExtract { serial: u64 }, ConfirmExtract { serial: u64, version: u64 }, StopExtract,
     BrowseZip { index: u64, revision: u64 }, ZipChoose { index: u64, serial: u64 }, CloseZip,
     Peek { index: u64, revision: u64 }, LoadPreview { offset: u64, hex: bool }, ToggleHex,
     Find, QueryInput { text: str }, Filter, SearchTree, EndSearch,
     AskRecycle, ConfirmRecycle, RestoreBin, NewFolder, Rename, Draft { text: str }, Dismiss, SaveName,
-    Toggle { index: u64, revision: u64 }, SelectAll, Clear, Copy, Cut, UndoMove { revision: u64 }, RedoMove { revision: u64 }, Paste { keep_both: bool }, StopTransfer,
+    Toggle { index: u64, revision: u64 }, SelectAll, Invert, Clear, Copy, Cut, UndoMove { revision: u64 }, RedoMove { revision: u64 }, Paste { keep_both: bool }, StopTransfer,
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    initial_focus: bool = true,
+    press: Option<RowPress> = .None,
     history_menu: Option<bool> = .None,
     tabs: Tabs = Tabs {},
     tab_menu: bool = false,
@@ -49,11 +54,14 @@ struct Browser {
 }
 
 struct Pane {
+    viewport: f32 = 0.0,
+    scroll_y: f32 = 0.0,
+    motion: Option<PageMotion> = .None,
     excess: u64 = 0,
     stamp: Vec<u64> = [],
     id: u64 = 0,
     right: bool = false,
-    selected: Set<str> = Set.new<str>(),
+    selection: Selection = Selection {},
     branches: Vec<str> = [],
     index: Option<SearchIndex> = .None,
     watch_ready: bool = false,
@@ -81,7 +89,9 @@ struct Pane {
 }
 
 struct ReadRequest {
-    reveal_folder: str = "",
+    reveal: str = "",
+    reveal_kind: std.sys.FileKind = .Dir,
+    reveal_missing: bool = false,
     pane_id: u64 = 0,
     right: bool = false,
     branches: Vec<str> = [],
@@ -206,12 +216,12 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
     }
     let details = Vec.new<str>()
     if entries is .Some(items) {
-        if !request.reveal_folder.is_empty() {
-            let folder = std.mem.replace(mut request.reveal_folder, "")
+        if !request.reveal.is_empty() {
+            request.reveal_missing = true
             for i in 0..items.len() {
-                if items[i].kind == .Dir && items[i].name == folder {
+                if items[i].kind == request.reveal_kind && items[i].name == request.reveal {
                     request.first = (i / PAGE_SIZE) * PAGE_SIZE
-                    request.reveal_folder = folder.clone()
+                    request.reveal_missing = false
                     break
                 }
             }
@@ -236,9 +246,19 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         return
     }
     if result.request.action is .ListPage { pane, revision, .. } {
+        let pending = s.pane.motion.take()
         if pane != s.pane.id || revision != s.pane.revision { return }
+        if result.details.len() != result.request.names.len() { s.pane.status = "Page unavailable"; return }
+        if move pending is .Some(motion) {
+            let i = motion.target.index
+            if i >= s.pane.entries.len() || i / PAGE_SIZE * PAGE_SIZE != result.request.first ||
+                !same_row(motion.target, s.pane.entries[i]) { s.pane.status = "Listing changed"; return }
+            pick_row(mut s.pane.selection, s.pane.entries, i, motion.mode)
+        }
         advance_view(mut s)
         s.pane.first = result.request.first
+        s.pane.scroll_y = 0.0
+        if s.pane.selection.cursor.index / PAGE_SIZE * PAGE_SIZE == s.pane.first { reveal_cursor(mut s.pane) }
         s.pane.details = move result.details
         s.pane.status = ""
         return
@@ -270,6 +290,8 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         }
         s.pane.index = move result.request.index
         s.pane.stamp = move result.stamp
+        let reset_selection = s.pane.path != result.request.path || s.pane.query.recursive != result.request.query.recursive ||
+            (s.pane.query.recursive && s.pane.query.text != result.request.query.text)
         s.pane.query = move result.request.query
         s.pane.notice = move result.notice
         match result.request.action {
@@ -280,10 +302,13 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
             }
             _ => {}
         }
-        reconcile_selection(mut s.transfer, entries, result.request.path != s.pane.path || s.pane.query.recursive)
-        if !result.request.reveal_folder.is_empty() {
-            let _ = s.transfer.selected.insert(result.request.reveal_folder.clone())
-        }
+        if !result.request.reveal.is_empty() {
+            s.pane.selection = Selection { arrivals: true }
+            if !result.request.reveal_missing {
+                mark_name(mut s.pane.selection, result.request.reveal, result.request.reveal_kind == .Dir)
+            }
+            reconcile_selection(mut s.pane.selection, entries, false)
+        } else { reconcile_selection(mut s.pane.selection, entries, reset_selection) }
         advance_view(mut s)
         s.pane.ready = true
         s.pane.path = result.request.path.clone()
@@ -291,8 +316,12 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.pane.entries = move entries
         s.pane.options = result.request.options
         s.pane.first = page_start(result.request.first, s.pane.entries.len())
+        if result.request.action != .Changed { s.pane.scroll_y = 0.0 }
+        wheel_list(mut s.pane, 0.0, s.pane.viewport)
+        if !result.request.reveal.is_empty() { reveal_cursor(mut s.pane) }
         s.pane.details = move result.details
         if result.request.action != .Changed && result.request.action != .Recover { s.pane.status = "" }
+        if result.request.reveal_missing { s.pane.status = "Item no longer matches the listing" }
         if s.pane.excess > 0 {
             s.pane.status = "Opened eight tabs. Skipped ${s.pane.excess} folders"
             s.pane.excess = 0
@@ -323,7 +352,17 @@ fn change_page(mut s: Browser, first: u64, action: Action) {
 }
 
 fn handle(mut s: Browser, action: Action) {
+    if action is .ListInput { event, .. } && event.kind == .Focus {
+        if action is .ListInput { pane, revision, .. } && pane == s.pane.id && revision == s.pane.revision {
+            s.pane.viewport = event.rect.h
+        }
+        return
+    }
+    if action != .Poll && !(action is .RowInput { .. }) { s.press = .None }
     if s.closing || action == .CloseRequest { close_action(mut s, action); return }
+    if action == .FocusList { s.initial_focus = false; return }
+    if s.pane.motion is .Some(_) && action != .Cancel && action != .StopTransfer && action != .Poll &&
+        !(action is .ListInput { .. }) { return }
     if s.transfer.busy && s.transfer.operation == .Inspect {
         if action == .StopTransfer { s.transfer.stopping = true }
         return
@@ -430,6 +469,14 @@ fn handle(mut s: Browser, action: Action) {
         s.divider = if percent < 25 { 25 } else if percent > 75 { 75 } else { percent }
         return
     }
+    if action is .ListInput { pane, revision, event } {
+        list_input(mut s, pane, revision, event)
+        return
+    }
+    if action is .RowInput { pane, revision, index, event } {
+        row_input(mut s, pane, revision, index, event)
+        return
+    }
     if action is .SideRow { id, index, revision, select } {
         if !s.split || s.other.id != id || !current_row(s.other, revision, index) { return }
         focus_side(mut s, id)
@@ -444,12 +491,28 @@ fn handle(mut s: Browser, action: Action) {
         }
         return
     }
-    if action == .PickFolders && s.pane.ready && !s.pane.loading { open_selected(mut s); return }
+    if action == .PickFolders && !s.pane.query.recursive && s.pane.ready && !s.pane.loading { open_selected(mut s); return }
     if !s.pane.ready && s.tabs.serial > 1 {
         match action {
             .Cancel | .Refresh | .EditPath | .EscapePath | .PathInput { .. } | .Visit | .StopTransfer | .Poll | .Up => {}
             _ => return
         }
+    }
+    if action is .Reveal { index, revision } {
+        if !s.pane.query.recursive || !current_row(s.pane, revision, index) || s.transfer.busy { return }
+        let item = s.pane.entries[index]
+        if !selectable(item) { return }
+        let kind = item.kind
+        let leaf = std.path.file_name_in(std.path.host_flavor(), item.name) ?? return
+        let target = child_path(s.pane.path, item.name)
+        let parent = std.path.parent_in(std.path.host_flavor(), target) ?? return
+        navigate(mut s, parent, .Choose { index: index })
+        if s.pane.queued.take() is .Some(request) {
+            request.reveal = move leaf
+            request.reveal_kind = kind
+            s.pane.queued = .Some(move request)
+        }
+        return
     }
     if action is .OpenRow { index, revision } {
         if current_row(s.pane, revision, index) {
@@ -500,12 +563,13 @@ fn handle(mut s: Browser, action: Action) {
     if s.pane.query.recursive {
         match action {
             .Poll | .Changed | .Cancel | .Up | .Back | .Forward | .Refresh | .Hidden | .ListPage { .. } |
-            .Choose { .. } | .QueryInput { .. } | .Filter | .SearchTree | .EndSearch => {}
+            .Choose { .. } | .QueryInput { .. } | .Filter | .SearchTree | .EndSearch |
+            .Toggle { .. } | .SelectAll | .Invert | .Clear | .StopTransfer => {}
             _ => return
         }
     }
     if action == .AskRecycle {
-        if (!s.pane.loading || s.pane.refreshing) && !s.transfer.busy && s.transfer.selected.len() > 0 { queue_bin(mut s, .Inspect) }
+        if (!s.pane.loading || s.pane.refreshing) && !s.transfer.busy && s.pane.selection.names.len() > 0 { queue_bin(mut s, .Inspect) }
         return
     }
     if action == .RestoreBin {
@@ -547,7 +611,7 @@ fn handle(mut s: Browser, action: Action) {
                 // Attach the hint to that exact read so cancellation drops it.
                 navigate(mut s, parent, action)
                 if s.pane.queued.take() is .Some(request) {
-                    request.reveal_folder = folder.clone()
+                    request.reveal = folder.clone()
                     s.pane.queued = .Some(move request)
                 }
             }
@@ -605,7 +669,16 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         if s.closing { draw_close(s, mut v); return }
         if !s.preview.path.is_empty() {
+            let viewer = v.open_col("viewer", ui.Box { h: .Fill, gap: 12.0 })
             draw_preview(s, mut v)
+            v.end(viewer)
+            v.on_input_masked(ui.InputMask.keys(), |move event| {
+                if event.kind is .Key { key: .Space, repeat } && !event.mods.cmd && !event.mods.opt {
+                    if repeat { return .Take }
+                    return .Send(.Back)
+                }
+                .Pass
+            })
             return
         }
         if !s.bundle.path.is_empty() { draw_archive(s, mut v); return }
@@ -656,7 +729,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             if s.pane.ready && !s.transfer.busy && !s.pane.search_open {
                 v.button("find", "Search", .Find)
                 v.button("new", "New folder", .NewFolder)
-                if s.transfer.selected.len() == 1 { v.button("rename", "Rename", .Rename) }
+                if s.pane.selection.names.len() == 1 { v.button("rename", "Rename", .Rename) }
             }
             v.button("refresh", "Refresh", .Refresh)
             v.button("hidden", if s.pane.options.show_hidden { "Hide hidden" } else { "Show hidden" }, .Hidden)
@@ -671,8 +744,16 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             }
         }
         if !s.pane.query.recursive || s.transfer.busy { transfer_bar(s, mut v) }
+        else {
+            v.row("resultSelection", ui.Box { gap: 8.0 }) { mut v =>
+                v.button("all", "Select all", .SelectAll)
+                v.button("invert", "Invert", .Invert)
+                v.button("clear", "Clear", .Clear)
+                v.text("selected", "${s.pane.selection.names.len()} selected · Read only", ui.StyleId.none())
+            }
+        }
         if s.split && !s.transfer.busy && !s.pane.search_open && !s.other.search_open &&
-            !s.pane.editing_path && s.transfer.selected.len() > 0 {
+            !s.pane.editing_path && s.pane.selection.names.len() > 0 {
             let copy = Action.AskOther { moving: false, revision: s.pane.revision, target: s.other.revision }
             let cut = Action.AskOther { moving: true, revision: s.pane.revision, target: s.other.revision }
             v.key(.Char { ch: 99 }, ui.Mods { opt: true }, copy.clone())
@@ -700,23 +781,26 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         if s.split {
             draw_split(s, mut v)
         } else {
-            v.scroll("items${s.pane.first}${s.pane.path}", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            v.list("list", ui.Box { h: .Fill }, list_window(s.pane, end)) { mut v =>
                 for i in s.pane.first..end {
                     let item = s.pane.entries[i]
-                    v.row("entry$i", ui.Box { gap: 16.0 }) { mut v =>
-                        if !s.pane.query.recursive && (item.kind == .Dir || item.kind == .File) {
-                            let label = if s.transfer.selected.contains(item.name) { "Deselect" } else { "Select" }
-                            v.button("pick$i", "$label ${item.name}", .Toggle { index: i, revision: s.pane.revision })
+                    v.row("entry$i", ui.Box { h: .Fixed { pt: LIST_ROW_HEIGHT }, gap: 16.0 }) { mut v =>
+                        if selectable(item) {
+                            let label = if marked(s.pane.selection, item) { "Deselect" } else { "Select" }
+                            v.button_box("pick$i", label, .Fixed { pt: 94.0 }, .Hug, ui.StyleId.none(),
+                                .Toggle { index: i, revision: s.pane.revision })
+                            v.describe_label("$label ${item.name}")
                         }
-                        if s.pane.query.recursive {
-                            v.button("hit$i", item.name, .OpenRow { index: i, revision: s.pane.revision })
-                        } else if item.kind == std.sys.FileKind.Dir {
-                            v.button("folder$i", "${item.name}  /", .OpenRow { index: i, revision: s.pane.revision })
-                        } else {
-                            v.text("file$i", item.name, ui.StyleId.none())
-                            v.on_click(.OpenRow { index: i, revision: s.pane.revision })
+                        let label = if item.kind == .Dir && !s.pane.query.recursive { "${item.name}  /" } else { item.name.clone() }
+                        row_name(mut v, s.pane, i, label, s.press)
+                        if selectable(item) && (s.pane.query.recursive || item.kind == .Dir) {
+                            v.button("open$i", "Open", .OpenRow { index: i, revision: s.pane.revision })
+                            v.describe_label("Open ${item.name}")
                         }
-                        if item.kind == .Dir { folder_input(mut v, s.pane.id, s.pane.revision, i) }
+                        if s.pane.query.recursive && selectable(item) {
+                            v.button("reveal$i", "Show in folder", .Reveal { index: i, revision: s.pane.revision })
+                            v.describe_label("Show in folder ${item.name}")
+                        }
                         if i - s.pane.first < s.pane.details.len() {
                             v.text("detail$i", s.pane.details[i - s.pane.first], ui.StyleId.none())
                         }
@@ -729,6 +813,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                     }
                 }
             }
+            list_keys(mut v, s.pane)
         }
         v.row("footer", ui.Box { gap: 10.0 }) { mut v =>
             if s.pane.first > 0 {
@@ -738,6 +823,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                 v.button("next", "Next", .ListPage { pane: s.pane.id, revision: s.pane.revision, forward: true })
             }
             v.text("count", summary, ui.StyleId.none())
+            if !s.pane.selection.names.is_empty() {
+                v.text("picked", "${s.pane.selection.names.len()} selected", ui.StyleId.none())
+            }
             v.text("status", s.pane.status, ui.StyleId.none())
         }
     }
@@ -805,6 +893,7 @@ fn window_title(s: Browser) -> str {
 
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     sh.window(1, window_title(s), 980.0, 680.0)
+    if s.initial_focus { sh.every("listFocus", std.time.millis(1), .FocusList) }
     if writing(s) || s.closing {
         sh.on_close(.CloseRequest)
         sh.on_quit(.CloseRequest)
@@ -961,7 +1050,15 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         if !runner.next(mut s, shell,
             |_id, state, mut v| { draw_browser(state, mut v) },
             |mut state, move msg, mut cmds| {
+                let preview = !state.preview.path.is_empty()
                 handle(mut state, msg)
+                if !preview && !state.preview.path.is_empty() {
+                    cmds.focus(ui.Id.root().child("root").child("viewer"))
+                }
+                if msg == .FocusList || (preview && state.preview.path.is_empty()) ||
+                    (msg is .RowInput { event, .. } && event.kind is .Up { button: .Left }) {
+                    cmds.focus(list_id(state))
+                }
                 if msg is .FocusSide { id } {
                     if state.split && id == state.pane.id {
                         let side = if state.pane.right { "right" } else { "left" }

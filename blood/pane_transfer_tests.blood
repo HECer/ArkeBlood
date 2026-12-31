@@ -9,7 +9,7 @@ fn transfer_fixture() -> Browser {
     s.pane.stamp = [1, 2, 3]
     s.pane.revision = 8
     s.pane.entries = [Item { name: "a", key: "a", kind: .File, hidden: false }]
-    let _ = s.transfer.selected.insert("a")
+    let _ = s.pane.selection.names.insert("a")
     s.split = true
     s.other = Pane { id: 2, path: "C:/target", right: true, ready: true, watch_ready: true,
         stamp: [1, 4, 5], revision: 10 }
@@ -49,11 +49,11 @@ test "transfer terminal selects only matching arrivals and keeps the clipboard i
     let .Some(plan) = job.panes else { assert false; return }
     s.transfer.operation = .Copy
     let report = TransferReport { done: true }
-    let _ = report.arrivals.insert("a")
+    mark_name(mut report.arrivals, "a", false)
     pane_terminal(mut s, report.clone(), plan.clone())
-    assert s.other.selected.contains("a") && s.transfer.names[0] == "outside"
-    s.other.selected = Set.new<str>()
+    assert s.other.selection.names.contains("a") && s.transfer.names[0] == "outside"
+    s.other.selection = Selection {}
     s.other.revision += 1
     pane_terminal(mut s, move report, plan.clone())
-    assert s.other.selected.len() == 0
+    assert s.other.selection.names.len() == 0
 }

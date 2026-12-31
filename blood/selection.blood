@@ -1,0 +1,120 @@
+namespace arke
+
+// Names are relative to one committed listing. Preserve the kind even
+// while an inactive tab has no rows. Empty names never identify a row.
+struct RowMark {
+    name: str = "",
+    folder: bool = false,
+    index: u64 = 0,
+}
+
+struct Selection {
+    names: Set<str> = Set.new<str>(),
+    folders: Set<str> = Set.new<str>(),
+    cursor: RowMark = RowMark {},
+    anchor: RowMark = RowMark {},
+    arrivals: bool = false,
+}
+
+fn selectable(item: Item) -> bool { item.kind == .File || item.kind == .Dir }
+
+fn marked(sel: Selection, item: Item) -> bool {
+    selectable(item) && sel.names.contains(item.name) &&
+        sel.folders.contains(item.name) == (item.kind == .Dir)
+}
+
+fn row_mark(item: Item, index: u64) -> RowMark {
+    RowMark { name: item.name.clone(), folder: item.kind == .Dir, index: index }
+}
+
+fn same_row(mark: RowMark, item: Item) -> bool {
+    mark.name == item.name && mark.folder == (item.kind == .Dir) && selectable(item)
+}
+
+fn mark_name(mut sel: Selection, name: str, folder: bool) {
+    let _ = sel.names.insert(name.clone())
+    if folder { let _ = sel.folders.insert(name.clone()) }
+}
+
+fn reconcile_selection(mut sel: Selection, entries: Vec<Item>, reset: bool) {
+    if reset { sel = Selection {}; return }
+    if sel.names.is_empty() && sel.cursor.name.is_empty() && sel.anchor.name.is_empty() { return }
+    let keep = Selection {}
+    for i in 0..entries.len() {
+        let item = entries[i]
+        if marked(sel, item) {
+            if sel.arrivals && keep.names.is_empty() {
+                keep.cursor = row_mark(item, i)
+                keep.anchor = keep.cursor.clone()
+            }
+            mark_name(mut keep, item.name, item.kind == .Dir)
+        }
+        if !sel.arrivals {
+            if same_row(sel.cursor, item) { keep.cursor = row_mark(item, i) }
+            if same_row(sel.anchor, item) { keep.anchor = row_mark(item, i) }
+        }
+    }
+    sel = move keep
+}
+
+fn local_targets(p: Pane) -> Vec<str> {
+    let names = Vec.new<str>()
+    if p.query.recursive || !p.ready { return names }
+    for item in p.entries {
+        if marked(p.selection, item) { names.push(item.name.clone()) }
+    }
+    names
+}
+
+@derive(Copy)
+enum PickMode { Only, Toggle, Cursor, Range }
+
+fn pick_row(mut sel: Selection, entries: Vec<Item>, index: u64, mode: PickMode) {
+    if index >= entries.len() || !selectable(entries[index]) { return }
+    let item = entries[index]
+    let next = row_mark(item, index)
+    match mode {
+        .Only => {
+            sel = Selection {}
+            mark_name(mut sel, item.name, item.kind == .Dir)
+            sel.anchor = next.clone()
+        }
+        .Toggle => {
+            if !sel.names.remove(item.name) { mark_name(mut sel, item.name, item.kind == .Dir) }
+            else { let _ = sel.folders.remove(item.name) }
+            sel.anchor = next.clone()
+        }
+        .Range => {
+            if sel.anchor.name.is_empty() {
+                if !sel.cursor.name.is_empty() { sel.anchor = sel.cursor.clone() }
+                else {
+                    for i in 0..entries.len() {
+                        if selectable(entries[i]) { sel.anchor = row_mark(entries[i], i); break }
+                    }
+                }
+            }
+            let at = sel.anchor.index
+            if at >= entries.len() || !same_row(sel.anchor, entries[at]) { return }
+            let low = if index < at { index } else { at }
+            let high = if index < at { at } else { index }
+            sel.names = Set.new<str>()
+            sel.folders = Set.new<str>()
+            for i in low..high+1 {
+                let row = entries[i]
+                if selectable(row) { mark_name(mut sel, row.name, row.kind == .Dir) }
+            }
+        }
+        .Cursor => {}
+    }
+    sel.cursor = move next
+}
+
+fn select_listing(mut sel: Selection, entries: Vec<Item>, invert: bool) {
+    let next = Selection { cursor: sel.cursor.clone(), anchor: sel.cursor.clone() }
+    for item in entries {
+        if selectable(item) && (!invert || !marked(sel, item)) {
+            mark_name(mut next, item.name, item.kind == .Dir)
+        }
+    }
+    sel = move next
+}

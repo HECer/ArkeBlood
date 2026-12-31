@@ -38,6 +38,7 @@ fn suggested_folder(entries: Vec<Item>) -> str {
 struct NameEdit { parent: str, original: str, name: str }
 
 struct Editor {
+    folder: bool = true,
     open: bool = false,
     busy: bool = false,
     original: str = "",
@@ -97,9 +98,11 @@ fn edit_action(mut s: Browser, action: Action) {
     match action {
         .NewFolder => s.editor = Editor { open: true, draft: suggested_folder(s.pane.entries) }
         .Rename => {
-            if s.transfer.selected.len() != 1 { return }
-            let name = s.transfer.selected.items_view()[0]
-            s.editor = Editor { open: true, original: name.clone(), draft: name.clone() }
+            let names = local_targets(s.pane)
+            if names.len() != 1 { return }
+            let name = names[0]
+            s.editor = Editor { open: true, original: name.clone(), draft: name.clone(),
+                folder: s.pane.selection.folders.contains(name) }
         }
         .Draft { text } => {
             s.editor.draft = text.clone()
@@ -154,8 +157,8 @@ fn process_name(mut s: Browser, edits: std.sync.Channel<NameEdit>, replies: std.
             s.editor.error = move error
             return
         }
-        s.transfer.selected = Set.new<str>()
-        let _ = s.transfer.selected.insert(s.editor.draft.clone())
+        s.pane.selection = Selection { arrivals: true }
+        mark_name(mut s.pane.selection, s.editor.draft, s.editor.folder)
         s.pane.status = s.editor.draft.clone()
         s.editor = Editor {}
         s.pane.dirty = true

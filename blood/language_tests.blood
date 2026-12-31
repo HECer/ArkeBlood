@@ -1,0 +1,50 @@
+namespace arke
+
+test "language identifiers and native labels are unique and round trip" {
+    let codes = Set.new<str>()
+    let labels = Set.new<str>()
+    let registry = languages()
+    assert registry.len() == 17
+    for lang in registry {
+        assert !codes.contains(lang.code) && !labels.contains(lang.label)
+        let _ = codes.insert(lang.code.clone())
+        let _ = labels.insert(lang.label.clone())
+        assert locale_language(lang.code) is .Some(id) && id == lang.id
+        assert stored_language(language_setting(lang.code)) is .Some(saved) && saved == lang.id
+        assert keys_after_text(lang.id) == (lang.code == "zh-TW" || lang.code == "zh-CN" ||
+            lang.code == "ja" || lang.code == "ko" || lang.code == "th")
+        assert single_form(lang.id) == (keys_after_text(lang.id) || lang.code == "vi")
+    }
+    assert codes.contains("en")
+    assert language_setting("pt-BR") == "pt_br" && language_setting("zh-TW") == "zh_tw"
+    assert stored_language("pt-BR") is .None
+    assert stored_language("DE") is .None
+}
+
+test "locale scripts precede regions and unrecognized prefixes are rejected" {
+    for name in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-CN"] {
+        assert locale_language(name) is .Some(.Traditional)
+    }
+    for name in ["zh-CN", "zh-SG", "zh-Hans-HK", "zh", "ZH-cn", "zh_CN"] {
+        assert locale_language(name) is .Some(.Simplified)
+    }
+    for name in ["", "nl-NL", "zhx", "dex", "jav", "kok-IN", "thx"] {
+        assert locale_language(name) is .None
+    }
+    assert locale_language("pt-PT") is .Some(.Portuguese)
+    assert locale_language("de_AT") is .Some(.German)
+    assert locale_language("EN-us") is .Some(.English)
+    assert locale_language("vi-VN") is .Some(.Vietnamese)
+    assert locale_language("it-CH") is .Some(.Italian)
+    assert locale_language("pl-PL") is .Some(.Polish)
+    assert locale_language("uk-UA") is .Some(.Ukrainian)
+    assert locale_language("ja-JP") is .Some(.Japanese)
+}
+
+test "environment override precedes saved and system UI languages" {
+    assert effective_language(.Some("sk"), .Some(.German), "cs") == .Slovak
+    assert effective_language(.Some("unknown"), .Some(.German), "cs") == .English
+    assert effective_language(.None, .Some(.German), "cs") == .German
+    assert effective_language(.None, .None, "cs") == .Czech
+    assert effective_language(.None, .None, "unknown") == .English
+}

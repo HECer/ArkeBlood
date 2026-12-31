@@ -86,6 +86,7 @@ try {
 using System;
 using System.Runtime.InteropServices;
 public static class ArkeInput {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
@@ -96,6 +97,16 @@ public static class ArkeInput {
         SendMessage(w,0x200,IntPtr.Zero,pos);
         SendMessage(w,0x207,(IntPtr)16,pos);
         SendMessage(w,0x208,IntPtr.Zero,pos);
+    }
+    public static void Click(IntPtr w, int x, int y, int count) {
+        var p = new Point{x=x,y=y};
+        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
+        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        for (int i=0; i<count; i++) {
+            if (!PostMessage(w,0x201,(IntPtr)1,pos) || !PostMessage(w,0x202,IntPtr.Zero,pos))
+                throw new Exception("Test window rejected click");
+        }
     }
     public static void Character(IntPtr w, char c) {
         SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
@@ -195,6 +206,39 @@ public static class ArkeInput {
     $rootName = [IO.Path]::GetFileName($root)
     Wait-BrowserTitle "$rootName - Arke"
     if ($WorkspaceOnly) {
+        Send-BrowserKey 40
+        Wait-Control 'Deselect 資料'
+        Send-BrowserKey 13
+        Wait-Control 'Select item1.txt'
+        Send-BrowserKey 35
+        Wait-Control 'Deselect item101.txt'
+        Send-BrowserKey 38
+        Wait-Control 'Deselect item100.txt'
+        $row = (Find-Control 'Deselect item100.txt').Current.BoundingRectangle
+        $frame = $w.Current.BoundingRectangle
+        if ($row.IsEmpty -or $row.Height -lt 1 -or $row.Top -lt $frame.Top -or $row.Bottom -gt $frame.Bottom) {
+            throw "Cursor did not scroll into view. Row $row in $frame"
+        }
+        Send-BrowserKey 36
+        Wait-Control 'Deselect item1.txt'
+        Send-BrowserKey 32
+        Wait-Control 'Close preview'
+        Send-BrowserKey 32
+        Wait-Control 'Deselect item1.txt'
+        Send-BrowserKey 27
+        Wait-Control 'Select item1.txt'
+        Invoke-Control Up
+        Wait-Control 'Deselect 資料'
+        Invoke-Control Clear
+        Wait-Control 'Select 資料'
+        $bounds = (Find-Control '資料  /').Current.BoundingRectangle
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Click($window, $bounds.Left + $bounds.Width / 2, $bounds.Top + $bounds.Height / 2, 2)
+        Wait-Control $child
+        Invoke-Control Up
+        Wait-Control 'Deselect 資料'
+        Invoke-Control Clear
+        Wait-Control 'Select 資料'
         Invoke-Control 'Edit path'
         Set-NameField 'relative' 'Folder path'
         Invoke-Control Go
@@ -280,7 +324,7 @@ public static class ArkeInput {
         Wait-Control "● 1 $([System.IO.Path]::GetFileName($root))"
         Invoke-Control Forward
         Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
-        Invoke-Control '資料  /'
+        Invoke-Control 'Open 資料'
         Wait-Control $child
         Invoke-Control Tabs
         Wait-Control Pin
@@ -435,14 +479,28 @@ public static class ArkeInput {
     Invoke-Control 'Close preview'
     Wait-Control '資料\item101.txt'
     Wait-Control '1 item'
-    Invoke-Control '資料\item101.txt'
+    Invoke-Control 'Select 資料\item101.txt'
+    Wait-Control '1 selected · Read only'
+    if ((Find-Control 'Copy (1)') -or (Find-Control 'Rename') -or (Find-Control 'Recycle')) {
+        throw 'Search selection exposed a local operation'
+    }
+    Invoke-Control 'Show in folder 資料\item101.txt'
+    Wait-Control 'Deselect item101.txt'
+    Wait-Control '101–101 of 101 items'
     Wait-Control $child
     Invoke-Control Back
     Wait-Control '資料\item101.txt'
     Invoke-Control 'Close search'
     Wait-Control '資料  /'
     Wait-BrowserTitle "$rootName - Arke"
-    Invoke-Control '資料  /'
+    $bounds = (Find-Control '資料  /').Current.BoundingRectangle
+    if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+    [ArkeInput]::Click($window, $bounds.Left + $bounds.Width / 2, $bounds.Top + $bounds.Height / 2, 1)
+    Wait-Control 'Deselect 資料'
+    Wait-Control $root
+    Start-Sleep -Milliseconds 450
+    $bounds = (Find-Control '資料  /').Current.BoundingRectangle
+    [ArkeInput]::Click($window, $bounds.Left + $bounds.Width / 2, $bounds.Top + $bounds.Height / 2, 2)
     Wait-Control $child
     Wait-Control '1–100 of 101 items'
     Invoke-Control 'Select item1.txt'
@@ -547,7 +605,7 @@ public static class ArkeInput {
     Invoke-Control Back
     Wait-Control $root
     Wait-Control '資料  /'
-    Invoke-Control '資料  /'
+    Invoke-Control 'Open 資料'
     Wait-Control $child
     Invoke-Control Up
     Wait-Control $root
@@ -600,7 +658,7 @@ public static class ArkeInput {
     Wait-Control 'Deselect renamed'
     Invoke-Control 'Copy (2)'
     Wait-Control 'Paste (2)'
-    Invoke-Control 'destination  /'
+    Invoke-Control 'Open destination'
     Wait-Control $destination
     Wait-Control 'Paste keeping both'
     Invoke-Control 'Paste (2)'
@@ -634,7 +692,7 @@ public static class ArkeInput {
     Invoke-Control 'Select renamed'
     Wait-Control 'Copy (1)'
     Invoke-Control 'Copy (1)'
-    Invoke-Control 'renamed  /'
+    Invoke-Control 'Open renamed'
     $inside = Join-Path $destination 'renamed'
     Wait-Control $inside
     Wait-Control 'Paste keeping both'

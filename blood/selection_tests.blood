@@ -1,0 +1,177 @@
+namespace arke
+
+test "a captured drag back to the original row cannot collapse a selection" {
+    let s = transfer_fixture()
+    s.pane.entries.push(Item { name: "b", key: "b", kind: .File, hidden: false })
+    handle(mut s, .SelectAll)
+    press_row(mut s, 0, .Left, 1, ui.Mods {})
+    assert s.press is .Some(_)
+    let drag = test_input(.Move, ui.Mods {})
+    drag.x = 12.0
+    handle(mut s, .RowInput { pane: s.pane.id, revision: s.pane.revision, index: 0, event: move drag })
+    release_row(mut s, 0, ui.Mods {})
+    assert s.pane.selection.names.len() == 2
+}
+
+test "cursor follows a reordered name and does not fall back to another row" {
+    let s = transfer_fixture()
+    s.pane.entries.push(Item { name: "b", key: "b", kind: .File, hidden: false })
+    press_list_key(mut s, .End, ui.Mods {})
+    let reordered: Vec<Item> = [s.pane.entries[1].clone(), s.pane.entries[0].clone()]
+    reconcile_selection(mut s.pane.selection, reordered, false)
+    assert s.pane.selection.cursor.index == 0 && s.pane.selection.anchor.index == 0
+    assert s.pane.selection.cursor.name == "b"
+    reconcile_selection(mut s.pane.selection, [s.pane.entries[0].clone()], false)
+    assert s.pane.selection.names.is_empty() && s.pane.selection.cursor.name.is_empty()
+    assert s.pane.selection.anchor.name.is_empty()
+}
+
+test "page motion coalesces, blocks operations and ignores cancelled replies" {
+    provide { std.sys.MemFs } {
+        let s = transfer_fixture()
+        s.pane.entries = []
+        s.pane.selection = Selection {}
+        for i in 0..103 { s.pane.entries.push(Item { name: "f$i", key: "f$i", kind: .File, hidden: false }) }
+        s.pane.entries[100].kind = .Symlink
+        move_cursor(mut s, .Down, .Only, 8)
+        assert s.pane.selection.cursor.name == "f0"
+        move_cursor(mut s, .PageDown, .Only, 8)
+        assert s.pane.selection.cursor.index == 8
+        pick_row(mut s.pane.selection, s.pane.entries, 99, .Only)
+        move_cursor(mut s, .Down, .Range, 8)
+        let stale = read_pending(mut s)
+        handle(mut s, .Clear)
+        handle(mut s, .Copy)
+        assert s.transfer.names.is_empty() && s.pane.selection.names.len() == 1
+        move_cursor(mut s, .Down, .Range, 8)
+        assert s.pane.first == 0 && s.pane.selection.cursor.index == 99
+        finish_read(mut s, move stale)
+        if s.pane.loading { settle_search(mut s) }
+        assert s.pane.first == 100 && s.pane.selection.cursor.index == 102
+        assert s.pane.selection.names.len() == 3 && !s.pane.selection.names.contains("f100")
+        move_cursor(mut s, .Home, .Only, 8)
+        let late = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move late)
+        assert s.pane.first == 100 && s.pane.selection.cursor.index == 102
+        move_cursor(mut s, .Home, .Only, 8)
+        let failed = read_pending(mut s)
+        failed.details = []
+        finish_read(mut s, move failed)
+        assert s.pane.first == 100 && s.pane.selection.names.len() == 3 && !s.pane.loading
+    }
+}
+
+fn test_input(move kind: ui.InputKind, mods: ui.Mods) -> ui.InputEvent {
+    ui.InputEvent { kind: kind, mods: mods, x: 1.0, y: 1.0, time_ns: 1,
+        rect: ui.Rect { x: 0.0, y: 0.0, w: 60.0, h: 20.0 } }
+}
+
+fn press_row(mut s: Browser, index: u64, button: ui.Button, clicks: u32, mods: ui.Mods) {
+    let event = test_input(.Down { button: button, clicks: clicks }, mods)
+    handle(mut s, .RowInput { pane: s.pane.id, revision: s.pane.revision, index: index, event: move event })
+}
+
+fn release_row(mut s: Browser, index: u64, mods: ui.Mods) {
+    let event = test_input(.Up { button: .Left }, mods)
+    handle(mut s, .RowInput { pane: s.pane.id, revision: s.pane.revision, index: index, event: move event })
+}
+
+fn press_list_key(mut s: Browser, key: ui.KeyIn, mods: ui.Mods) {
+    let event = test_input(.Key { key: key, repeat: false }, mods)
+    event.rect.h = 240.0
+    handle(mut s, .ListInput { pane: s.pane.id, revision: s.pane.revision, event: move event })
+}
+
+test "local list clicks and keys reverse ranges from a fixed anchor" {
+    list_sequence(false)
+}
+
+test "search list clicks and keys reverse ranges without enabling local commands" {
+    list_sequence(true)
+}
+
+fn list_sequence(recursive: bool) {
+    let s = transfer_fixture()
+    s.pane.entries = []
+    s.pane.query.recursive = recursive
+    for i in 0..5 { s.pane.entries.push(Item { name: "f$i", key: "f$i", kind: .File, hidden: false }) }
+    let none = ui.Mods {}
+    let ctrl = ui.Mods { cmd: true }
+    let shift = ui.Mods { shift: true }
+    press_row(mut s, 1, .Left, 1, none)
+    assert s.pane.selection.names.len() == 1 && s.pane.selection.names.contains("f1")
+    release_row(mut s, 1, none)
+    press_row(mut s, 3, .Left, 1, ctrl)
+    press_row(mut s, 1, .Left, 1, none)
+    assert s.pane.selection.names.len() == 2
+    release_row(mut s, 1, none)
+    assert s.pane.selection.names.len() == 1
+    press_row(mut s, 3, .Left, 1, shift)
+    assert s.pane.selection.names.len() == 3 && s.pane.selection.names.contains("f2")
+    press_row(mut s, 2, .Left, 1, ctrl)
+    assert s.pane.selection.names.len() == 2 && s.pane.selection.anchor.index == 2
+    press_list_key(mut s, .Down, none)
+    assert s.pane.selection.names.len() == 1 && s.pane.selection.names.contains("f3")
+    press_list_key(mut s, .Up, shift)
+    press_list_key(mut s, .Up, shift)
+    assert s.pane.selection.names.len() == 3 && s.pane.selection.cursor.index == 1
+    press_list_key(mut s, .End, shift)
+    assert s.pane.selection.names.len() == 2 && s.pane.selection.names.contains("f3")
+    press_list_key(mut s, .Home, none)
+    press_list_key(mut s, .Down, ctrl)
+    press_list_key(mut s, .Down, ctrl)
+    assert s.pane.selection.names.len() == 1 && s.pane.selection.names.contains("f0")
+    press_list_key(mut s, .Space, ctrl)
+    assert s.pane.selection.names.len() == 2 && s.pane.selection.names.contains("f2")
+    press_list_key(mut s, .End, ctrl)
+    press_list_key(mut s, .PageUp, shift)
+    assert s.pane.selection.names.len() == 3 && s.pane.selection.names.contains("f1")
+    press_list_key(mut s, .PageDown, none)
+    press_list_key(mut s, .Down, none)
+    assert s.pane.selection.names.len() == 1 && s.pane.selection.names.contains("f4")
+    handle(mut s, .Invert)
+    assert s.pane.selection.names.len() == 4 && !s.pane.selection.names.contains("f4")
+    press_list_key(mut s, .Char { ch: 97 }, ctrl)
+    assert s.pane.selection.names.len() == 5
+    handle(mut s, .Copy)
+    if recursive {
+        assert s.transfer.names.is_empty()
+        handle(mut s, .AskRecycle)
+        assert !s.transfer.confirming
+    } else {
+        assert s.transfer.names.len() == 5
+        for i in 0..5 { assert s.transfer.names[i] == "f$i" }
+    }
+    let blank = test_input(.Down { button: .Left, clicks: 1 }, none)
+    handle(mut s, .ListInput { pane: s.pane.id, revision: s.pane.revision, event: move blank })
+    assert s.pane.selection.names.is_empty() && s.pane.selection.anchor.name.is_empty()
+    assert s.pane.selection.cursor.name == "f4"
+}
+
+test "same name changing kind drops selection and cannot enter copy" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/letter", "abc")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .Toggle { index: 0, revision: s.pane.revision })
+        assert s.pane.selection.names.contains("letter")
+        handle(mut s, .Changed)
+        let update = read_pending(mut s)
+        update.entries = .Some([Item { name: "letter", key: "letter", kind: .Dir, hidden: false }])
+        finish_read(mut s, move update)
+        assert s.pane.selection.names.is_empty()
+        handle(mut s, .Copy)
+        assert s.transfer.names.is_empty()
+    }
+}
+
+test "unsupported rows cannot become transfer targets through toggles" {
+    let s = transfer_fixture()
+    s.pane.entries[0].kind = .Symlink
+    handle(mut s, .Clear)
+    handle(mut s, .Toggle { index: 0, revision: s.pane.revision })
+    handle(mut s, .Copy)
+    assert s.transfer.names.is_empty() && s.pane.selection.names.is_empty()
+}

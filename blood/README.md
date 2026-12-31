@@ -6,9 +6,19 @@ The title omits the search text. Filtering just the current folder keeps
 its regular title.
 
 The default entry opens a native desktop browser. Run `./explorer.exe` for the
-home folder or pass an absolute directory path. Choose a directory to enter it.
-Back, Up, Refresh and Show hidden operate on the current view. Selecting a file
-displays its path. File launching and editing are still pending.
+home folder or pass an absolute directory path. Click a name to select it.
+Double-click a folder or choose **Open** to enter it. Hold **Ctrl** to
+toggle a row or **Shift** to select a range. The **Select** and **Deselect**
+buttons also toggle individual rows.
+
+With the list focused, use **Up**, **Down**, **Home**, **End**, **Page Up**
+and **Page Down** to move. Hold **Shift** to extend a range, or use **Ctrl**
+with the arrows, Home or End to move just the cursor. **Ctrl+Space** toggles
+the cursor row. **Ctrl+A** selects eligible files and folders across pages.
+Use **Space** to preview a file and again to return. **Enter** opens a
+folder or previews a local file. Recursive results support read-only
+selection and **Shift+Enter** to show the result in its folder. File
+launching and editing are still pending.
 
 Use **Ctrl+L** or **Alt+D** to edit the path, **Ctrl+F** to focus Search,
 **F5** or **Ctrl+R** to refresh and **Alt+Up** to visit the parent.

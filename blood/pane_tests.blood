@@ -54,8 +54,8 @@ test "split view owns two independent locations and restores the active side" {
         focus_side(mut s, second)
         let right = read_pending(mut s)
         finish_read(mut s, move right)
-        assert s.pane.path == "/other" && s.transfer.selected.len() == 0
-        assert s.other.selected.contains("docs")
+        assert s.pane.path == "/other" && s.pane.selection.names.len() == 0
+        assert s.other.selection.names.contains("docs")
         handle(mut s, .OpenRow { index: 0, revision: s.pane.revision })
         let books = read_pending(mut s)
         finish_read(mut s, move books)
@@ -70,7 +70,7 @@ test "split view owns two independent locations and restores the active side" {
         assert s.pane.id == second && s.other.id == first
         assert s.pane.loading && s.other.loading
         tab_command(mut s, .Close)
-        assert !s.split && !s.quit && s.pane.id == first && s.transfer.selected.contains("docs")
+        assert !s.split && !s.quit && s.pane.id == first && s.pane.selection.names.contains("docs")
         assert s.other.entries.is_empty() && s.other.index is .None
     }
 }

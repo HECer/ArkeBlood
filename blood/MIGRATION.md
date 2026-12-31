@@ -7,7 +7,7 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Area | Verified in Blood | Outstanding |
 | --- | --- | --- |
 | Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, live directory updates | Windows locale keys, protected attributes, link handling, drive eject and watcher recovery |
-| Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, split folder views, independent reads and live updates, cancellation, refresh, hidden toggle, paging and name-based multi-selection | Interrupting active OS reads, full rendering, tab gestures, keyboard ranges, commands, accessibility and settings |
+| Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, split folder views, independent reads and live updates, cancellation, refresh, hidden toggle, paging, cursor and range selection | Interrupting active OS reads, full rendering, tab gestures, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
 | Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index and incremental branch updates | Persistent drive index, per-entry deltas, ranking, pinyin, accent normalization, fuzzy path matching, date, content and tag predicates |
 | Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, archive writes, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
@@ -44,6 +44,18 @@ in the caption, tab and address row. A local filter keeps the folder title.
 The desktop tests read the native caption by process and window handle.
 Known-folder aliases, mapped drive labels, page titles and translated
 search labels remain open.
+
+The [language registry](language.blood) covers the 17 historical languages,
+their native names, preference IDs, regional aliases and the original
+plural and menu key rules. Environment and preference precedence are tested
+with supplied values. OS lookup, translated UI and profile storage remain open.
+
+The [selection tests](selection_tests.blood) cover the click and key
+sequences from two Rust list parity cases through a blank click. Rectangle
+and touch selection are still open. Recursive selections stay read-only.
+The release window test crosses a page boundary with End and Up, then
+checks the selected row bounds, returns from preview and clears selection.
+Screen reader behavior and measurements on large lists still need verification.
 
 Folder paging now checks the originating pane and view revision and
 retires row actions on every page commit. Native tests reject delayed
@@ -102,7 +114,7 @@ They require no Rust compiler. A shallow checkout can still build the app.
 The twelve application crates contain 6,015 test declarations. The tools
 contain another 60 and vendored dependencies contain 821. Execution counts
 vary with macros, platform gates and ignored tests. The inventory links
-overlapping assertions in 16 tab, one search page, three sort, four wildcard
+overlapping assertions in four language, two list, 16 tab, one search page, three sort, four wildcard
 and five query tests.
 The query links cover filename, extension, size, kind and type behavior.
 Date and content assertions in those Rust tests still need ports.

@@ -157,7 +157,7 @@ test "preview dismiss cancels stale replies without changing the listing or sele
         let late = read_pending(mut s)
         handle(mut s, .Back)
         finish_read(mut s, move late)
-        assert s.preview.path.is_empty() && s.transfer.selected.contains("a.txt")
+        assert s.preview.path.is_empty() && s.pane.selection.names.contains("a.txt")
         assert s.pane.history.is_empty() && s.pane.entries.len() == 1
         queue_preview(mut s, "/library/missing", 0, false)
         let missing = read_pending(mut s)

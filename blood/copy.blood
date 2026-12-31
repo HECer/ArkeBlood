@@ -17,7 +17,7 @@ struct TransferBatch {
 
 struct TransferReport {
     panes: Option<PanePlan> = .None,
-    arrivals: Set<str> = Set.new<str>(),
+    arrivals: Selection = Selection { arrivals: true },
     identities: Vec<std.sys.FileId> = [],
     bin: Vec<Recycled> = [],
     inverse: Vec<MoveRecord> = [],

@@ -34,8 +34,8 @@ pub fn arke.checked_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
             s.transfer.operation = .Copy
             s.transfer.across = true
             process_transfer(mut s, jobs, reports, stop)
-            if s.transfer.busy || s.transfer.across || !s.other.selected.contains("complete") ||
-                s.other.selected.len() != 1 || !s.other.dirty || !s.pane.dirty { return 8 }
+            if s.transfer.busy || s.transfer.across || !s.other.selection.names.contains("complete") ||
+                s.other.selection.names.len() != 1 || !s.other.dirty || !s.pane.dirty { return 8 }
             std.sys.Stdio.write_out("${s.transfer.message}\n")?
             return 0
         }

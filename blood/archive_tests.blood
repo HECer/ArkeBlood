@@ -92,7 +92,7 @@ test "ZIP cancellation ignores stale pages and preserves the outer selection" {
         finish_zip(mut s, ZipReply { op: .Open, serial: serial, error: "obsolete" })
         assert s.pane.loading && s.bundle.error.is_empty()
         handle(mut s, .CloseZip)
-        assert s.bundle.path.is_empty() && s.transfer.selected.contains("a.zip")
+        assert s.bundle.path.is_empty() && s.pane.selection.names.contains("a.zip")
         let current = std.sync.Atomic.new<u64>(1)
         defer { let _ = std.sync.Atomic.into_inner(move current) }
         assert load_archive("/library/a.zip", current, 1)? is .None

@@ -23,7 +23,7 @@ test "Up from a pinned tab selects the source folder and preserves the pin" {
         assert s.tabs.active == 1 && s.tabs.items.len() == 2
         assert s.tabs.items[0].pinned && s.tabs.items[0].pane.path == "/library/sub"
         assert !s.tabs.items[1].pinned && s.pane.path == "/library"
-        assert s.transfer.selected.len() == 1 && s.transfer.selected.contains("sub")
+        assert s.pane.selection.names.len() == 1 && s.pane.selection.names.contains("sub")
     }
 }
 
@@ -37,11 +37,11 @@ test "Up loads details on the page containing the previous folder" {
         let parent = read_pending(mut s)
         finish_read(mut s, move parent)
         assert s.pane.first == PAGE_SIZE && s.pane.details.len() == 1
-        assert s.transfer.selected.len() == 1 && s.transfer.selected.contains("d100")
+        assert s.pane.selection.names.len() == 1 && s.pane.selection.names.contains("d100")
         handle(mut s, .Back)
         let back = read_pending(mut s)
         finish_read(mut s, move back)
-        assert s.pane.path == "/library/d100" && s.transfer.selected.len() == 0
+        assert s.pane.path == "/library/d100" && s.pane.selection.names.len() == 0
     }
 }
 
@@ -55,14 +55,14 @@ test "cancelled Up and a replacement file never gain selection" {
         let late = read_pending(mut s)
         handle(mut s, .Cancel)
         finish_read(mut s, move late)
-        assert s.pane.path == "/library/sub" && s.transfer.selected.len() == 0
+        assert s.pane.path == "/library/sub" && s.pane.selection.names.len() == 0
         handle(mut s, .Up)
         std.sys.Fs.remove_tree("/library/sub")?
         std.sys.Fs.write("/library/sub", std.bytes.of_str("replacement"))?
         let parent = read_pending(mut s)
         finish_read(mut s, move parent)
         assert s.pane.path == "/library" && s.pane.entries.len() == 1
-        assert s.transfer.selected.len() == 0
+        assert s.pane.selection.names.len() == 0
     }
 }
 
@@ -77,12 +77,12 @@ test "page changes retire old rows even after returning to the same page" {
         let next = Action.ListPage { pane: s.pane.id, revision: first, forward: true }
         handle(mut s, next)
         handle(mut s, .Toggle { index: 0, revision: first })
-        assert s.transfer.selected.len() == 1
+        assert s.pane.selection.names.len() == 1
         let page = read_pending(mut s)
         finish_read(mut s, move page)
         assert s.pane.first == 100
         handle(mut s, .Toggle { index: 0, revision: first })
-        assert s.transfer.selected.len() == 1
+        assert s.pane.selection.names.len() == 1
         handle(mut s, .OpenRow { index: 0, revision: first })
         assert !s.pane.loading
         handle(mut s, .ListPage { pane: s.pane.id, revision: s.pane.revision, forward: false })
@@ -111,7 +111,7 @@ test "an off-page split row cannot take focus or change selection" {
         finish_read(mut s, move right)
         exchange_panes(mut s)
         handle(mut s, .SideRow { id: s.other.id, revision: s.other.revision, index: 100, select: true })
-        assert !s.pane.right && s.transfer.selected.len() == 0
+        assert !s.pane.right && s.pane.selection.names.len() == 0
     }
 }
 
@@ -145,7 +145,7 @@ test "page input cannot cross panes or open off-page files and folders" {
         handle(mut s, .ListPage { pane: s.pane.id + 1, revision: rev, forward: false })
         assert !s.pane.loading
         handle(mut s, .Toggle { index: 100, revision: rev })
-        assert s.transfer.selected.len() == 1
+        assert s.pane.selection.names.len() == 1
     }
 }
 

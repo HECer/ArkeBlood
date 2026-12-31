@@ -75,7 +75,7 @@ test "selected folders open in listing order with the first in front" {
         handle(mut s, .Back)
         let original = read_pending(mut s)
         finish_read(mut s, move original)
-        assert s.tabs.active == 0 && s.transfer.selected.len() == 3
+        assert s.tabs.active == 0 && s.pane.selection.names.len() == 3
     }
 }
 
@@ -119,10 +119,10 @@ test "numbered chooser distinguishes identical paths and ignores stale pane iden
         assert s.chooser && s.tabs.active == 1
         handle(mut s, .TabChoice { tab: 1, pane: second })
         assert !s.chooser && s.tabs.active == 0 && s.pane.id == second
-        assert s.transfer.selected.is_empty() && s.other.selected.contains("docs")
+        assert s.pane.selection.names.is_empty() && s.other.selection.names.contains("docs")
         handle(mut s, .Chooser)
         handle(mut s, .TabChoice { tab: 1, pane: first })
-        assert s.pane.id == first && s.transfer.selected.contains("docs")
+        assert s.pane.id == first && s.pane.selection.names.contains("docs")
         tab_command(mut s, .Close)
         handle(mut s, .Chooser)
         handle(mut s, .TabChoice { tab: 1, pane: first })
@@ -174,16 +174,17 @@ test "middle click inserts a background tab without a new read or a timeline ent
         let s = browser("/library")
         let first = read_pending(mut s)
         finish_read(mut s, move first)
-        let event = folder_pointer(.Middle, 1, ui.Mods {}, s.pane.id, s.pane.revision, 0)
-        if event is .Send(action) { handle(mut s, action) }
+        press_row(mut s, 0, .Middle, 1, ui.Mods {})
         assert s.tabs.items.len() == 2 && s.tabs.active == 0 && !s.pane.loading
         assert s.tabs.items[1].pane.path == child_path("/library", "docs")
         assert s.tabs.back.is_empty() && s.pane.entries.len() == 1
         let ctrl = ui.Mods { cmd: true }
-        assert folder_pointer(.Left, 1, ctrl, 1, 1, 0) is .Take
-        assert folder_pointer(.Left, 2, ui.Mods {}, 1, 1, 0) is .Pass
-        let foreground = folder_pointer(.Left, 2, ctrl, 1, 1, 0)
-        if foreground is .Send(action) { handle(mut s, action) }
+        press_row(mut s, 0, .Left, 1, ctrl)
+        assert s.pane.selection.names.contains("docs")
+        release_row(mut s, 0, ctrl)
+        press_row(mut s, 0, .Left, 2, ctrl)
+        assert s.tabs.items[0].pane.selection.names.is_empty()
+        assert s.tabs.items[0].pane.selection.cursor.name.is_empty()
         assert s.tabs.items.len() == 3 && s.tabs.active == 1 && s.pane.loading
         handle(mut s, .FolderTab { id: 1, revision: 1, index: 0, background: true })
         assert s.tabs.items.len() == 3
@@ -246,13 +247,13 @@ test "switching tabs restores only current names and rejects late reads and stal
         new_tab(mut s, "/other", false)
         finish_read(mut s, move late)
         assert s.pane.loading && s.pane.path == "/other" && s.pane.entries.is_empty()
-        assert s.transfer.selected.len() == 0 && s.transfer.names.len() == 1
+        assert s.pane.selection.names.len() == 0 && s.transfer.names.len() == 1
         let other = read_pending(mut s)
         finish_read(mut s, move other)
         handle(mut s, .Tab { cmd: .Next })
         let again = read_pending(mut s)
         finish_read(mut s, move again)
-        assert s.pane.path == "/library" && s.transfer.selected.contains("docs")
+        assert s.pane.path == "/library" && s.pane.selection.names.contains("docs")
         handle(mut s, .OpenRow { index: 0, revision: 1 })
         assert !s.pane.loading
         handle(mut s, .Tab { cmd: .Previous })

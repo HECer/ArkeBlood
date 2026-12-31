@@ -12,7 +12,6 @@ struct Transfer {
     undo: Vec<MoveGroup> = [],
     redo: Vec<MoveGroup> = [],
     history_revision: u64 = 0,
-    selected: Set<str> = Set.new<str>(),
     source: str = "",
     names: Vec<str> = [],
     job: Option<TransferBatch> = .None,
@@ -21,44 +20,23 @@ struct Transfer {
     message: str = "",
 }
 
-fn reconcile_selection(mut t: Transfer, entries: Vec<Item>, changed_folder: bool) {
-    if t.selected.len() == 0 { return }
-    let keep = Set.new<str>()
-    if !changed_folder {
-        for entry in entries {
-            if t.selected.contains(entry.name) { let _ = keep.insert(entry.name.clone()) }
-        }
-    }
-    t.selected = move keep
-}
-
 fn transfer_action(mut s: Browser, action: Action) {
     match action {
         .Toggle { index, revision } => {
             if !current_row(s.pane, revision, index) { return }
-            let name = s.pane.entries[index].name
-            if !s.transfer.selected.remove(name) {
-                let _ = s.transfer.selected.insert(name.clone())
-            }
+            pick_row(mut s.pane.selection, s.pane.entries, index, .Toggle)
         }
-        .SelectAll => {
-            for entry in s.pane.entries {
-                if entry.kind == .File || entry.kind == .Dir {
-                    let _ = s.transfer.selected.insert(entry.name.clone())
-                }
-            }
-        }
-        .Clear => s.transfer.selected = Set.new<str>()
+        .SelectAll | .Invert => select_listing(mut s.pane.selection, s.pane.entries, action == .Invert)
+        .Clear => s.pane.selection = Selection { cursor: s.pane.selection.cursor.clone() }
         .UndoMove { revision } => queue_history(mut s.transfer, .Undo, revision)
         .RedoMove { revision } => queue_history(mut s.transfer, .Redo, revision)
         .Copy | .Cut => {
-            if s.transfer.selected.len() == 0 || s.transfer.busy { return }
+            if s.transfer.busy { return }
+            let names = local_targets(s.pane)
+            if names.is_empty() { return }
             s.transfer.cut = action == .Cut
             s.transfer.source = s.pane.path.clone()
-            s.transfer.names = Vec.new<str>()
-            for entry in s.pane.entries {
-                if s.transfer.selected.contains(entry.name) { s.transfer.names.push(entry.name.clone()) }
-            }
+            s.transfer.names = move names
             s.transfer.message = ""
         }
         .Paste { keep_both } => {
@@ -83,12 +61,13 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
     let t = s.transfer
     v.row("transfer", ui.Box { gap: 8.0 }) { mut v =>
         v.button("all", "Select all", .SelectAll)
-        if t.selected.len() > 0 {
+        v.button("invert", "Invert", .Invert)
+        if s.pane.selection.names.len() > 0 {
             v.button("clear", "Clear", .Clear)
             if !t.busy {
-                v.button("copy", "Copy (${t.selected.len()})", .Copy)
+                v.button("copy", "Copy (${s.pane.selection.names.len()})", .Copy)
                 if std.os.target() is .Windows { v.button("trash", "Recycle", .AskRecycle) }
-                v.button("cut", "Cut (${t.selected.len()})", .Cut)
+                v.button("cut", "Cut (${s.pane.selection.names.len()})", .Cut)
             }
         }
         if !t.busy && !t.bin.is_empty() { v.button("restore", "Restore recycled", .RestoreBin) }
