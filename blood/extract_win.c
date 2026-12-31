@@ -440,6 +440,76 @@ static int exact_path(HANDLE h, const WCHAR *path) {
     return ok;
 }
 
+// Metadata only. Hold the root and every ancestor without delete sharing
+// until the last identity is sampled. Directory listing access is required
+// even when the caller can traverse to a child by its known name.
+int32_t arke_index_probe(const WCHAR *base, const WCHAR *relative_name, int32_t flags,
+                         uint64_t *stamp, size_t words) {
+    if (!base || !relative_name || words!=8 || flags<0 || flags>3) return 0;
+    size_t n=wcslen(base), m=wcslen(relative_name);
+    if (n<4 || n+m+1>=32767 || base[n-1]==L'\\' || wcspbrk(relative_name,L":/")) return 0;
+    WCHAR *path=calloc(n+m+2,sizeof(WCHAR));
+    if (!path) return 0;
+    wcscpy(path,base);
+    HANDLE chain[257]={0};
+    uint64_t ids[8]={0};
+    HANDLE outer=parent(path,ids);
+    int result=0;
+    size_t depth=0;
+    if (!outer) goto finish;
+    const WCHAR *part=wcsrchr(base,L'\\');
+    if (!part) goto finish;
+    part++;
+    while (depth<257) {
+        const WCHAR *end=wcschr(part,L'\\');
+        size_t length=end ? (size_t)(end-part) : wcslen(part);
+        if (!length || length>255 || part[length-1]==L'.' || part[length-1]==L' ') goto finish;
+        WCHAR leaf[256];
+        memcpy(leaf,part,length*sizeof(WCHAR));
+        leaf[length]=0;
+        // Check the type after opening. FILE_DIRECTORY_FILE together
+        // with FILE_OPEN_NO_RECALL rejects ordinary directories.
+        int directory=!depth || end!=NULL;
+        HANDLE h=relative(depth ? chain[depth-1] : outer,leaf,
+            directory ? DIR_ACCESS|FILE_LIST_DIRECTORY : FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,
+            0x00400000 /* FILE_OPEN_NO_RECALL */,NULL);
+        if (!h) goto finish;
+        chain[depth++]=h;
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!GetFileInformationByHandle(h,&info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_REPARSE_POINT|
+                FILE_ATTRIBUTE_RECALL_ON_OPEN|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))) goto finish;
+        int folder=!!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        if (!regular(h,folder) || (directory && !folder)) goto finish;
+        int hidden=(info.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || ((flags&2) && leaf[0]==L'.');
+        if (hidden && !(flags&1)) goto finish;
+        if (depth==1) {
+            if (!identity(h,ids) || !exact_path(h,path)) goto finish;
+            if (m) {
+                path[n]=L'\\';
+                wcscpy(path+n+1,relative_name);
+                part=relative_name;
+                continue;
+            }
+        }
+        if (!end) {
+            if (!identity(h,ids+3) || ids[0]!=ids[3] || !exact_path(h,path)) goto finish;
+            ids[6]=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
+            ids[7]=info.dwFileAttributes;
+            memcpy(stamp,ids,sizeof(ids));
+            result=folder ? 2 : 1;
+            break;
+        }
+        part=end+1;
+    }
+finish:
+    while (depth) CloseHandle(chain[--depth]);
+    if (outer) CloseHandle(outer);
+    free(path);
+    return result;
+}
+
 // 0 failure, 1 loaded or committed, 2 absent, 3 conflict, 4 contended,
 // 5 publication or cleanup needs inspection. No path-based deletion.
 int32_t arke_profile(const WCHAR *base, uint8_t *bytes, size_t capacity,

@@ -119,9 +119,17 @@ The existing clipboard commands use their earlier transfer implementation.
 The [global result reducer](index_results.blood) has native tests for
 opposite worker completion orders, duplicate paths, invalid components
 and the 5,000-result cap. The [maintenance policy](index_policy.blood)
-ports the Rust size, idle and time thresholds. Neither component serves
-desktop queries yet. Persistent storage, live access verification, workers,
-indexed locations UI and additional search predicates remain open.
+ports the Rust size, idle and time thresholds. The [NTFS probe](index_probe.blood)
+checks root and entry identity, directory listing access along the path,
+visibility and current size. The private [profile fixture](test_profile.py)
+revokes an ancestor's listing permission while its child stays readable,
+denies sharing, replaces the root while retaining the child, replaces the
+child at the same path and changes its size in place. The probe rejects
+paths deeper than 256 components below the chosen root. It does not
+authorize opening a result or guarantee continued access after it returns.
+None of these components serves desktop queries yet. Persistent storage,
+periodic revalidation, workers, indexed locations UI and additional search
+predicates remain open.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
 ## Baseline checks for cutover

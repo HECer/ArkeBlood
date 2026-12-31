@@ -11,13 +11,13 @@ from test_interrupted import build_host, copy_package, inject
 
 def run(exe, base, mode, expected, fault=""):
     result = subprocess.run([exe, base, mode], timeout=30, env=dict(os.environ, PROFILE_FAULT=fault),
-                            creationflags=subprocess.CREATE_NO_WINDOW)
+                            stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode != expected:
-        raise AssertionError((mode, result.returncode, expected))
+        raise AssertionError((mode, result.returncode, expected, result.stderr))
 
 
-def race(exe, root, change):
-    with subprocess.Popen([exe, root, "wait"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def race(exe, root, change, mode="wait", expected=3):
+    with subprocess.Popen([exe, root, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW) as first:
         deadline = Timer(30, first.kill)
         deadline.start()
@@ -26,12 +26,76 @@ def race(exe, root, change):
                 raise AssertionError("first window did not finish loading")
             change()
             first.communicate(b"go\n", timeout=15)
-            assert first.returncode == 3, first.returncode
+            assert first.returncode == expected, first.returncode
         finally:
             deadline.cancel()
             deadline.join()
             if first.poll() is None:
                 first.kill()
+
+
+def check_index_probe(fixture, exe):
+    import ctypes
+    from ctypes import wintypes
+
+    root = fixture / "ArkePreferences-index"
+    root.mkdir()
+    parent = root / ".nested"
+    parent.mkdir()
+    leaf = parent / "資料.txt"
+    leaf.write_bytes(b"abc")
+    run(exe, root, "index-hide", 0)
+    run(exe, root, "index-show", 1)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_dir = kernel.CreateFileW
+    open_dir.restype = wintypes.HANDLE
+    open_dir.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handles = []
+
+    def deny_listing():
+        # Deny sharing of directory reads while the child remains readable.
+        handle = open_dir(str(parent), 1, 0, None, 3, 0x02000000, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        handles.append(handle)
+        assert leaf.read_bytes() == b"abc"
+
+    try:
+        race(exe, root, deny_listing, "index-wait")
+    finally:
+        for handle in handles:
+            assert kernel.CloseHandle(handle)
+    # Only the disposable parent gets an explicit non-inheriting deny.
+    # A direct read of the child must still succeed on this fixture.
+    def permissions(action, rights):
+        tool = Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe"
+        subprocess.run([tool, parent, action, rights, "/L"], check=True, timeout=15,
+                       stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
+
+    def revoke():
+        permissions("/deny", "*S-1-1-0:(RD)")
+        assert leaf.read_bytes() == b"abc"
+
+    try:
+        race(exe, root, revoke, "index-wait")
+    finally:
+        permissions("/remove:d", "*S-1-1-0")
+    run(exe, root, "index-show", 1)
+
+    def replace_root():
+        previous = fixture / "previous"
+        root.rename(previous)
+        root.mkdir()
+        (previous / ".nested").rename(parent)
+
+    race(exe, root, replace_root, "index-wait")
+    alternate = parent / "replacement"
+    alternate.write_bytes(b"abc")
+    race(exe, root, lambda: os.replace(alternate, leaf), "index-wait")
+    race(exe, root, lambda: leaf.write_bytes(b"abcdef"), "index-wait", 1)
+    print("NTFS index identity, ancestor access, visibility and live size checks passed")
 
 
 def faults(root, path):
@@ -112,4 +176,5 @@ if __name__ == "__main__":
             raise RuntimeError("Invalid NTFS test directory")
         # Windows runners may expose the short spelling of TEMP.
         check(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
+        check_index_probe(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
     print("Isolated NTFS profile checks passed")

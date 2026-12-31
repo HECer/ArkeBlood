@@ -50,6 +50,26 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
     let name = std.path.file_name_in(std.path.host_flavor(), base) ?? ""
     if !name.starts_with("ArkePreferences-") { return 101 }
     provide { RenameWin } {
+        if args[1].starts_with("index-") {
+            let root = base.replace("\\", "/")
+            let opts = ListingOptions { dot_hidden: args[1] != "index-wait", show_hidden: args[1] == "index-show" }
+            let path = ".nested/資料.txt"
+            if !index_root(root) { return 105 }
+            if !index_relative(path) { return 106 }
+            let enrolled = probe_index(root, "", opts) ?? return 107
+            if !enrolled.folder { return 108 }
+            let before = probe_index(root, path, opts) ?? return 0
+            if before.folder || before.stamp[6] != 3 { return 103 }
+            if args[1] == "index-wait" {
+                std.sys.Stdio.write_out("ready\n")?
+                let signal = std.sys.Stdio.read_all_bytes(8)?
+                if (signal.to_str() ?? "") != "go\n" { return 102 }
+                let after = probe_index(root, path, opts) ?? return 3
+                if !same_index_entry(before, after) { return 3 }
+                if after.stamp[6] != 6 { return 104 }
+            }
+            return 1
+        }
         let prior = if args[1] == "create" { ProfileSnapshot { status: 2 } } else { read_profile(base) }
         if args[1] == "load" { return prior.status.to_u8() }
         if args[1] == "wait" {
