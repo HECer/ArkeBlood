@@ -1,5 +1,42 @@
 # Windows startup, memory and listing
 
+## Windows modification date search
+
+From `blood`, run `./test_background.ps1 -Suite SearchBaseline` once
+and then `./test_background.ps1 -Suite SearchDates`. The latter builds
+the current Blood driver and its predecessor from Git `112ab4d6`.
+The historical Rust service uses `00edfa53`. All three are release
+executables. The fixture contains 4,096 empty files in 32 directories
+under a Unicode path, with timestamps in July of 2000 through 2003.
+Each process answers four queries. Broad filters return 1,024 paths per
+year, and adding a filename narrows each result to 32. The driver checks
+exact path membership and multiplicity, ignoring rank. Midyear stamps
+avoid ambiguity between the reference clock and the machine offset.
+
+Median wall time in milliseconds including process startup and output.
+One warm-up per executable precedes six measured runs, one per possible
+execution order. The index case builds a new in-memory name index for
+the first query and reuses it for the other three.
+
+| Four queries | Rust | Blood before | Blood batched |
+| --- | ---: | ---: | ---: |
+| Extension and year, fresh scans | 63.63 | 1014.80 | 113.60 |
+| Extension and year, index | 67.85 | 1002.68 | 93.79 |
+| Filename and year, fresh scans | 65.63 | 64.94 | 69.09 |
+| Filename and year, index | 76.74 | 57.31 | 58.96 |
+
+Blood previously called lstat on every matching candidate. After three
+file candidates in a directory, Windows now reads up to 8,192 directory
+entries for that query and keeps one directory's size and modification
+times. Missing names and reparse points fall back to individual checks.
+The persistent NTFS index still probes each match by handle. Enumeration
+is a point-in-time observation and concurrent writes can change results.
+
+Broad queries improved 8.9× and 10.7×. Rust still led on both. Narrow
+queries took 4.15 and 1.65 ms longer than the previous Blood build.
+The workstation was in use, and individual runs varied substantially.
+These measurements exclude rendering and persistent index queries.
+
 ## Saved Windows folder index
 
 Run `./test_background.ps1 -Suite IndexBaseline` once with Rust installed.

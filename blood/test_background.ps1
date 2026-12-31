@@ -394,29 +394,25 @@ fn main() {
         Invoke-Checked python -B bench_index.py $Suite
         return
     }
-    if ($Suite -eq 'SearchDates') {
-        $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
-        if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
-        Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
-        Invoke-Checked python -B test_dates.py
-        Invoke-Checked python -B compare_search.py --dates $reference ./search_bench.exe
-        return
-    }
-    if ($Suite -eq 'SearchCompare') {
+    if ($Suite -in 'SearchCompare','SearchDates') {
         $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
         if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeSearchBuild-').FullName
         try {
-            Invoke-Checked git archive --format=zip -o "$work/source.zip" d2d712fa66b774586eb80a7e9bf49616b2939e55 -- .
+            $baseline = if ($Suite -eq 'SearchDates') { '112ab4d68a79977a381fff08dbbd15799c414bc3' }
+                        else { 'd2d712fa66b774586eb80a7e9bf49616b2939e55' }
+            Invoke-Checked git archive --format=zip -o "$work/source.zip" $baseline -- .
             [IO.Compression.ZipFile]::ExtractToDirectory("$work/source.zip", "$work/source")
             if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
                 throw 'Search builds must use the same locked packages'
             }
             # Use identical per-query output framing for both Blood engines.
             # The older engine predates the explicit search clock argument.
-            git show 3337051136a6260f0c6de379b2354dd571b08641:blood/search_bench.blood |
-                Set-Content -LiteralPath "$work/source/search_bench.blood" -Encoding utf8NoBOM
-            if ($LASTEXITCODE) { throw 'Cannot load historical search driver' }
+            if ($Suite -eq 'SearchCompare') {
+                git show 3337051136a6260f0c6de379b2354dd571b08641:blood/search_bench.blood |
+                    Set-Content -LiteralPath "$work/source/search_bench.blood" -Encoding utf8NoBOM
+                if ($LASTEXITCODE) { throw 'Cannot load historical search driver' }
+            }
             Invoke-Checked blood build arke.search_bench.main --release -o "$work/current.exe"
             $env:BLOOD_OFFLINE = '1'
             Push-Location "$work/source"
@@ -424,7 +420,11 @@ fn main() {
                 Invoke-Checked blood --frozen check
                 Invoke-Checked blood build arke.search_bench.main --release -o "$work/before.exe"
             } finally { Pop-Location }
-            Invoke-Checked python -B compare_search.py $reference "$work/before.exe" "$work/current.exe"
+            if ($Suite -eq 'SearchDates') {
+                Invoke-Checked python -B compare_search.py --dates $reference "$work/before.exe" "$work/current.exe"
+            } else {
+                Invoke-Checked python -B compare_search.py $reference "$work/before.exe" "$work/current.exe"
+            }
         } finally {
             $dir = Get-Item -LiteralPath $work
             if ($dir.FullName -ne $work -or $dir.LinkType -or

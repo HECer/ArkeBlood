@@ -19,7 +19,7 @@ test "Unicode whitespace separates filters but stays literal in quoted path term
 }
 
 test "Unicode path terms select the same siblings after index reuse and repair" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/projects/資料")?
         std.sys.Fs.make_dir_all("/library/projects/docs")?
         std.sys.write_text("/library/projects/資料/note.txt", "")?
@@ -48,7 +48,7 @@ test "Unicode path terms select the same siblings after index reuse and repair" 
 }
 
 test "folder terms match the full parent in both scans and a reused index" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/Pictures/古")?
         std.sys.Fs.make_dir_all("/library/Old Docs")?
         std.sys.write_text("/library/Pictures/古/report-cover.png", "abc")?
@@ -78,7 +78,7 @@ test "folder terms match the full parent in both scans and a reused index" {
 }
 
 test "recursive path hits include descendants without dropping independent filters" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/Docs/Report-old/nested")?
         std.sys.Fs.make_dir_all("/library/Docs/other")?
         std.sys.write_text("/library/Docs/Report-old/nested/inside.bin", "abc")?
@@ -153,7 +153,7 @@ test "watch paths identify both rename branches and reject ambiguous roots" {
 }
 
 test "partial index refresh preserves siblings and matches a full rescan" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/Docs")?
         std.sys.Fs.make_dir_all("/library/Docs2")?
         std.sys.write_text("/library/Docs/first.txt", "")?
@@ -200,7 +200,7 @@ test "index repair drops vanished rows and never commits cancelled work" {
 }
 
 test "index covers nonmatches and refreshes size metadata for the next query" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.write_text("/library/docs/paper.txt", "")?
         let s = browser("/library")
@@ -232,7 +232,7 @@ test "index covers nonmatches and refreshes size metadata for the next query" {
 }
 
 test "no reuse without watcher or after a cancelled search" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         let s = browser("/library")
         settle_search(mut s)
@@ -266,7 +266,7 @@ test "index respects the payload budget and cancellation during reuse" {
     assert record_name(mut index, "a", "a", .File, false)
     let current = std.sync.Atomic.new<u64>(4)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         let result = query_index("/library", clauses("a"), index, current, 3)
         assert !result.reused && result.items.is_empty()
     }
@@ -318,7 +318,7 @@ test "type aliases and repeated alternatives combine with quoted phrases" {
 }
 
 test "size filters count bytes and ignore directories unless explicitly requested" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.write_text("/library/a.txt", "報")?
         std.sys.write_text("/library/b.txt", "")?
@@ -368,7 +368,7 @@ test "filename wildcards combine with extensions and other patterns" {
 }
 
 test "standalone filters target the result regardless of path position" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs/report-old")?
         std.sys.Fs.make_dir_all("/library/other")?
         std.sys.write_text("/library/docs/report.txt", "a")?
@@ -406,13 +406,13 @@ test "search combines anchors extensions exclusions and wildcards" {
     assert !skip_tree("gmt-project-2026-reporting")
 }
 
-fn settle_search(mut s: Browser) needs { std.sys.Fs } {
+fn settle_search(mut s: Browser) needs { std.sys.Fs, RenameWin } {
     let reply = read_pending(mut s)
     finish_read(mut s, move reply)
 }
 
 test "filter fallback and recursive navigation keep nested hits read only" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.Fs.make_dir_all("/library/.snapshots")?
         std.sys.write_text("/library/docs/report.txt", "a")?

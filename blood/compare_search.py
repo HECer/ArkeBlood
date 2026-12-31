@@ -41,7 +41,7 @@ def compare(hosts, root, label, cases, mode):
     samples = {name: [] for name, _ in hosts}
     for _, exe in hosts:
         measure(exe, root, mode, cases)
-    for order in list(permutations(hosts)) * (3 if len(hosts) == 2 else 1):
+    for order in permutations(hosts):
         for name, exe in order:
             samples[name].append(measure(exe, root, mode, cases))
     for name, values in samples.items():
@@ -118,8 +118,8 @@ def filter_order(rust, blood):
         print("Filter order passed:", len(cases), "shared queries per mode", flush=True)
 
 
-def compare_dates(rust, blood):
-    hosts = [("Rust", rust), ("Blood", blood)]
+def compare_dates(rust, before, blood):
+    hosts = [("Rust", rust), ("Before", before), ("Blood", blood)]
     with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
         root = Path(work)
         years = {year: [] for year in range(2000, 2004)}

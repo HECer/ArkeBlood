@@ -143,7 +143,7 @@ test "preview handles binary, malformed UTF-8, empty files, and links" {
 }
 
 test "preview dismiss cancels stale replies without changing the listing or selection" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library")?
         std.sys.write_text("/library/a.txt", "資料")?
         let s = browser("/library")

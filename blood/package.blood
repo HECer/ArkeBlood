@@ -5,6 +5,7 @@ Package {
     ffi: Ffi {
         symbols: ["MoveFileExW", "GetLastError", "arke_profile", "arke_bin_operation", "arke_zip_read",
             "arke_profile_path", "arke_ui_locale", "arke_index_probe",
+            "arke_search_start", "arke_search_next", "arke_search_end",
             "arke_snapshot_purge",
             "arke_pack_open", "arke_pack_free", "arke_pack_flush",
             "arke_snapshot_open", "arke_snapshot_read", "arke_snapshot_write", "arke_snapshot_crc", "arke_snapshot_publish",

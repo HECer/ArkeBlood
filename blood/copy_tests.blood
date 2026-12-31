@@ -8,7 +8,7 @@ test "copy labels keep dotfiles and folder extensions intact" {
 }
 
 test "selection follows names across refreshes and clears on navigation" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.write_text("/library/b", "original")?
         let s = browser("/library")

@@ -3,6 +3,10 @@ namespace arke
 // All modes run the same query engine and print every hit for verification.
 // The fixture is immutable, so the benchmark needs no watcher.
 pub fn arke.search_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    provide { RenameWin } { run_search_batch()? }
+}
+
+fn run_search_batch() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, RenameWin } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() < 3 || (args[1] != "scan" && args[1] != "index" && args[1] != "update") { return 2 }
     let enabled = args[1] != "scan"

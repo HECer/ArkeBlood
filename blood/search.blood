@@ -40,6 +40,7 @@ fn predicate(word: str) -> Predicate {
 }
 
 struct Query {
+    fast_attributes: bool = false,
     relative_term: str = "",
     leaf_term: str = "",
     kind: Option<std.sys.FileKind> = .None,
@@ -334,9 +335,49 @@ fn update_index(root: str, options: ListingOptions, branches: Vec<str>, move ind
 }
 
 // Keep size predicates fresh even when the name index is reused.
-fn metadata_matches(root: str, name: str, kind: std.sys.FileKind, terms: Query, mut result: SearchResults) -> bool needs { std.sys.Fs } {
+struct FileMetadata { size: u64, modified: i64 }
+struct SiblingMetadata {
+    parent: str = "",
+    seen: u64 = 0,
+    entries: Map<str, FileMetadata> = Map.new<str, FileMetadata>(),
+}
+
+// Keep only one directory during one query. Narrow queries avoid an
+// extra directory scan. Missing or excluded names fall back to lstat.
+fn read_siblings(mut batch: SiblingMetadata, current: std.sync.Atomic<u64>, generation: u64) needs { RenameWin } {
+    let cursor = RenameWin.search_start(pane_path(child_path(batch.parent, "*")))
+    if cursor == 0 { return }
+    defer { RenameWin.search_end(cursor) }
+    let name = Vec.filled<u16>(256, 0)
+    let data = Vec.filled<u64>(2, 0)
+    for i in 0..8192 {
+        if current.load(.Acquire) != generation { return }
+        let n = RenameWin.search_next(cursor, mut name.items.slice_mut(0, 256), mut data.items.slice_mut(0, 2))
+        if n == -2 { continue }
+        if n <= 0 { return }
+        let leaf = std.sys.utf16_to_utf8(name.slice(0, n.to_u64())) ?? continue
+        batch.entries.insert(move leaf, FileMetadata { size: data[0], modified: filetime_seconds(data[1]) })
+    }
+}
+
+fn metadata_matches(root: str, name: str, kind: std.sys.FileKind, terms: Query, mut result: SearchResults,
+                    mut batch: SiblingMetadata, current: std.sync.Atomic<u64>, generation: u64) -> bool needs { std.sys.Fs, RenameWin } {
     if terms.modified is .None && (kind != .File || terms.size is .None) { return true }
-    let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
+    let path = child_path(root, name)
+    if terms.fast_attributes && kind == .File && !path.ends_with(".") && !path.ends_with(" ") {
+        let parent = std.path.parent_in(.Windows, path) ?? ""
+        if parent != batch.parent { batch = SiblingMetadata { parent: parent.clone() } }
+        batch.seen += 1
+        if batch.seen == 4 && !parent.is_empty() { read_siblings(mut batch, current, generation) }
+        let leaf = std.path.file_name_in(.Windows, path) ?? ""
+        let cached: Option<FileMetadata> = try { .Some(batch.entries.get(leaf)?) } catch { std.NotFound {} => .None }
+        if cached is .Some(info) {
+            if terms.size is .Some(range) && (info.size < range.low || info.size > range.high) { return false }
+            if terms.modified is .Some(period) { return date_matches(period, info.modified) }
+            return true
+        }
+    }
+    let info = try { std.sys.Fs.lstat(path)? } catch {
         std.sys.IoError { .. } => { result.unavailable += 1; return false }
     }
     if info.kind != kind { result.unavailable += 1; return false }
@@ -351,8 +392,9 @@ fn parent_hit(terms: Query, relative: str) -> bool {
 }
 
 fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.Atomic<u64>, generation: u64)
-    -> SearchResults needs { std.sys.Fs } {
+    -> SearchResults needs { std.sys.Fs, RenameWin } {
     let result = SearchResults { reused: true }
+    let batch = SiblingMetadata {}
     // Consecutive siblings usually share a parent, even after branch repair.
     let previous = ""
     let checked = false
@@ -373,7 +415,7 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
             if !include { continue }
             if !inherited && !terms.leaf_term.is_empty() && !row.key.contains(terms.leaf_term) { continue }
         }
-        if !metadata_matches(root, row.name, row.kind, terms, mut result) { continue }
+        if !metadata_matches(root, row.name, row.kind, terms, mut result, mut batch, current, generation) { continue }
         if result.items.len() == SEARCH_LIMIT {
             result.capped = true
             break
@@ -385,8 +427,9 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
 
 fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: SearchClock,
                  current: std.sync.Atomic<u64>, generation: u64, build_index: bool, move prior: Option<SearchIndex>) -> SearchResults
-    needs { std.sys.Fs } fails { std.sys.IoError } {
+    needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
     let terms = timed_clauses(spec.text, spec.recursive, clock)
+    terms.fast_attributes = clock.native && local_address(root, .Windows)
     if clock.failed && terms.modified is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: root.clone() } }
     if current.load(.Acquire) != generation { return SearchResults {} }
     if move prior is .Some(index) {
@@ -397,6 +440,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: Se
         return hits
     }
     let building = spec.recursive && build_index
+    let batch = SiblingMetadata {}
     let index = SearchIndex {}
     let result = SearchResults {}
     let fallback = Vec.new<Item>()
@@ -442,7 +486,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: Se
                 }
             }
             if !exact && !fuzzy { continue }
-            if !descend && !metadata_matches(root, name, entry.kind, terms, mut result) { continue }
+            if !descend && !metadata_matches(root, name, entry.kind, terms, mut result, mut batch, current, generation) { continue }
             if spec.recursive && result.items.len() == SEARCH_LIMIT {
                 result.capped = true
                 break

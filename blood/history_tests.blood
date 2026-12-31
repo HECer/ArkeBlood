@@ -1,11 +1,11 @@
 namespace arke
 
-fn finish_history_read(mut s: Browser) needs { std.sys.Fs } {
+fn finish_history_read(mut s: Browser) needs { std.sys.Fs, RenameWin } {
     let reply = read_pending(mut s)
     finish_read(mut s, move reply)
 }
 
-fn history_visit(mut s: Browser, path: str) needs { std.sys.Fs } {
+fn history_visit(mut s: Browser, path: str) needs { std.sys.Fs, RenameWin } {
     navigate(mut s, path, .Visit)
     finish_history_read(mut s)
     assert s.pane.path == path
@@ -17,7 +17,7 @@ fn history_row(s: Browser, offset: u64, forward: bool) -> Action {
 }
 
 test "history jumps preserve skipped visits in both directions" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for name in ["a","b","c","d","e"] { std.sys.Fs.make_dir_all("/$name")? }
         let s = browser("/a")
         finish_history_read(mut s)
@@ -46,7 +46,7 @@ test "history jumps preserve skipped visits in both directions" {
 }
 
 test "history menu excludes empty directions and caps each list at fifteen" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for i in 0..20 { std.sys.Fs.make_dir_all("/d$i")? }
         let s = browser("/d0")
         finish_history_read(mut s)
@@ -62,7 +62,7 @@ test "history menu excludes empty directions and caps each list at fifteen" {
 }
 
 test "history rows follow visit IDs across navigation and ignore discarded branches" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for path in ["/one/src","/two/src","/b","/c","/e"] { std.sys.Fs.make_dir_all(path)? }
         let s = browser("/one/src")
         finish_history_read(mut s)
@@ -80,7 +80,7 @@ test "history rows follow visit IDs across navigation and ignore discarded branc
 }
 
 test "pinned tabs keep local history locked but allow cross-tab returns" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/sub")?
         std.sys.Fs.make_dir_all("/other")?
         let s = browser("/other")
@@ -103,7 +103,7 @@ test "pinned tabs keep local history locked but allow cross-tab returns" {
 }
 
 test "split history ignores another pane's rows and cancelled jumps" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for path in ["/a","/b","/c","/d"] { std.sys.Fs.make_dir_all(path)? }
         let s = browser("/a")
         finish_history_read(mut s)
@@ -129,7 +129,7 @@ test "split history ignores another pane's rows and cancelled jumps" {
 }
 
 test "failed history jump leaves the timeline alone" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for path in ["/a","/b","/c"] { std.sys.Fs.make_dir_all(path)? }
         let s = browser("/a")
         finish_history_read(mut s)
@@ -147,7 +147,7 @@ test "failed history jump leaves the timeline alone" {
 }
 
 test "history jumps and tab switches round trip across twelve steps" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for path in ["/a","/b","/c","/d","/e","/f"] { std.sys.Fs.make_dir_all(path)? }
         let s = browser("/a")
         finish_history_read(mut s)

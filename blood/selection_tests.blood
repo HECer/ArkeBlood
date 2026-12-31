@@ -27,7 +27,7 @@ test "cursor follows a reordered name and does not fall back to another row" {
 }
 
 test "page motion coalesces, blocks operations and ignores cancelled replies" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         let s = transfer_fixture()
         s.pane.entries = []
         s.pane.selection = Selection {}
@@ -150,7 +150,7 @@ fn list_sequence(recursive: bool) {
 }
 
 test "same name changing kind drops selection and cannot enter copy" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library")?
         std.sys.write_text("/library/letter", "abc")?
         let s = browser("/library")

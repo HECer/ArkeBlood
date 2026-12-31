@@ -17,8 +17,12 @@ fn probe_index(root: str, name: str, options: ListingOptions) -> Option<IndexPro
     if code != 1 && code != 2 { return .None }
     // The ninth word is live FILETIME, never part of a persisted identity.
     let ticks = stamp.pop() ?? return .None
-    let seconds: i64 = if ticks == 0 { 0 } else { (ticks / 10000000).to_i64() - 11644473600 }
-    .Some(IndexProbe { stamp: move stamp, folder: code == 2, modified: seconds })
+    .Some(IndexProbe { stamp: move stamp, folder: code == 2, modified: filetime_seconds(ticks) })
+}
+
+fn filetime_seconds(ticks: u64) -> i64 {
+    if ticks == 0 { return 0 }
+    (ticks / 10000000).to_i64() - 11644473600
 }
 
 fn same_index_entry(saved: IndexProbe, current: IndexProbe) -> bool {

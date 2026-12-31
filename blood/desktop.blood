@@ -179,7 +179,7 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     })
 }
 
-fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> ReadResult needs { std.sys.Fs } {
+fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> ReadResult needs { std.sys.Fs, RenameWin } {
     if request.action is .LoadPreview { offset, hex } {
         let preview = if current.load(.Acquire) == request.generation {
             try { read_preview(request.path, offset, hex)? } catch {

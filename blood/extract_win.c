@@ -1019,6 +1019,45 @@ int32_t arke_index_next(uint64_t value, WCHAR *leaf, size_t capacity, uint64_t *
     }
 }
 
+// Ordinary search only. Never use these path attributes as an identity
+// proof, to authorize access or in place of the persistent index probe.
+typedef struct {
+    HANDLE handle;
+    WIN32_FIND_DATAW data;
+    int started;
+} SearchCursor;
+
+uint64_t arke_search_start(const WCHAR *pattern) {
+    SearchCursor *search = calloc(1, sizeof(*search));
+    if (!search) return 0;
+    search->handle = FindFirstFileExW(pattern, FindExInfoBasic, &search->data,
+                                     FindExSearchNameMatch, NULL, 0);
+    if (search->handle == INVALID_HANDLE_VALUE) { free(search); return 0; }
+    return (uint64_t)(uintptr_t)search;
+}
+
+int32_t arke_search_next(uint64_t cursor, WCHAR *name, size_t capacity, uint64_t *out, size_t words) {
+    SearchCursor *search = (SearchCursor *)(uintptr_t)cursor;
+    if (!search || !name || !out || words != 2) return -1;
+    WIN32_FIND_DATAW *data = &search->data;
+    if (search->started && !FindNextFileW(search->handle, data))
+        return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+    search->started = 1;
+    if (data->dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return -2;
+    size_t n = wcslen(data->cFileName);
+    if (!n || n > capacity) return -2;
+    memcpy(name, data->cFileName, n * sizeof(WCHAR));
+    out[0] = ((uint64_t)data->nFileSizeHigh << 32) | data->nFileSizeLow;
+    out[1] = ((uint64_t)data->ftLastWriteTime.dwHighDateTime << 32) | data->ftLastWriteTime.dwLowDateTime;
+    return (int32_t)n;
+}
+
+void arke_search_end(uint64_t cursor) {
+    SearchCursor *search = (SearchCursor *)(uintptr_t)cursor;
+    FindClose(search->handle);
+    free(search);
+}
+
 // Metadata only. Hold the root and every ancestor without delete sharing
 // until the last identity is sampled. Directory listing access is required
 // even when the caller can traverse to a child by its known name.

@@ -3,7 +3,7 @@
 // Additional terms under section 7 of the license: see NOTICE.
 namespace arke
 
-struct SearchClock { now: i64 = 0, offset: i64 = 0, failed: bool = false, language: Language = .English }
+struct SearchClock { now: i64 = 0, offset: i64 = 0, failed: bool = false, language: Language = .English, native: bool = false }
 struct DateRange { low: i64 = std.i64.MIN, high: i64 = std.i64.MAX }
 
 fn search_clock(text: str, lang: Language) -> SearchClock needs { std.sys.Clock } {
@@ -12,7 +12,7 @@ fn search_clock(text: str, lang: Language) -> SearchClock needs { std.sys.Clock 
     let offset = try { std.sys.Clock.zone_offset(stamp)? } catch {
         std.sys.IoError { .. } => return SearchClock { failed: true, language: lang }
     }
-    SearchClock { now: std.i64.div_floor(stamp.ns, 1000000000), offset: offset, language: lang }
+    SearchClock { now: std.i64.div_floor(stamp.ns, 1000000000), offset: offset, language: lang, native: std.os.target() is .Windows }
 }
 
 fn date_number(value: str) -> Option<i64> {

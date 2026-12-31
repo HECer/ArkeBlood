@@ -1,7 +1,7 @@
 namespace arke
 
 test "cycling twenty tabs never retains an inactive live listing or index" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         let s = browser("/library")
         for i in 0..20 {
@@ -40,7 +40,7 @@ test "cycling twenty tabs never retains an inactive live listing or index" {
 }
 
 test "split view owns two independent locations and restores the active side" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.Fs.make_dir_all("/other/books")?
         let s = browser("/library")
@@ -76,7 +76,7 @@ test "split view owns two independent locations and restores the active side" {
 }
 
 test "a stalled side cannot take both worker slots or change the survivor after close" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         let s = browser("/library")
         open_side(mut s, "/library/docs")

@@ -1,7 +1,7 @@
 namespace arke
 
 test "late settings respect hidden overrides and new tabs inherit committed defaults" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/z")?
         std.sys.write_text("/library/.hidden", "text")?
         std.sys.write_text("/library/a", "text")?

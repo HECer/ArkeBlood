@@ -1,7 +1,7 @@
 namespace arke
 
 test "window title follows committed tabs and searches without exposing the draft" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/alpha")?
         std.sys.Fs.make_dir_all("/library/資料")?
         let s = browser("/library/alpha")
@@ -33,7 +33,7 @@ test "window title follows committed tabs and searches without exposing the draf
 }
 
 test "opening more than eight folders respects pinned tabs and reports the skipped count" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         for i in 0..10 { std.sys.Fs.make_dir_all("/library/d$i")? }
         let s = browser("/library")
         let root = read_pending(mut s)
@@ -52,7 +52,7 @@ test "opening more than eight folders respects pinned tabs and reports the skipp
 
 // Rust tabs_and_panes::ctrl_enter_opens_every_selected_folder.
 test "selected folders open in listing order with the first in front" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/one")?
         std.sys.Fs.make_dir_all("/library/three")?
         std.sys.Fs.make_dir_all("/library/two")?
@@ -102,7 +102,7 @@ test "empty chooser opens the current directory and split choice activates its t
 }
 
 test "numbered chooser distinguishes identical paths and ignores stale pane identifiers" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         let s = browser("/library")
         let root = read_pending(mut s)
@@ -131,7 +131,7 @@ test "numbered chooser distinguishes identical paths and ignores stale pane iden
 }
 
 test "choosing a saved split side records that side in cross-tab history" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.Fs.make_dir_all("/other")?
         let s = browser("/library")
@@ -169,7 +169,7 @@ test "choosing a saved split side records that side in cross-tab history" {
 }
 
 test "middle click inserts a background tab without a new read or a timeline entry" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         let s = browser("/library")
         let first = read_pending(mut s)
@@ -192,7 +192,7 @@ test "middle click inserts a background tab without a new read or a timeline ent
 }
 
 test "window Back and Forward cross a tab boundary only after successful enumeration" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library")?
         std.sys.Fs.make_dir_all("/other/docs")?
         let s = browser("/library")
@@ -234,7 +234,7 @@ test "window Back and Forward cross a tab boundary only after successful enumera
 }
 
 test "switching tabs restores only current names and rejects late reads and stale row actions" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, RenameWin } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.Fs.make_dir_all("/other")?
         let s = browser("/library")

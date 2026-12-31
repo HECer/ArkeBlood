@@ -49,6 +49,9 @@ struct Editor {
 
 // Both Win32 calls are thread-safe. Last-error state belongs to this worker thread.
 shareable extern service RenameWin {
+    fn search_start(@ptr pattern: [u16]) -> u64 = "arke_search_start"
+    fn search_next(cursor: u64, mut name: [u16], mut data: [u64]) -> i32 = "arke_search_next"
+    fn search_end(cursor: u64) = "arke_search_end"
     fn pack_open(parent: u64, @ptr leaf: [u16], mut proof: [u64]) -> u64 = "arke_pack_open"
     fn pack_free(parent: u64, @ptr leaf: [u16]) -> i32 = "arke_pack_free"
     fn pack_flush(parent: u64, @ptr leaf: [u16], file: u64, length: u64, level: u64) -> i32 = "arke_pack_flush"

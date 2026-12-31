@@ -223,7 +223,7 @@ public static class ArkeInput {
         Invoke-Control $labels[3]
         Set-NameField 'dm:1990' 'Search names'
         Invoke-Control Filter
-        $empty = if ($Locale -eq 'de-AT') { '0 Elemente' } else { '0 個項目' }
+        $empty = if ($Locale -eq 'de-AT') { "0 Elemente" } else { '0 個項目' }
         Wait-Control $empty
         $range = if ($Locale -eq 'de-AT') { 'dm:gestern..heute' } else { 'dm:昨天..今天' }
         Set-NameField $range 'Search names'
