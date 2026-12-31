@@ -282,7 +282,7 @@ test "type aliases and repeated alternatives combine with quoted phrases" {
     assert accepts(excluded, "report.txt", .File, false)
 }
 
-test "size filters count bytes and ignore directories in both search modes" {
+test "size filters count bytes and ignore directories unless explicitly requested" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?
         std.sys.write_text("/library/a.txt", "報")?
@@ -295,6 +295,17 @@ test "size filters count bytes and ignore directories in both search modes" {
         handle(mut s, .Filter)
         settle_search(mut s)
         assert s.pane.entries.len() == 1 && s.pane.entries[0].name == "b.txt"
+        let directories = ["folder: size:empty", "size:<1kb folder:", "file: size:0 folder:"]
+        for query in directories {
+            s.pane.watch_ready = true
+            handle(mut s, .QueryInput { text: query.clone() })
+            handle(mut s, .SearchTree)
+            settle_search(mut s)
+            assert s.pane.entries.len() == 1 && s.pane.entries[0].name == "docs"
+        }
+        assert !accepts(clauses("type:folder size:empty"), "docs", .Dir, false)
+        assert !accepts(clauses("folder: size:tiny"), "docs", .Dir, false)
+        assert !accepts(clauses("ext:pdf"), ".pdf", .File, false)
         let values = ["3..4", "<4", ">3", ">=3", "<=3", "=4", "1kb", "tiny"]
         let counts: Vec<u64> = [2, 2, 1, 2, 2, 1, 0, 2]
         for i in 0..values.len() {
@@ -303,6 +314,49 @@ test "size filters count bytes and ignore directories in both search modes" {
             settle_search(mut s)
             assert s.pane.entries.len() == counts[i]
         }
+    }
+}
+
+test "filename wildcards combine with extensions and other patterns" {
+    let all = clauses("*.*")
+    assert accepts(all, "readme", .File, false) && accepts(all, "src", .Dir, false)
+    let pair = clauses("a* ??.txt")
+    assert accepts(pair, "ab.txt", .File, false)
+    assert !accepts(pair, "axb", .File, false) && !accepts(pair, "xb.txt", .File, false)
+    assert !accepts(pair, "a.txt", .File, false)
+    let docs = clauses("report* ext:docx foo")
+    assert accepts(docs, "report_foo.docx", .File, false)
+    assert !accepts(docs, "foo report.docx", .File, false)
+    assert !accepts(docs, "report_foo.txt", .File, false)
+    assert !accepts(clauses("\"a*b\""), "axb", .File, false)
+    assert !accepts(clauses("foo:b*"), "foo:bar", .File, false)
+}
+
+test "standalone filters target the result regardless of path position" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs/report-old")?
+        std.sys.Fs.make_dir_all("/library/other")?
+        std.sys.write_text("/library/docs/report.txt", "a")?
+        std.sys.write_text("/library/docs/report.pdf", "b")?
+        std.sys.write_text("/library/other/report.txt", "c")?
+        let s = browser("/library")
+        settle_search(mut s)
+        let queries = ["file: docs/report ext:txt", "docs/report file: ext:txt",
+            "r*.txt docs/report", "docs/report r*.txt", "folder: file: docs/report *.txt",
+            "!folder: docs/report !*.pdf", "docs/*.txt"]
+        for i in 0..queries.len() {
+            s.pane.watch_ready = true
+            handle(mut s, .QueryInput { text: queries[i].clone() })
+            handle(mut s, .SearchTree)
+            settle_search(mut s)
+            if i > 0 { assert s.pane.notice == "Indexed results" }
+            assert s.pane.entries.len() == 1
+            assert s.pane.entries[0].name == child_path("docs", "report.txt")
+        }
+        handle(mut s, .QueryInput { text: "file: folder: docs/report" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.pane.entries.len() == 1 && s.pane.entries[0].key == "report-old"
     }
 }
 

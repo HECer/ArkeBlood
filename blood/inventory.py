@@ -11,6 +11,24 @@ MARKER = r"^[[:space:]]*#\[([[:alnum:]_]+::)*test(\]|\()"
 FUNCTION = r"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+"
 # Links identify shared assertions. No case is automatically certified as ported.
 LINKS = {
+    "crates/core/src/sort.rs": {
+        "natural_order": "Explorer fallback order",
+        "symbols_go_before_digits": "Explorer fallback order",
+        "natural_handles_cjk": "Explorer fallback order",
+    },
+    "crates/core/src/wildcard.rs": {
+        "detects_wildcards": "wildcard detection",
+        "star_dot_star_matches_everything": "star_dot_star_matches_everything",
+        "extension_and_prefix_patterns": "extension_and_prefix_patterns",
+        "middle_star_and_question_mark": "middle_star_and_question_mark",
+    },
+    "crates/core/src/index_query.rs": {
+        "wildcard_names_are_filters": "filename wildcards combine with extensions and other patterns",
+        "parses_names_and_filters": "standalone filters target the result regardless of path position",
+        "size_and_date_forms": "binary sizes decimals boundaries saturation and malformed values",
+        "accepts_checks_every_filter": "size filters count bytes and ignore directories unless explicitly requested",
+        "type_and_content_terms": "type aliases and repeated alternatives combine with quoted phrases",
+    },
     "crates/app/src/tests/tabs_and_panes.rs": {
         "tabs_open_switch_and_close": "middle click inserts a background tab without a new read or a timeline entry",
         "ctrl_enter_opens_every_selected_folder": "selected folders open in listing order with the first in front",

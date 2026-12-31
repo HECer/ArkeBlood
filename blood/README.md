@@ -140,6 +140,9 @@ Use `docs\report ext:pdf` to find PDF names containing "report" anywhere
 under a folder whose full path contains "docs". The last slash or backslash
 separates the folder and name terms. A trailing slash filters by folder
 alone. Both fresh scans and cached searches use the full containing path.
+Standalone filename patterns and kind filters can appear on either side
+of a path. For example, `r*.txt docs/report` and `docs/report r*.txt`
+give the same results. The last `file:` or `folder:` wins.
 
 Use double quotes to match a phrase such as `"annual report"`. Combine
 `type:document,image` with `size:1.5mb..10mb` for documents or images in
@@ -148,7 +151,9 @@ that inclusive byte range. Repeated type or extension terms add alternatives.
 folder, document, image, audio, video, archive, code and app. They use file
 extensions, including camera RAW formats and disk images.
 
-Size filters apply to files only. Use `=`, `<`, `<=`, `>` or `>=`, or a named
+Size filters apply to files by default. With an explicit `folder:`, the
+listing treats directories as zero bytes, even if they contain files.
+Use `=`, `<`, `<=`, `>` or `>=`, or a named
 range from empty, tiny, small, medium, large, huge and gigantic. Units run
 from bytes to TB in powers of 1024. The worker checks size after matching
 the name and type and reports any missing sizes. Decimal values truncate to

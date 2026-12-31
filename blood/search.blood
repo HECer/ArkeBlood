@@ -34,11 +34,12 @@ fn predicate(word: str) -> Predicate {
         return .Prefix { text: word[1..word.len()].clone() }
     }
     if word.ends_with("$$") { return .Suffix { text: word[0..word.len()-1].clone() } }
-    if has_wildcard(word) { return .Pattern { glob: compile_pattern(word) } }
+    if has_wildcard(word) && !word.contains(":") { return .Pattern { glob: compile_pattern(word) } }
     .Term { text: word.clone() }
 }
 
 struct Query {
+    kind: Option<std.sys.FileKind> = .None,
     names: Vec<Clause> = [],
     folders: Vec<Clause> = [],
     extensions: Vec<str> = [],
@@ -80,6 +81,14 @@ fn clauses(text: str) -> Query {
         let negative = token.starts_with("!") && token.len() > 1
         let start: u64 = if negative { 1 } else { 0 }
         let word = token[start..token.len()].clone()
+        // Standalone filters constrain the result even before a path term.
+        // As in Query::apply_filter, the last explicit kind wins.
+        if word == "file:" || word == "folder:" {
+            if negative { terms.names.push(search_clause(token)) }
+            else if word == "folder:" { terms.kind = .Some(.Dir) }
+            else { terms.kind = .Some(.File) }
+            continue
+        }
         if !negative && word.starts_with("size:") {
             if size_filter(word[5..word.len()]) is .Some(range) {
                 terms.size = .Some(range)
@@ -112,12 +121,16 @@ fn clauses(text: str) -> Query {
         }
         if !negative && word.starts_with("*.") && word.len() > 2 {
             let ext = word[2..word.len()].clone()
-            if !has_wildcard(ext) && !ext.contains(".") {
+            if !has_wildcard(ext) && !ext.contains(".") && !ext.contains("/") && !ext.contains("\\") {
                 terms.extensions.push(move ext)
                 continue
             }
         }
         let part = token.replace("\\", "/")
+        if has_wildcard(part) && !part.contains("/") && !part.contains(":") && !part.contains("\"") {
+            terms.names.push(search_clause(part))
+            continue
+        }
         for i in 0..part.len() {
             if part.byte(i) == 47 { split = words.len(); cut = i+1 }
         }
@@ -157,7 +170,12 @@ fn letters(haystack: str, needle: str) -> bool {
 }
 
 fn accepts(terms: Query, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
-    if terms.size is .Some(_) && kind != .File { return false }
+    if terms.kind is .Some(required) && kind != required { return false }
+    // Rust listings give folders size zero. Only an explicit folder:
+    // overrides the implicit file filter, regardless of filter order.
+    if terms.size is .Some(range) && kind != .File {
+        if !(terms.kind is .Some(.Dir)) || range.low != 0 { return false }
+    }
     let check_type = !terms.types.is_empty() || !terms.excluded_types.is_empty()
     if check_type || !terms.extensions.is_empty() || !terms.excluded_extensions.is_empty() {
         let ext = std.path.extension(key) ?? ""
@@ -311,7 +329,7 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
             }
             if !include { continue }
         }
-        if terms.size is .Some(range) {
+        if row.kind == .File && terms.size is .Some(range) {
             if !size_matches(root, row.name, range, mut result) { continue }
         }
         if result.items.len() == SEARCH_LIMIT {
@@ -376,7 +394,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
                 if info.kind == .Dir { queue.push(name.clone()) }
             }
             if !exact && !fuzzy { continue }
-            if terms.size is .Some(range) {
+            if entry.kind == .File && terms.size is .Some(range) {
                 if !size_matches(root, name, range, mut result) { continue }
             }
             if spec.recursive && result.items.len() == SEARCH_LIMIT {

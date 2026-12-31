@@ -18,7 +18,18 @@ The [historical search comparison](BENCHMARKS.md#windows-recursive-search)
 measures fresh scans and repeated queries against Rust. Blood returns
 the expected paths for 34 non-ASCII queries missed by the historical
 recursive matcher. [Regression checks](BENCHMARKS.md#unicode-path-and-filter-regression-checks)
-cover path membership and Unicode filter separators. Search ranking,
+cover path membership and Unicode filter separators. The release
+comparison also checks 12 combinations of path, wildcard, file kind,
+extension and size filters against Rust in fresh and reused searches,
+plus branch updates in Blood. All 12 agree, including explicit
+`folder: size:empty` on a directory containing a file.
+
+One separate path case differs. For `file: docs\report size:>=3`,
+both return `docs\report.txt`. Rust recursive search also matches
+`docs\report-old\inside.bin` because its relative path includes
+the whole substring. Blood follows the split folder and filename
+rule of Rust index search. The comparison checks both result sets
+separately and excludes this case from timing. Search ranking,
 persistent indexing and UI search latency remain open.
 
 The [workspace tests](../docs/designs/blood-workspace.md) now traverse
@@ -83,9 +94,10 @@ They require no Rust compiler. A shallow checkout can still build the app.
 
 The twelve application crates contain 6,015 test declarations. The tools
 contain another 60 and vendored dependencies contain 821. Execution counts
-vary with macros, platform gates and ignored tests. The fourteen links
-describe overlapping assertions in the tab tests. They do not establish
-complete coverage of those Rust scenarios.
+vary with macros, platform gates and ignored tests. The inventory links
+overlapping assertions in 14 tab, three sort, four wildcard and five query tests.
+The query links cover filename, extension, size, kind and type behavior.
+Date and content assertions in those Rust tests still need ports.
 
 | Baseline source at `00edfa53` | Remaining verification |
 | --- | --- |

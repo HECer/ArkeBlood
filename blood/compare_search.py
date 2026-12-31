@@ -79,10 +79,47 @@ def unicode_paths(rust, blood):
         print("Unicode search passed: 36 paths and 4 controls per mode", flush=True)
 
 
+def filter_order(rust, blood):
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        docs = Path("projects-00") / "docs"
+        folder = docs / "report-old"
+        (root / folder).mkdir(parents=True)
+        (root / folder / "inside.bin").write_bytes(b"not empty")
+        (root / "other").mkdir()
+        (root / "other" / "report.txt").touch()
+        text = docs / "report.txt"
+        (root / text).write_bytes(b"abc")
+        (root / docs / "report.pdf").touch()
+        cases = {
+            r"file: docs\report ext:txt": [str(text)],
+            r"docs\report file: ext:txt": [str(text)],
+            r"r*.txt docs\report": [str(text)],
+            r"docs\report r*.txt": [str(text)],
+            r"folder: file: docs\report *.txt": [str(text)],
+            r"file: folder: docs\report": [str(folder)],
+            r"file: docs\report size:>=3 ext:txt": [str(text)],
+            r"folder: docs\report size:empty": [str(folder)],
+            r"docs\report size:empty": [str(docs / "report.pdf")],
+            r"folder: docs\report size:tiny": [],
+            r"size:0 folder: docs\report": [str(folder)],
+            r"type:folder size:empty docs\report": [],
+        }
+        # Recursive Rust searches the entire relative path, so the parent
+        # alone can satisfy the name part. Blood requires a matching leaf.
+        path_query = r"file: docs\report size:>=3"
+        for mode in ("scan", "index"):
+            measure(rust, root, mode, cases | {path_query: [str(text), str(folder / "inside.bin")]})
+        for mode in ("scan", "index", "update"):
+            measure(blood, root, mode, cases | {path_query: [str(text)]})
+        print("Filter order passed:", len(cases), "shared queries and one path difference per mode", flush=True)
+
+
 def main():
     rust, before, blood = sys.argv[1:]
     hosts = [("Rust", rust), ("Before", before), ("Blood", blood)]
     unicode_paths(rust, blood)
+    filter_order(rust, blood)
     with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
         root = Path(work)
         folders = [Path("資料") / f"projects-{i:02}" for i in range(32)]

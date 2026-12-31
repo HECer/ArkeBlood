@@ -32,6 +32,18 @@ The third_party, tools and web rows are separate from application crates.
 Each row links related assertions. Keyboard dispatch, UI layout and platform
 effects still need independent checks. Missing links mean unreviewed.
 
+- [natural_order](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/sort.rs#L1195) → [Explorer fallback order](sort.blood)
+- [symbols_go_before_digits](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/sort.rs#L1206) → [Explorer fallback order](sort.blood)
+- [natural_handles_cjk](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/sort.rs#L1232) → [Explorer fallback order](sort.blood)
+- [detects_wildcards](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/wildcard.rs#L131) → [wildcard detection](wildcard.blood)
+- [star_dot_star_matches_everything](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/wildcard.rs#L99) → [star_dot_star_matches_everything](wildcard.blood)
+- [extension_and_prefix_patterns](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/wildcard.rs#L107) → [extension_and_prefix_patterns](wildcard.blood)
+- [middle_star_and_question_mark](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/wildcard.rs#L116) → [middle_star_and_question_mark](wildcard.blood)
+- [wildcard_names_are_filters](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_query.rs#L1160) → [filename wildcards combine with extensions and other patterns](search_tests.blood)
+- [parses_names_and_filters](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_query.rs#L1198) → [standalone filters target the result regardless of path position](search_tests.blood)
+- [size_and_date_forms](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_query.rs#L1221) → [binary sizes decimals boundaries saturation and malformed values](search_tests.blood)
+- [accepts_checks_every_filter](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_query.rs#L1263) → [size filters count bytes and ignore directories unless explicitly requested](search_tests.blood)
+- [type_and_content_terms](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_query.rs#L1281) → [type aliases and repeated alternatives combine with quoted phrases](search_tests.blood)
 - [tabs_open_switch_and_close](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/tests/tabs_and_panes.rs#L9) → [middle click inserts a background tab without a new read or a timeline entry](tab_tests.blood)
 - [ctrl_enter_opens_every_selected_folder](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/tests/tabs_and_panes.rs#L72) → [selected folders open in listing order with the first in front](tab_tests.blood)
 - [ctrl_t_opens_typed_paths_recent_folders_and_splits](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/tests/tabs_and_panes.rs#L161) → [empty chooser opens the current directory and split choice activates its target](tab_tests.blood)
