@@ -1,7 +1,7 @@
 namespace arke
 
 fn writing(s: Browser) -> bool {
-    s.editor.busy || s.bundle.extracting || (s.transfer.busy && s.transfer.operation != .Inspect)
+    s.settings.saving || s.editor.busy || s.bundle.extracting || (s.transfer.busy && s.transfer.operation != .Inspect)
 }
 
 fn close_action(mut s: Browser, action: Action) {
@@ -19,6 +19,7 @@ fn close_action(mut s: Browser, action: Action) {
         s.wait_close = false
     } else if action == .StopClose && writing(s) {
         s.wait_close = true
+        if s.settings.saving { return }
         if s.transfer.busy { s.transfer.stopping = true }
         if s.bundle.extracting { s.bundle.stopping = true }
     } else if action == .Acknowledge && !writing(s) {
@@ -28,6 +29,14 @@ fn close_action(mut s: Browser, action: Action) {
 
 fn draw_close(s: Browser, mut v: ui.View<Action>) {
     v.key(.Escape, ui.Mods {}, .Stay)
+    if s.settings.open {
+        let label = if s.settings.saving { "Saving settings…" } else { s.settings.error.clone() }
+        v.text("state", label, ui.StyleId.none())
+        v.button("stay", "Stay", .Stay)
+        if !s.settings.saving { v.button("discard", "Discard draft and close", .Acknowledge) }
+        else if !s.wait_close { v.button("finish", "Close after saving", .StopClose) }
+        return
+    }
     if writing(s) {
         let prompt = if s.wait_close { "Waiting for the current operation to finish…" } else { "A file operation is in progress." }
         v.text("prompt", prompt, ui.StyleId.none())

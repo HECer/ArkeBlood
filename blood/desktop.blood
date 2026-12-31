@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Settings { cmd: Setting }, SettingsFocus,
     FocusList, ListInput { pane: u64, revision: u64, event: ui.InputEvent },
     RowInput { pane: u64, revision: u64, index: u64, event: ui.InputEvent },
     ListPage { pane: u64, revision: u64, forward: bool },
@@ -27,6 +28,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    settings: Settings = Settings {},
     defaults: Defaults = Defaults {},
     language: Language = .English,
     initial_focus: bool = true,
@@ -365,6 +367,11 @@ fn handle(mut s: Browser, action: Action) {
     }
     if action != .Poll && !(action is .RowInput { .. }) { s.press = .None }
     if s.closing || action == .CloseRequest { close_action(mut s, action); return }
+    if action == .SettingsFocus { s.settings.return_focus = false; return }
+    if s.settings.open {
+        if action is .Settings { cmd } { settings_action(mut s, cmd) }
+        return
+    }
     if action == .FocusList { s.initial_focus = false; return }
     if s.pane.motion is .Some(_) && action != .Cancel && action != .StopTransfer && action != .Poll &&
         !(action is .ListInput { .. }) { return }
@@ -404,6 +411,7 @@ fn handle(mut s: Browser, action: Action) {
         preview_action(mut s, action)
         return
     }
+    if action is .Settings { cmd } { settings_action(mut s, cmd); return }
     if s.chooser {
         if action == .ChooseSplit {
             let path = s.pane.address.trim().clone()
@@ -673,6 +681,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let summary = if count > PAGE_SIZE { "${s.pane.first + 1}–$end of $count items" } else { item_count(s.language, count) }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         if s.closing { draw_close(s, mut v); return }
+        if s.settings.open { draw_settings(s, mut v); return }
         if !s.preview.path.is_empty() {
             let viewer = v.open_col("viewer", ui.Box { h: .Fill, gap: 12.0 })
             draw_preview(s, mut v)
@@ -713,6 +722,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         if s.chooser { draw_chooser(s, mut v); return }
         if s.history_menu is .Some(forward) { draw_history(s, forward, mut v); return }
         draw_tabs(s, mut v)
+        if !s.transfer.busy && !s.pane.editing_path {
+            v.key(.Char { ch: 44 }, ui.Mods { cmd: true }, .Settings { cmd: .Open })
+        }
         v.key(.Char { ch: 108 }, ui.Mods { cmd: true }, .EditPath)
         v.key(.Char { ch: 100 }, ui.Mods { opt: true }, .EditPath)
         v.key(.Left, ui.Mods { opt: true }, .Back)
@@ -738,7 +750,11 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             }
             v.button("refresh", msg_nav_refresh(s.language), .Refresh)
             v.button("hidden", if s.pane.options.show_hidden { "Hide hidden" } else { "Show hidden" }, .Hidden)
+            if !s.transfer.busy && !s.pane.editing_path {
+                v.button("settings", msg_cmd_open_settings(s.language), .Settings { cmd: .Open })
+            }
         }
+        if s.settings.blocked { v.text("settingsError", s.settings.error, ui.StyleId.none()) }
         if s.pane.search_open {
             v.field("query", "Search names", s.pane.draft, ui.FieldSpec {}, |move value| { Action.QueryInput { text: move value } })
             v.row("search", ui.Box { gap: 8.0 }) { mut v =>
@@ -869,7 +885,7 @@ fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.E
         let language_env: Option<str> = try { .Some(std.os.env("ARKE_LANG")?) } catch {
             std.NotFound { .. } => .None
         }
-        initial.language = effective_language(language_env, .None, "en")
+        initial.settings.env = move language_env
         code = run_browser(move initial, requests, results, current, right, paths, changes, mut timing)
         paths.close()
         changes.close()
@@ -904,6 +920,7 @@ fn window_title(s: Browser) -> str {
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
     sh.window(1, window_title(s), 980.0, 680.0)
     if s.initial_focus { sh.every("listFocus", std.time.millis(1), .FocusList) }
+    if s.settings.return_focus { sh.every("settingsFocus", std.time.millis(1), .SettingsFocus) }
     if writing(s) || s.closing {
         sh.on_close(.CloseRequest)
         sh.on_quit(.CloseRequest)
@@ -930,7 +947,12 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let replies = std.sync.Channel.new<str>(1)
     defer std.sync.Channel.release(move edits)
     defer std.sync.Channel.release(move replies)
+    let base = settings_root(mut s) ?? return 9
     let jobs = std.sync.Channel.new<TransferBatch>(1)
+    let profile_jobs = std.sync.Channel.new<Option<ProfileWrite>>(1)
+    let profile_results = std.sync.Channel.new<ProfileResponse>(1)
+    defer std.sync.Channel.release(move profile_jobs)
+    defer std.sync.Channel.release(move profile_results)
     let reports = std.sync.Channel.new<TransferReport>(4)
     let stop = std.sync.Atomic.new<bool>(false)
     defer std.sync.Channel.release(move jobs)
@@ -938,12 +960,17 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     defer { let _ = std.sync.Atomic.into_inner(move stop) }
     let code: u8 = 0
     scope {
+        let prefs = fork { settings_worker(base, profile_jobs, profile_results) }
         let editor = fork { name_worker(edits, replies) }
         let copier = fork { transfer_worker(jobs, reports, stop) }
         let side_watcher = fork { monitor(side_paths, side_changes) }
         let reader = fork { archive_worker(archives, pages, archive_serial, zip_stop, zip_count) }
         code = window_loop(move s, requests, results, current, right, paths, changes, jobs, reports, stop, edits, replies,
-            archives, pages, zip_stop, zip_count, side_paths, side_changes, archive_serial, mut timing)
+            archives, pages, zip_stop, zip_count, side_paths, side_changes, archive_serial,
+            profile_jobs, profile_results, mut timing)
+        profile_jobs.close()
+        profile_results.close()
+        std.tasks.Task.join_ok(move prefs)
         side_paths.close()
         side_changes.close()
         std.tasks.Task.join_ok(move side_watcher)
@@ -967,7 +994,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>,
     archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, zip_stop: std.sync.Atomic<bool>,
     zip_count: std.sync.Atomic<u64>, side_paths: std.sync.Channel<WatchTarget>, side_changes: std.sync.Channel<WatchBatch>,
-    archive_serial: std.sync.Atomic<u64>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    archive_serial: std.sync.Atomic<u64>, profile_jobs: std.sync.Channel<Option<ProfileWrite>>,
+    profile_results: std.sync.Channel<ProfileResponse>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     if timing.enabled { timing.open = std.time.wall_ns() }
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
@@ -987,6 +1015,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     runner.reconcile_windows()
     if timing.enabled { timing.opened = std.time.wall_ns() }
     loop {
+        if poll_settings(mut s, profile_jobs, profile_results, std.time.wall_ns()) { runner.invalidate_all() }
+        if s.quit { break }
         if pages.try_recv() is .Ok(page) {
             archive_busy = false
             finish_zip(mut s, move page)
@@ -1050,7 +1080,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         if s.split && !dispatch(mut s.other, mut slots, true, requests) { return 2 }
         // Check worker channels without dispatching a synthetic UI message.
         // Read replies and watcher changes invalidate their views explicitly.
-        runner.set_idle_wait_ms(if s.pane.loading || s.other.loading { 8 } else { 250 })
+        runner.set_idle_wait_ms(if s.pane.loading || s.other.loading || s.settings.busy || s.settings.saving { 8 } else { 250 })
         // Runner.next normally waits for the next timer after presentation.
         // Return immediately at the two measurement boundaries.
         if timing.enabled && (timing.frame == 0 || s.pane.ready) {
@@ -1061,7 +1091,11 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             |_id, state, mut v| { draw_browser(state, mut v) },
             |mut state, move msg, mut cmds| {
                 let preview = !state.preview.path.is_empty()
+                let form = state.settings.open
                 handle(mut state, msg)
+                if msg == .SettingsFocus || (form && !state.settings.open) {
+                    cmds.focus(ui.Id.root().child("root").child("toolbar").child("settings"))
+                }
                 if !preview && !state.preview.path.is_empty() {
                     cmds.focus(ui.Id.root().child("root").child("viewer"))
                 }

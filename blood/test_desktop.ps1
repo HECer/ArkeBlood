@@ -33,8 +33,13 @@ $env:ARKE_LANG = if ($Locale) { $Locale } else { 'en' }
 $binary = if ($Delayed -or $ShutdownOnly) { "delayed.exe" } else { "explorer.exe" }
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
+$profileRoot = $null
 $p = $null
 try {
+    $profileRoot = [IO.Directory]::CreateTempSubdirectory('ArkePreferences-').FullName
+    $profileDir = Get-Item -LiteralPath $profileRoot
+    if ($profileDir.LinkType -or (Get-ChildItem -LiteralPath $profileRoot -Force)) { throw 'Invalid test profile' }
+    $env:ARKE_BLOOD_TEST_ROOT = [ArkeTestDesktop]::ProfilePath($profileRoot)
     Add-Content -LiteralPath $Log -Value "Fixture $root"
     $child = Join-Path $root '資料'
     [void][System.IO.Directory]::CreateDirectory($child)
@@ -770,6 +775,14 @@ public static class ArkeInput {
     throw
 } finally {
     if ($p -and !$p.HasExited) { $p.Kill(); $p.WaitForExit() }
+    if ($profileRoot) {
+        $profileDir = Get-Item -LiteralPath $profileRoot
+        if ($profileDir.FullName -ne $profileRoot -or $profileDir.LinkType -or
+            (Get-ChildItem -LiteralPath $profileRoot -Force -Recurse -Attributes ReparsePoint)) {
+            throw "Inspect test profile $profileRoot"
+        }
+        Remove-Item -LiteralPath $profileRoot -Force -Recurse
+    }
     $dir = Get-Item -LiteralPath $root
     if ($dir.FullName -eq $root -and !$dir.LinkType -and
         !(Get-ChildItem -LiteralPath $root -Recurse -Force -Attributes ReparsePoint)) {

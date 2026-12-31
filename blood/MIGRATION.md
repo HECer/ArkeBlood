@@ -52,13 +52,19 @@ plural and menu key rules. The first 29 messages have an editable
 The desktop reads ARKE_LANG for navigation, some commands and unpaged
 counts. German and Traditional Chinese automation checks use translated
 accessible names and navigate a folder with a literal Unicode name.
-Profile format and Windows storage are exercised only in isolated test
-folders. The [profile suite](test_profile.py) checks cooperating writers,
+The Windows settings worker uses a separate LocalAppData profile.
+The [profile suite](test_profile.py) checks cooperating writers,
 same-revision edits, replacement, deletion, hard links and publication
 faults. The [native tests](profile_tests.blood) cover parser limits,
 unknown fields, preference precedence and defaults across tabs and panes.
-Desktop profile access, OS lookup, remaining translations, settings UI,
-monitoring and shutdown integration remain open.
+The [settings driver](test_settings.ps1) launches on a private desktop
+with a disposable profile. It exercises missing-root rejection, Cancel,
+language preview, restart, concurrent drafts and reload. The application
+compares identity and original bytes before replacing settings. An
+uncooperative editor can still race the final rename. The remaining
+translations, full keyboard and screen reader checks, language-specific
+layout and text shaping, platform coverage and legacy preference migration
+remain open.
 
 The [selection tests](selection_tests.blood) cover the click and key
 sequences from two Rust list parity cases through a blank click. Rectangle

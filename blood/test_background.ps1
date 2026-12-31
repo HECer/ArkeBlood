@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -10,7 +10,7 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath +
             '" -Suite ' + $Suite + ' -Log "' + $output + '"'
-        # All includes seven separately bounded private desktop sessions.
+        # All includes the profile checks and seven private navigation sessions.
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
             'TransferBaseline' { 7200000 }
@@ -376,8 +376,11 @@ fn main() {
         Invoke-Checked blood build --release -o explorer.exe
         & "$PSScriptRoot/test_desktop.ps1" -BinOnly *>> $Log
     }
-    if ($Suite -in 'Release','All') {
+    if ($Suite -in 'Settings','Release','All') {
         Invoke-Checked blood build --release -o explorer.exe
+        & "$PSScriptRoot/test_settings.ps1" -IsolatedDesktop $IsolatedDesktop -Log $Log
+    }
+    if ($Suite -in 'Release','All') {
         & "$PSScriptRoot/test_desktop.ps1" -Locale de-AT *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -Locale zh-Hant-CN *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -WorkspaceOnly *>> $Log

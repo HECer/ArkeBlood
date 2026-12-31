@@ -1,0 +1,50 @@
+namespace arke
+
+test "profile save waits for publication and never cancels a transfer on close" {
+    let s = browser("/books")
+    s.pane.loading = false
+    assert accept_profile(mut s, ProfileSnapshot { status: 2 }, false)
+    handle(mut s, .Settings { cmd: .Open })
+    handle(mut s, .Settings { cmd: .Language { id: "de" } })
+    handle(mut s, .Settings { cmd: .Save })
+    assert writing(s) && s.settings.saving
+    handle(mut s, .Settings { cmd: .Cancel })
+    handle(mut s, .Settings { cmd: .Reset })
+    assert s.settings.open && s.settings.draft.language == "de"
+    handle(mut s, .CloseRequest)
+    handle(mut s, .StopClose)
+    assert !s.transfer.stopping && s.wait_close
+    handle(mut s, .Acknowledge)
+    assert !s.quit
+    assert accept_profile(mut s, ProfileSnapshot { status: 4 }, true)
+    assert !s.quit && s.closing && s.settings.open && !s.settings.saving
+    handle(mut s, .Stay)
+    handle(mut s, .Settings { cmd: .Save })
+    handle(mut s, .CloseRequest)
+    handle(mut s, .StopClose)
+    let result = ProfileSnapshot { status: 1, profile: Profile { revision: 1, defaults: s.settings.draft.clone() } }
+    assert accept_profile(mut s, move result, true)
+    assert s.quit && !writing(s) && s.language == .German
+}
+
+test "bad profiles block save and stale drafts require an explicit reload" {
+    let s = browser("/books")
+    s.pane.loading = false
+    assert accept_profile(mut s, ProfileSnapshot { status: 2 }, false)
+    handle(mut s, .Settings { cmd: .Open })
+    handle(mut s, .Settings { cmd: .Hidden })
+    assert accept_profile(mut s, ProfileSnapshot {}, false)
+    handle(mut s, .Settings { cmd: .Save })
+    assert s.settings.blocked && !s.settings.saving
+    let changed = ProfileSnapshot { status: 1, profile: Profile {
+        revision: 1, defaults: Defaults { language: "ja" }
+    } }
+    assert accept_profile(mut s, changed.clone(), false)
+    assert s.settings.stale && s.settings.draft.show_hidden && s.language == .English
+    handle(mut s, .Settings { cmd: .Reload })
+    assert accept_profile(mut s, move changed, false)
+    assert !s.settings.stale && !s.settings.blocked && !s.settings.draft.show_hidden && s.language == .Japanese
+    handle(mut s, .Settings { cmd: .Reset })
+    handle(mut s, .Settings { cmd: .Cancel })
+    assert s.language == .Japanese && !s.settings.open
+}

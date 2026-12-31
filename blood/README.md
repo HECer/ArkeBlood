@@ -5,11 +5,24 @@ Recursive searches show **Search results in** followed by the folder name.
 The title omits the search text. Filtering just the current folder keeps
 its regular title.
 
-The first translated controls are available through the **ARKE_LANG**
-environment variable. For example, `de-AT` uses German and `zh-Hant-CN`
-uses Traditional Chinese. Navigation, some file commands and unpaged
-item counts use the selected language. Other controls still use English.
-No language setting is written to disk.
+Use **Settings** or **Ctrl+,** to change the language, default visibility
+of hidden and dot-prefixed items, and folder order. Reset changes the
+draft. Save applies it and Cancel or Escape discards it. A pane's Show
+hidden toggle lasts until the corresponding default changes. Both
+folder-first choices currently use ascending order.
+
+On Windows, Blood saves preferences in `%LOCALAPPDATA%\ArkeBlood\settings.json`
+on local NTFS. It leaves the original Rust profile alone. Other windows
+check for changes every two seconds while idle. If settings change while
+you edit, Reload settings replaces your draft with the saved preferences.
+If the file is unreadable or has an unsupported version, repair or move
+it aside before retrying. Saving is disabled while the error persists.
+
+**ARKE_LANG** takes precedence over the saved language and the Windows UI
+language. For example, `de-AT` uses German and `zh-Hant-CN` uses Traditional
+Chinese. Translation coverage is partial. Navigation, some commands,
+settings labels and unpaged counts use the selected language. Other
+controls and error messages still use English.
 
 Edit `messages.json` and run `./test_background.ps1 -Suite MessagesUpdate`
 to regenerate `messages.blood`. The catalog uses the original message IDs

@@ -1,0 +1,102 @@
+namespace arke
+
+@derive(Eq)
+enum Setting {
+    Open, Cancel, Save, Reset, Reload, Hidden, DotFiles, Folders { order: FolderOrder }, Language { id: str }
+}
+
+fn settings_action(mut s: Browser, cmd: Setting) {
+    if cmd == .Open {
+        if s.settings.open || s.transfer.busy || s.pane.editing_path || s.chooser || s.history_menu is .Some(_) { return }
+        s.settings.open = true
+        s.settings.draft = s.defaults.clone()
+        s.tab_menu = false
+        return
+    }
+    if !s.settings.open || s.settings.saving { return }
+    if cmd == .Cancel {
+        s.settings.open = false
+        s.settings.stale = false
+        s.settings.reload = false
+        s.settings.draft = s.defaults.clone()
+        s.settings.due = 0
+        if !s.settings.blocked { s.settings.error = "" }
+        return
+    }
+    if cmd == .Reload {
+        if s.settings.stale || s.settings.blocked || !s.settings.loaded { s.settings.reload = true }
+        return
+    }
+    if !s.settings.loaded || s.settings.blocked || s.settings.stale || s.settings.reload { return }
+    match cmd {
+        .Reset => s.settings.draft = Defaults {}
+        .Hidden => s.settings.draft.show_hidden = !s.settings.draft.show_hidden
+        .DotFiles => s.settings.draft.hide_dotfiles = !s.settings.draft.hide_dotfiles
+        .Language { id } => if known_language(id) { s.settings.draft.language = id.clone() }
+        .Folders { order } => s.settings.draft.folders = order
+        .Save => {
+            if s.settings.draft == s.defaults { s.settings.open = false; return }
+            s.settings.error = ""
+            s.settings.saving = true
+        }
+        _ => {}
+    }
+}
+
+fn option_text(text: str, selected: bool) -> str {
+    if selected { "✓ $text" } else { text.clone() }
+}
+
+fn draw_settings(s: Browser, mut v: ui.View<Action>) {
+    let state = s.settings
+    let prefs = state.draft
+    let lang = if prefs.language == s.defaults.language { s.language }
+        else { effective_language(.None, stored_language(prefs.language), state.system) }
+    v.text("title", msg_cmd_open_settings(lang), ui.StyleId.none())
+    if state.saving { v.text("saving", "Saving settings…", ui.StyleId.none()); return }
+    v.key(.Escape, ui.Mods {}, .Settings { cmd: .Cancel })
+    let editable = state.loaded && !state.blocked && !state.stale && !state.reload
+    v.row("settingsActions", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("cancel", msg_confirm_cancel(lang), .Settings { cmd: .Cancel })
+        if editable {
+            v.button("save", msg_owncmd_save(lang), .Settings { cmd: .Save })
+            v.button("reset", msg_settings_reset_confirm(lang), .Settings { cmd: .Reset })
+        } else if !state.reload {
+            v.button("reload", "Reload settings", .Settings { cmd: .Reload })
+        }
+    }
+    if !state.error.is_empty() { v.text("error", state.error, ui.StyleId.none()) }
+    if !editable { return }
+    let registry = languages()
+    for entry in registry {
+        if entry.id == s.language {
+            let suffix = if state.env is .Some(_) { " (ARKE_LANG)" } else { "" }
+            v.text("active", "${msg_settings_language(lang)} · ${entry.label}$suffix", ui.StyleId.none())
+        }
+    }
+    v.scroll("choices", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        v.button("hidden", option_text(msg_settings_show_hidden(lang), prefs.show_hidden), .Settings { cmd: .Hidden })
+        v.describe_switch(prefs.show_hidden)
+        v.button("dots", option_text(msg_settings_hide_dotfiles(lang), prefs.hide_dotfiles), .Settings { cmd: .DotFiles })
+        v.describe_switch(prefs.hide_dotfiles)
+        v.text("order", msg_settings_folders(lang), ui.StyleId.none())
+        v.row("folders", ui.Box { gap: 6.0 }) { mut v =>
+            v.button("first", option_text(msg_settings_folders_first(lang), prefs.folders == .First), .Settings { cmd: .Folders { order: .First } })
+            v.describe_radio(prefs.folders == .First)
+            v.button("always", option_text(msg_settings_folders_always_first(lang), prefs.folders == .AlwaysFirst), .Settings { cmd: .Folders { order: .AlwaysFirst } })
+            v.describe_radio(prefs.folders == .AlwaysFirst)
+            v.button("mixed", option_text(msg_settings_folders_mixed(lang), prefs.folders == .Mixed), .Settings { cmd: .Folders { order: .Mixed } })
+            v.describe_radio(prefs.folders == .Mixed)
+        }
+        v.text("lang", msg_settings_language(lang), ui.StyleId.none())
+        v.button("system", option_text(msg_settings_language_system(lang), prefs.language == "system"),
+            .Settings { cmd: .Language { id: "system" } })
+        v.describe_radio(prefs.language == "system")
+        for entry in registry {
+            let id = language_setting(entry.code)
+            let selected = prefs.language == id
+            v.button(entry.code, option_text(entry.label, selected), .Settings { cmd: .Language { id: move id } })
+            v.describe_radio(selected)
+        }
+    }
+}

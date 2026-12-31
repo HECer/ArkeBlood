@@ -113,6 +113,10 @@ function Write-ListSummary($rows) {
 function Measure-Workspace([string]$variant, [int]$round) {
     $split = $variant -eq 'split'
     $exe = if ($variant -eq 'before') { $previous } else { $current }
+    $base = Join-Path $Work ("ArkePreferences-" + [guid]::NewGuid().ToString("N"))
+    $created = New-Item -ItemType Directory -Path $base -ErrorAction Stop
+    if ($created.LinkType -or (Get-ChildItem -LiteralPath $base -Force)) { throw 'Invalid benchmark profile' }
+    $env:ARKE_BLOOD_TEST_ROOT = [ArkeTestDesktop]::ProfilePath($base)
     $start = [Diagnostics.Stopwatch]::StartNew()
     $app = [ArkeTestDesktop]::Launch($IsolatedDesktop, $exe, ('"' + $folder + '"'), $Log)
     try {

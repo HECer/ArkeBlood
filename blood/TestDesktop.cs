@@ -6,6 +6,14 @@ using System.Text;
 
 // Keep the test driver and app on the same private desktop. Never switch to it.
 public static class ArkeTestDesktop {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetLongPathName(string path, StringBuilder value, uint capacity);
+    public static string ProfilePath(string path) {
+        var full = new StringBuilder(32768);
+        uint count = GetLongPathName(path, full, (uint)full.Capacity);
+        if (count == 0 || count >= full.Capacity) throw new IOException("Invalid test profile");
+        return full.ToString();
+    }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct Startup {
         public int size;

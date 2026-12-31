@@ -1,0 +1,122 @@
+namespace arke
+
+struct Settings {
+    env: Option<str> = .None,
+    system: str = "en",
+    snapshot: ProfileSnapshot = ProfileSnapshot {},
+    draft: Defaults = Defaults {},
+    open: bool = false,
+    loaded: bool = false,
+    blocked: bool = false,
+    saving: bool = false,
+    stale: bool = false,
+    reload: bool = false,
+    busy: bool = false,
+    due: i64 = 0,
+    error: str = "",
+    return_focus: bool = false,
+}
+
+struct ProfileWrite { before: ProfileSnapshot, draft: Defaults }
+struct ProfileResponse { saved: bool, result: ProfileSnapshot }
+
+fn settings_root(mut s: Browser) -> Option<str> needs { RenameWin } {
+    let dir = Vec.filled<u16>(32768, 0)
+    let n = RenameWin.profile_path(mut dir.items.slice_mut(0, 32768))
+    if n < 0 { return .None }
+    let tag = Vec.filled<u16>(128, 0)
+    let length = RenameWin.ui_locale(mut tag.items.slice_mut(0, 128))
+    if length > 0 {
+        s.settings.system = std.sys.utf16_to_utf8(tag.slice(0, length.to_u64())) ?? "en"
+    }
+    s.language = effective_language(s.settings.env, .None, s.settings.system)
+    .Some(std.sys.utf16_to_utf8(dir.slice(0, n.to_u64())) ?? return .None)
+}
+
+fn settings_worker(base: str, jobs: std.sync.Channel<Option<ProfileWrite>>,
+                   results: std.sync.Channel<ProfileResponse>) needs { RenameWin } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
+        let saved = job is .Some(_)
+        let result = if move job is .Some(write) { save_profile(base, write.before, write.draft) }
+                     else { read_profile(base) }
+        if results.send(ProfileResponse { saved: saved, result: move result }) is .Err(_) { return }
+    }
+}
+
+fn same_snapshot(a: ProfileSnapshot, b: ProfileSnapshot) -> bool {
+    if a.status != b.status || a.raw != b.raw { return false }
+    for i in 0..7 { if a.stamp[i] != b.stamp[i] { return false } }
+    true
+}
+
+fn settings_safe(s: Browser) -> bool {
+    !s.closing && !s.transfer.busy && !s.transfer.confirming && !s.editor.open &&
+        s.preview.path.is_empty() && s.bundle.path.is_empty() && !s.pane.loading &&
+        (!s.split || !s.other.loading)
+}
+
+fn accept_profile(mut s: Browser, move result: ProfileSnapshot, saved: bool) -> bool {
+    if saved { s.settings.saving = false }
+    if result.status != 1 && result.status != 2 {
+        s.settings.error = match result.status {
+            3 => "Settings changed in another window. Reload or cancel."
+            4 => "Settings are busy. Try saving again."
+            5 => "Check the saved settings before trying again. Reload to continue."
+            _ => if saved { "Could not save settings. Retry or cancel." }
+                else { "Cannot read settings. Repair or remove the file and retry." }
+        }
+        s.settings.blocked = !saved || result.status == 5 || result.status == 3
+        s.settings.reload = false
+        return true
+    }
+    if !saved && !s.settings.reload && s.settings.loaded {
+        if same_snapshot(s.settings.snapshot, result) && !s.settings.blocked { return false }
+        if s.settings.open && s.settings.draft != s.defaults {
+            s.settings.stale = true
+            s.settings.error = "Settings changed. Reload to discard this draft or cancel."
+            return true
+        }
+    }
+    let initial = !s.settings.loaded
+    s.settings.loaded = true
+    s.settings.error = ""
+    s.settings.blocked = false
+    s.settings.stale = false
+    s.settings.reload = false
+    s.settings.draft = result.profile.defaults.clone()
+    s.settings.snapshot = move result
+    let prefs = s.settings.draft.clone()
+    s.language = effective_language(s.settings.env, stored_language(prefs.language), s.settings.system)
+    if prefs != s.defaults { apply_defaults(mut s, prefs, initial) }
+    if saved {
+        s.settings.open = false
+        s.settings.return_focus = true
+        if s.closing {
+            if s.wait_close { s.quit = true }
+            s.closing = false
+            s.wait_close = false
+        }
+    }
+    true
+}
+
+fn poll_settings(mut s: Browser, jobs: std.sync.Channel<Option<ProfileWrite>>,
+                 results: std.sync.Channel<ProfileResponse>, now: i64) -> bool {
+    let redraw = false
+    if results.try_recv() is .Ok(response) {
+        s.settings.busy = false
+        if response.saved || (!s.settings.saving && settings_safe(s)) {
+            redraw = accept_profile(mut s, move response.result, response.saved)
+        } else { s.settings.due = 0 }
+    }
+    if s.settings.busy { return redraw }
+    if s.settings.saving {
+        let write = ProfileWrite { before: s.settings.snapshot.clone(), draft: s.settings.draft.clone() }
+        s.settings.busy = jobs.try_send(.Some(move write)) is .Ok(_)
+    } else if settings_safe(s) && (s.settings.reload || now >= s.settings.due || s.settings.due - now > 2000000000) {
+        s.settings.busy = jobs.try_send(.None) is .Ok(_)
+        s.settings.due = now + 2000000000
+    }
+    redraw
+}

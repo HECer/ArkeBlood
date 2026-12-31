@@ -4,11 +4,12 @@ Package {
     entry: "arke.gui.main"
     ffi: Ffi {
         symbols: ["MoveFileExW", "GetLastError", "arke_profile", "arke_bin_operation", "arke_zip_read",
+            "arke_profile_path", "arke_ui_locale",
             "arke_zip_parent", "arke_zip_create", "arke_zip_mark", "arke_zip_write",
             "arke_zip_close", "arke_zip_directory", "arke_zip_unique",
             "arke_pane_folder", "arke_pane_open", "arke_pane_rename", "arke_pane_create", "arke_pane_child",
             "arke_pane_next", "arke_pane_chunk", "arke_pane_streams"],
-        windows: Link { c_sources: ["recycle_win.c", "extract_win.c"], libs: ["kernel32", "shell32", "ole32", "uuid", "ntdll"] }
+        windows: Link { c_sources: ["recycle_win.c", "extract_win.c"], libs: ["kernel32", "shell32", "ole32", "uuid", "ntdll", "user32"] }
     }
     grants: [Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }]
     deps: [

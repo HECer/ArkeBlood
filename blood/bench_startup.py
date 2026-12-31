@@ -136,7 +136,11 @@ def measure(exe, folder, count, report, mode, response=False):
     peak = 0
     counters = Counters()
     counters.size = win.sizeof(counters)
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryDirectory(prefix="ArkePreferences-") as base:
+        root = Path(base)
+        if root.is_symlink() or any(root.iterdir()):
+            raise RuntimeError("Invalid benchmark profile")
+        env["ARKE_BLOOD_TEST_ROOT"] = str(root.resolve(strict=True))
         start = time.time_ns()
         with subprocess.Popen(args, env=env, stdout=output,
                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

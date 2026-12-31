@@ -107,5 +107,9 @@ def check(root, exe):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ArkePreferences-") as tmp:
-        check(Path(tmp), Path(__file__).with_name("profile_test.exe"))
+        raw = Path(tmp)
+        if raw.is_symlink() or any(raw.iterdir()):
+            raise RuntimeError("Invalid NTFS test directory")
+        # Windows runners may expose the short spelling of TEMP.
+        check(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
     print("Isolated NTFS profile checks passed")

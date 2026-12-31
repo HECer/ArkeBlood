@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#include <shlobj.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -388,6 +389,43 @@ int32_t arke_pane_streams(uint64_t src, uint64_t dst, uint64_t a, uint64_t b,
 }
 
 // Profile transactions use the same local NTFS walk as pane transfers.
+static int exact_path(HANDLE h, const WCHAR *path);
+// The private test desktop cannot fall back to the signed-in user's data.
+int32_t arke_profile_path(WCHAR *out, size_t capacity) {
+    WCHAR desktop[256];
+    DWORD needed=0;
+    if (capacity!=32768 || !GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),
+            UOI_NAME,desktop,sizeof(desktop),&needed)) return -1;
+    if (!wcsncmp(desktop,L"ArkeTest-",9)) {
+        DWORD length=GetEnvironmentVariableW(L"ARKE_BLOOD_TEST_ROOT",out,(DWORD)capacity);
+        if (!length || length>=capacity-20) return -1;
+        const WCHAR *part=wcsrchr(out,L'\\');
+        if (!part || wcsncmp(part+1,L"ArkePreferences-",16) || !part[17]) return -1;
+        uint64_t stamp[3];
+        wcscat(out,L"\\ArkeBlood");
+        HANDLE h=parent(out,stamp);
+        out[length]=0;
+        if (!h) return -1;
+        int safe=exact_path(h,out);
+        CloseHandle(h);
+        return safe ? (int32_t)length : -1;
+    }
+    if (GetEnvironmentVariableW(L"ARKE_BLOOD_TEST_ROOT",NULL,0)) return -1;
+    PWSTR local=NULL;
+    HRESULT hr=SHGetKnownFolderPath(&FOLDERID_LocalAppData,KF_FLAG_DONT_VERIFY,NULL,&local);
+    size_t length=SUCCEEDED(hr) && local ? wcslen(local) : 0;
+    if (length && length<capacity) memcpy(out,local,length*sizeof(WCHAR));
+    CoTaskMemFree(local);
+    return length<capacity ? (int32_t)length : 0;
+}
+
+int32_t arke_ui_locale(WCHAR *out,size_t count) {
+    if (count < LOCALE_NAME_MAX_LENGTH) return 0;
+    int n=LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(),SORT_DEFAULT),
+                           out,LOCALE_NAME_MAX_LENGTH,0);
+    return n>1 ? n-1 : 0;
+}
+
 // The base is the known LocalAppData directory or an isolated fixture.
 #define PROFILE_BYTES 262144
 static int exact_path(HANDLE h, const WCHAR *path) {
