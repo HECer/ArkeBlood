@@ -213,4 +213,6 @@ def main(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Arke extraction ") as work:
-        main(Path(work))
+        # Windows runners may expose TEMP through an 8.3 alias. Watch
+        # registration checks the exact normalized path of its handle.
+        main(Path(work).resolve())

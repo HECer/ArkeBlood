@@ -42,7 +42,7 @@ try {
     $profileDir = Get-Item -LiteralPath $profileRoot
     if ($profileDir.LinkType -or (Get-ChildItem -LiteralPath $profileRoot -Force)) { throw 'Invalid test profile' }
     $env:ARKE_BLOOD_TEST_ROOT = [ArkeTestDesktop]::ProfilePath($profileRoot)
-    if ($IndexOnly) { $root = [ArkeTestDesktop]::ProfilePath($root) }
+    if ($IndexOnly -or $PackOnly) { $root = [ArkeTestDesktop]::ProfilePath($root) }
     Add-Content -LiteralPath $Log -Value "Fixture $root"
     $child = Join-Path $root '資料'
     [void][System.IO.Directory]::CreateDirectory($child)

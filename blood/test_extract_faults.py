@@ -116,7 +116,7 @@ def check_creation(work, exe, mode, keep):
 
 
 with tempfile.TemporaryDirectory(prefix="ArkeZipFaults-") as directory:
-    work = Path(directory)
+    work = Path(directory).resolve()
     executable = build(work)
     for mode in "SDERPNZC":
         for keep in (False, True):
