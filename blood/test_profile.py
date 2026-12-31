@@ -34,6 +34,32 @@ def race(exe, root, change, mode="wait", expected=3):
                 first.kill()
 
 
+def check_index_store(root, exe):
+    folder = root / "ArkeBloodIndex-v1"
+    run(exe, root, "cache-read", 3)
+    run(exe, root, "cache-take", 3)
+    assert not folder.exists()
+    folder.mkdir()
+    sentinel = folder / "unmanaged"
+    sentinel.write_bytes(b"fixture")
+    run(exe, root, "cache-create", 0)
+    run(exe, root, "cache-read", 0)
+    assert list(folder.iterdir()) == [sentinel] and sentinel.read_bytes() == b"fixture"
+    folder.rename(root / "unmanaged-folder")
+    run(exe, root, "cache-create", 1)
+    assert not list(folder.iterdir())
+    run(exe, root, "cache-read", 2)
+
+    def second_window():
+        run(exe, root, "cache-take", 2)
+        run(exe, root, "cache-read", 2)
+
+    race(exe, root, second_window, "cache-wait", 1)
+    run(exe, root, "cache-take", 1)
+    assert not list(folder.iterdir())
+    print("Private NTFS index directory and writer handoff passed")
+
+
 def check_index_probe(fixture, exe):
     import ctypes
     from ctypes import wintypes
@@ -177,4 +203,5 @@ if __name__ == "__main__":
         # Windows runners may expose the short spelling of TEMP.
         check(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
         check_index_probe(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
+        check_index_store(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
     print("Isolated NTFS profile checks passed")

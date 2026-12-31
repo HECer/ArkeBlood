@@ -1,6 +1,7 @@
 // Handle-relative NTFS operations for the Blood ZIP worker.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <aclapi.h>
 #include <winternl.h>
 #include <shlobj.h>
 #include <stdint.h>
@@ -10,14 +11,15 @@
 #define OPEN_LINK 0x00200000
 #define DIR_ACCESS (FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE)
 
-static HANDLE relative(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
-                       ULONG share, ULONG disposition, ULONG options, NTSTATUS *result) {
+static HANDLE relative_sd(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
+                          ULONG share, ULONG disposition, ULONG options, NTSTATUS *result,
+                          PSECURITY_DESCRIPTOR security) {
     size_t n = wcslen(leaf);
     if (!n || n > 280 || wcspbrk(leaf, L"\\/") || !wcscmp(leaf,L".") || !wcscmp(leaf,L".."))
         return NULL;
     UNICODE_STRING name = {(USHORT)(2*n), (USHORT)(2*n), (PWSTR)leaf};
     OBJECT_ATTRIBUTES attr;
-    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, dir, NULL);
+    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, dir, security);
     IO_STATUS_BLOCK io;
     HANDLE h = NULL;
     NTSTATUS status = NtCreateFile(&h, access | SYNCHRONIZE, &attr, &io, NULL,
@@ -25,6 +27,11 @@ static HANDLE relative(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
         OPEN_LINK, NULL, 0);
     if (result) *result = status;
     return NT_SUCCESS(status) ? h : NULL;
+}
+
+static HANDLE relative(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
+                       ULONG share, ULONG disposition, ULONG options, NTSTATUS *result) {
+    return relative_sd(dir,leaf,access,share,disposition,options,result,NULL);
 }
 
 static int regular(HANDLE h, int directory) {
@@ -437,6 +444,95 @@ static int exact_path(HANDLE h, const WCHAR *path) {
     int ok = got > 4 && got < length && !wcsncmp(name,L"\\\\?\\",4) &&
         CompareStringOrdinal(name+4,-1,path,-1,TRUE)==CSTR_EQUAL;
     free(name);
+    return ok;
+}
+
+// The index lives beside the preferences directory. Require the exact
+// protected user-only ACL even on reopen. Never repair a pre-existing ACL.
+static int cache_private(HANDLE dir, PSID user) {
+    PSECURITY_DESCRIPTOR descriptor=NULL;
+    PSID owner=NULL;
+    PACL acl=NULL;
+    SECURITY_DESCRIPTOR_CONTROL control=0;
+    DWORD revision=0;
+    ACCESS_ALLOWED_ACE *ace=NULL;
+    DWORD error=GetSecurityInfo(dir,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+                                &owner,NULL,&acl,NULL,&descriptor);
+    int ok=error==ERROR_SUCCESS && owner && EqualSid(owner,user) &&
+        GetSecurityDescriptorControl(descriptor,&control,&revision) && (control&SE_DACL_PROTECTED) &&
+        acl && IsValidAcl(acl) && acl->AceCount==1 && GetAce(acl,0,(void **)&ace) &&
+        ace->Header.AceType==ACCESS_ALLOWED_ACE_TYPE &&
+        ace->Header.AceFlags==(OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE) &&
+        ace->Mask==FILE_ALL_ACCESS && EqualSid(&ace->SidStart,user);
+    if (descriptor) LocalFree(descriptor);
+    return ok;
+}
+
+// 0 unavailable, 1 writer, 2 reader, 3 not configured. Only explicit
+// enrollment (mode 1) may create the directory. Mode 2 tries takeover.
+int32_t arke_cache_open(const WCHAR *base, int32_t mode, uint64_t *handles, size_t count) {
+    if (!base || mode<0 || mode>2 || count!=2 || handles[0] || handles[1]) return 0;
+    const WCHAR leaf[]=L"ArkeBloodIndex-v1";
+    size_t n=wcslen(base);
+    if (n<4 || n>32700 || base[n-1]==L'\\') return 0;
+    WCHAR *path=calloc(n+32,sizeof(WCHAR));
+    if (!path) return 0;
+    memcpy(path,base,n*sizeof(WCHAR));
+    path[n]=L'\\';
+    memcpy(path+n+1,leaf,sizeof(leaf));
+    uint64_t ids[3];
+    HANDLE root=parent(path,ids), token=NULL, dir=NULL, lock=NULL;
+    int result=0;
+    DWORD size=0;
+    NTSTATUS status=0;
+    TOKEN_USER *user=NULL;
+    SECURITY_DESCRIPTOR descriptor;
+    DWORD buffer[128];
+    PACL acl=(PACL)buffer;
+    if (!root || !exact_path(root,base) ||
+        !OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token)) goto done;
+    GetTokenInformation(token,TokenUser,NULL,0,&size);
+    if (!size || size>65536 || !(user=malloc(size)) ||
+        !GetTokenInformation(token,TokenUser,user,size,&size) ||
+        !InitializeAcl(acl,sizeof(buffer),ACL_REVISION) ||
+        !AddAccessAllowedAceEx(acl,ACL_REVISION,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE,
+                               FILE_ALL_ACCESS,user->User.Sid) ||
+        !InitializeSecurityDescriptor(&descriptor,SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&descriptor,user->User.Sid,FALSE) ||
+        !SetSecurityDescriptorDacl(&descriptor,TRUE,acl,FALSE) ||
+        !SetSecurityDescriptorControl(&descriptor,SE_DACL_PROTECTED,SE_DACL_PROTECTED)) goto done;
+    dir=relative_sd(root,leaf,DIR_ACCESS|FILE_LIST_DIRECTORY|READ_CONTROL,
+                    FILE_SHARE_READ|FILE_SHARE_WRITE,mode==1 ? FILE_OPEN_IF : FILE_OPEN,
+                    FILE_DIRECTORY_FILE,&status,mode==1 ? &descriptor : NULL);
+    if (!dir) {
+        if (mode!=1 && (ULONG)status==0xc0000034UL) result=3;
+        goto done;
+    }
+    if (!regular(dir,1) || !exact_path(dir,path) || !cache_private(dir,user->User.Sid)) goto done;
+    if (mode) {
+        lock=relative(dir,L"writer.lock",DELETE,0,FILE_CREATE,
+                      FILE_NON_DIRECTORY_FILE|FILE_DELETE_ON_CLOSE,&status);
+        if (!lock && (ULONG)status!=0xc0000035UL && (ULONG)status!=0xc0000043UL &&
+            (ULONG)status!=0xc0000056UL) goto done;
+    }
+    handles[0]=(uintptr_t)dir;
+    handles[1]=(uintptr_t)lock;
+    result=lock ? 1 : 2;
+    dir=NULL;
+done:
+    if (dir) CloseHandle(dir);
+    if (root) CloseHandle(root);
+    if (token) CloseHandle(token);
+    free(user);
+    free(path);
+    return result;
+}
+
+int32_t arke_cache_close(uint64_t *handles, size_t count) {
+    if (count!=2 || !handles[0]) return 0;
+    int ok=!handles[1] || CloseHandle((HANDLE)(uintptr_t)handles[1]);
+    if (!CloseHandle((HANDLE)(uintptr_t)handles[0])) ok=0;
+    handles[0]=handles[1]=0;
     return ok;
 }
 

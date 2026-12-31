@@ -50,6 +50,17 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
     let name = std.path.file_name_in(std.path.host_flavor(), base) ?? ""
     if !name.starts_with("ArkePreferences-") { return 101 }
     provide { RenameWin } {
+        if args[1].starts_with("cache-") {
+            let store = open_index_cache(base, args[1] == "cache-create", args[1] != "cache-read")
+            let status = store.status.to_u8()
+            if args[1] == "cache-wait" && status == 1 {
+                std.sys.Stdio.write_out("ready\n")?
+                let signal = std.sys.Stdio.read_all_bytes(8)?
+                if (signal.to_str() ?? "") != "go\n" { return 102 }
+            }
+            if !close_index_cache(mut store) { return 110 }
+            return status
+        }
         if args[1].starts_with("index-") {
             let root = base.replace("\\", "/")
             let opts = ListingOptions { dot_hidden: args[1] != "index-wait", show_hidden: args[1] == "index-show" }

@@ -133,7 +133,13 @@ authorize opening a result or guarantee continued access after it returns.
 The [result lifetime tests](index_window_tests.blood) use injected times,
 revisions and replies to exercise denial, removal, retries, one-second
 revision checks and five-second expiry from the oldest observation.
-None of these components serves desktop queries yet. Persistent storage,
+The [cache host](index_cache.blood) opens a separate local NTFS directory
+named `ArkeBloodIndex-v1` under the profile base. Only enrollment may
+create it. It requires the user as owner and a protected, user-only access
+list. The fixture checks refusal of an existing inherited directory,
+second-process read access and writer takeover after the lock is released.
+It creates no persistent index in the user's profile. No desktop query
+uses these components yet. The manifest, snapshots, durable revisions,
 periodic revalidation, workers, indexed locations UI and additional search
 predicates remain open.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
