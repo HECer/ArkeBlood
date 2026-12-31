@@ -27,6 +27,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    language: Language = .English,
     initial_focus: bool = true,
     press: Option<RowPress> = .None,
     history_menu: Option<bool> = .None,
@@ -665,7 +666,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let root = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(20.0) })
     let count = s.pane.entries.len()
     let end = if count < s.pane.first + PAGE_SIZE { count } else { s.pane.first + PAGE_SIZE }
-    let summary = if count > PAGE_SIZE { "${s.pane.first + 1}–$end of $count items" } else if count == 1 { "1 item" } else { "$count items" }
+    let summary = if count > PAGE_SIZE { "${s.pane.first + 1}–$end of $count items" } else { item_count(s.language, count) }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         if s.closing { draw_close(s, mut v); return }
         if !s.preview.path.is_empty() {
@@ -690,7 +691,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             v.text("question", "Send ${s.transfer.confirm_names.len()} selected items to the Recycle Bin?", ui.StyleId.none())
             v.text("location", s.pane.path, ui.StyleId.none())
             v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
-                v.button("cancelBin", "Cancel", .Dismiss)
+                v.button("cancelBin", msg_confirm_cancel(s.language), .Dismiss)
                 v.button("sendBin", "Send to Recycle Bin", .ConfirmRecycle)
             }
             v.scroll("selectedNames", ui.Box { h: .Fill }) { mut v =>
@@ -722,16 +723,16 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             v.key(.Char { ch: 102 }, ui.Mods { cmd: true }, .Find)
         }
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
-            if s.pane.loading && !s.pane.refreshing { v.button("cancel", "Cancel", .Cancel) }
-            v.button("back", "Back", .Back)
-            v.button("forward", "Forward", .Forward)
-            v.button("up", "Up", .Up)
+            if s.pane.loading && !s.pane.refreshing { v.button("cancel", msg_confirm_cancel(s.language), .Cancel) }
+            v.button("back", msg_nav_back(s.language), .Back)
+            v.button("forward", msg_nav_forward(s.language), .Forward)
+            v.button("up", msg_nav_up(s.language), .Up)
             if s.pane.ready && !s.transfer.busy && !s.pane.search_open {
-                v.button("find", "Search", .Find)
-                v.button("new", "New folder", .NewFolder)
-                if s.pane.selection.names.len() == 1 { v.button("rename", "Rename", .Rename) }
+                v.button("find", msg_settings_search(s.language), .Find)
+                v.button("new", msg_cmd_new_folder(s.language), .NewFolder)
+                if s.pane.selection.names.len() == 1 { v.button("rename", msg_cmd_rename(s.language), .Rename) }
             }
-            v.button("refresh", "Refresh", .Refresh)
+            v.button("refresh", msg_nav_refresh(s.language), .Refresh)
             v.button("hidden", if s.pane.options.show_hidden { "Hide hidden" } else { "Show hidden" }, .Hidden)
         }
         if s.pane.search_open {
@@ -746,7 +747,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         if !s.pane.query.recursive || s.transfer.busy { transfer_bar(s, mut v) }
         else {
             v.row("resultSelection", ui.Box { gap: 8.0 }) { mut v =>
-                v.button("all", "Select all", .SelectAll)
+                v.button("all", msg_cmd_select_all(s.language), .SelectAll)
                 v.button("invert", "Invert", .Invert)
                 v.button("clear", "Clear", .Clear)
                 v.text("selected", "${s.pane.selection.names.len()} selected · Read only", ui.StyleId.none())
@@ -794,12 +795,12 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                         let label = if item.kind == .Dir && !s.pane.query.recursive { "${item.name}  /" } else { item.name.clone() }
                         row_name(mut v, s.pane, i, label, s.press)
                         if selectable(item) && (s.pane.query.recursive || item.kind == .Dir) {
-                            v.button("open$i", "Open", .OpenRow { index: i, revision: s.pane.revision })
-                            v.describe_label("Open ${item.name}")
+                            v.button("open$i", msg_menu_open(s.language), .OpenRow { index: i, revision: s.pane.revision })
+                            v.describe_label("${msg_menu_open(s.language)} ${item.name}")
                         }
                         if s.pane.query.recursive && selectable(item) {
-                            v.button("reveal$i", "Show in folder", .Reveal { index: i, revision: s.pane.revision })
-                            v.describe_label("Show in folder ${item.name}")
+                            v.button("reveal$i", msg_home_reveal(s.language), .Reveal { index: i, revision: s.pane.revision })
+                            v.describe_label("${msg_home_reveal(s.language)} ${item.name}")
                         }
                         if i - s.pane.first < s.pane.details.len() {
                             v.text("detail$i", s.pane.details[i - s.pane.first], ui.StyleId.none())
@@ -860,7 +861,12 @@ fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.E
         let measure = timing.enabled
         let a = fork { worker(requests, results, current, right, measure) }
         let b = fork { worker(requests, results, current, right, measure) }
-        code = run_browser(browser(path), requests, results, current, right, paths, changes, mut timing)
+        let initial = browser(path)
+        let language_env: Option<str> = try { .Some(std.os.env("ARKE_LANG")?) } catch {
+            std.NotFound { .. } => .None
+        }
+        initial.language = effective_language(language_env, .None, "en")
+        code = run_browser(move initial, requests, results, current, right, paths, changes, mut timing)
         paths.close()
         changes.close()
         requests.close()

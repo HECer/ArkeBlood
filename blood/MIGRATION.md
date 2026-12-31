@@ -47,8 +47,13 @@ search labels remain open.
 
 The [language registry](language.blood) covers the 17 historical languages,
 their native names, preference IDs, regional aliases and the original
-plural and menu key rules. Environment and preference precedence are tested
-with supplied values. OS lookup, translated UI and profile storage remain open.
+plural and menu key rules. The first 29 messages have an editable
+[catalog](messages.json) and a deterministic [converter](messages.py).
+The desktop reads ARKE_LANG for navigation, some commands and unpaged
+counts. German and Traditional Chinese automation checks use translated
+accessible names and navigate a folder with a literal Unicode name.
+Preference precedence is tested with supplied values. OS lookup,
+remaining UI messages, the settings form and profile storage remain open.
 
 The [selection tests](selection_tests.blood) cover the click and key
 sequences from two Rust list parity cases through a blank click. Rectangle

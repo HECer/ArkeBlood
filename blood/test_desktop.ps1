@@ -1,5 +1,6 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log)
+param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log,
+      [ValidateSet('de-AT','zh-Hant-CN')][string]$Locale)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
 if (!$IsolatedDesktop) {
@@ -11,6 +12,7 @@ if (!$IsolatedDesktop) {
         if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
         if ($Delayed) { $arguments += ' -Delayed' }
+        if ($Locale) { $arguments += " -Locale $Locale" }
         try {
             $code = [ArkeTestDesktop]::Run((Get-Process -Id $PID).Path, $arguments, 480000)
         } catch {
@@ -27,6 +29,7 @@ if (!$IsolatedDesktop) {
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Desktop isolation failed' }
 # Keep UI automation independent of the interactive session's graphics driver.
 $env:BLOOD_UI_FORCE_WARP = '1'
+$env:ARKE_LANG = if ($Locale) { $Locale } else { 'en' }
 $binary = if ($Delayed -or $ShutdownOnly) { "delayed.exe" } else { "explorer.exe" }
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Directory]::CreateTempSubdirectory('Arke UI ').FullName
@@ -166,6 +169,20 @@ public static class ArkeInput {
         if (![ArkeTestDesktop]::CloseBrowser($p.Id, $window)) { throw "No Arke window for $($p.Id)" }
         if (!$p.WaitForExit(15000)) { throw "Shutdown timed out for $($p.Id)" }
         if ($p.ExitCode -ne 0) { throw "Explorer exit code $($p.ExitCode)" }
+    }
+    if ($Locale) {
+        $labels = if ($Locale -eq 'de-AT') {
+            'Zurück','Nach oben','Öffnen 資料','Suche','1 Element'
+        } else {
+            '返回','上一層','開啟 資料','搜尋','1 個項目'
+        }
+        foreach ($label in $labels) { Wait-Control $label }
+        Invoke-Control $labels[2]
+        Wait-Control $child
+        Invoke-Control $labels[1]
+        Wait-Control $labels[4]
+        Close-TestWindow
+        return
     }
     if ($BinOnly) {
         . "$PSScriptRoot/recycle_checks.ps1"

@@ -241,7 +241,7 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
         v.key(.Char { ch: i.to_u32() + 49 }, ctrl, .Tab { cmd: .Number { index: i } })
     }
     v.row("tabs", ui.Box { gap: 5.0 }) { mut v =>
-        v.button("menu", "Tabs", .Tab { cmd: .Menu })
+        v.button("menu", msg_sidebar_tabs(s.language), .Tab { cmd: .Menu })
         if t.start > 0 { v.button("earlier", "Earlier", .Tab { cmd: .Earlier }) }
         for i in t.start..t.items.len() {
             if i >= t.start + 4 { break }
@@ -365,7 +365,7 @@ fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
     v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
         v.button("chooseFolder", if s.pane.address.is_empty() { "New tab here" } else { "Open folder" }, .Visit)
         v.button("chooseSplit", "Open in split", .ChooseSplit)
-        v.button("cancelFolder", "Cancel", .EscapePath)
+        v.button("cancelFolder", msg_confirm_cancel(s.language), .EscapePath)
         v.text("choiceStatus", s.pane.status, ui.StyleId.none())
     }
     v.scroll("places", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>

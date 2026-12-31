@@ -5,6 +5,19 @@ Recursive searches show **Search results in** followed by the folder name.
 The title omits the search text. Filtering just the current folder keeps
 its regular title.
 
+The first translated controls are available through the **ARKE_LANG**
+environment variable. For example, `de-AT` uses German and `zh-Hant-CN`
+uses Traditional Chinese. Navigation, some file commands and unpaged
+item counts use the selected language. Other controls still use English.
+No language setting is written to disk.
+
+Edit `messages.json` and run `./test_background.ps1 -Suite MessagesUpdate`
+to regenerate `messages.blood`. The catalog uses the original message IDs
+from `crates/app/locales` at `00edfa53`. The converter runs offline with
+Python's standard library. It checks every language and generates typed
+functions for named arguments. The application uses the checked-in Blood
+source directly.
+
 The default entry opens a native desktop browser. Run `./explorer.exe` for the
 home folder or pass an absolute directory path. Click a name to select it.
 Double-click a folder or choose **Open** to enter it. Hold **Ctrl** to

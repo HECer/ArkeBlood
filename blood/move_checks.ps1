@@ -65,4 +65,14 @@ function Test-MoveHistory([string]$base) {
     }
     if ([System.IO.File]::ReadAllText((Join-Path $folder 'nested.txt')) -ne 'inside' -or
         [System.IO.File]::Exists($nested)) { throw 'Directory undo failed' }
+    # The filesystem changes before the UI consumes the worker report. Both
+    # successful undos have the same status, so check the final history too.
+    for ($i = 0; $i -lt 100; $i++) {
+        if (!(Find-Control 'Undo move') -and (Find-Control 'Redo move')) {
+            Wait-Control 'Finished · 1 restored · 0 skipped · 0 failed'
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'Directory undo never completed in the history controls'
 }

@@ -56,8 +56,8 @@ fn draw_side(s: Browser, p: Pane, width: ui.Sizing, mut v: ui.View<Action>) {
                     let title = if item.kind == .Dir { "$side ${item.name}  /" } else { "$side ${item.name}" }
                     row_name(mut v, p, i, title, s.press)
                     if selectable(item) && (p.query.recursive || item.kind == .Dir) {
-                        v.button("open$i", "Open", move open)
-                        v.describe_label("Open $side ${item.name}")
+                        v.button("open$i", msg_menu_open(s.language), move open)
+                        v.describe_label("${msg_menu_open(s.language)} $side ${item.name}")
                     }
                     if active && item.kind == .Dir {
                         v.button("other$i", "Other pane", .OtherFolder { index: i, revision: p.revision })

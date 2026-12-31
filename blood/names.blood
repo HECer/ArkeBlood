@@ -131,8 +131,8 @@ fn draw_editor(s: Browser, mut v: ui.View<Action>) {
         v.field("name", "Name", s.editor.draft, ui.FieldSpec {}, |move value| { Action.Draft { text: move value } })
         if !s.editor.error.is_empty() { v.text("error", s.editor.error, ui.StyleId.none()) }
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("save", "Save", .SaveName)
-            v.button("cancelEdit", "Cancel", .Dismiss)
+            v.button("save", msg_owncmd_save(s.language), .SaveName)
+            v.button("cancelEdit", msg_confirm_cancel(s.language), .Dismiss)
         }
     }
 }

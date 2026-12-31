@@ -60,14 +60,14 @@ fn transfer_action(mut s: Browser, action: Action) {
 fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
     let t = s.transfer
     v.row("transfer", ui.Box { gap: 8.0 }) { mut v =>
-        v.button("all", "Select all", .SelectAll)
+        v.button("all", msg_cmd_select_all(s.language), .SelectAll)
         v.button("invert", "Invert", .Invert)
         if s.pane.selection.names.len() > 0 {
             v.button("clear", "Clear", .Clear)
             if !t.busy {
-                v.button("copy", "Copy (${s.pane.selection.names.len()})", .Copy)
+                v.button("copy", "${msg_cmd_copy(s.language)} (${s.pane.selection.names.len()})", .Copy)
                 if std.os.target() is .Windows { v.button("trash", "Recycle", .AskRecycle) }
-                v.button("cut", "Cut (${s.pane.selection.names.len()})", .Cut)
+                v.button("cut", "${msg_cmd_cut(s.language)} (${s.pane.selection.names.len()})", .Cut)
             }
         }
         if !t.busy && !t.bin.is_empty() { v.button("restore", "Restore recycled", .RestoreBin) }

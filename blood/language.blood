@@ -1,5 +1,10 @@
 namespace arke
 
+fn item_count(lang: Language, count: u64) -> str {
+    if count == 1 && !single_form(lang) { return msg_info_items_one(lang, count) }
+    msg_info_items_other(lang, count)
+}
+
 // Picker order, language names and menu rules follow crates/lang at 00edfa53.
 @derive(Copy, Eq)
 enum Language {

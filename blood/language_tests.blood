@@ -1,5 +1,17 @@
 namespace arke
 
+test "typed labels keep placeholder-shaped names literal" {
+    let path = "資料/%{folder}/%{count}"
+    assert msg_nav_back_to(.German, path) == "Zurück zu 資料/%{folder}/%{count}"
+    assert msg_nav_forward_to(.Japanese, path).starts_with(path)
+    assert msg_nav_up(.English) == "Up"
+    assert item_count(.English, 1) == "1 item"
+    assert item_count(.English, 2) == "2 items"
+    assert item_count(.German, 0) == "0 Elemente"
+    assert item_count(.Traditional, 1) == "1 個項目"
+    assert item_count(.Japanese, 42) == "42 個の項目"
+}
+
 test "language identifiers and native labels are unique and round trip" {
     let codes = Set.new<str>()
     let labels = Set.new<str>()
