@@ -204,6 +204,18 @@ with report and excludes draft names. Also supported are `folder:`, `file:`,
 wildcards, a trailing `$` for suffixes and a leading apostrophe for a literal
 substring. Folder filtering tries letters in order if no literal matches exist.
 
+For Chinese filenames, type `baogao` or `bg` to find both `报告` and `報告`.
+Try `yinhang` for `银行`. Type `v` for ü. Results retain the original names.
+This works offline in folders, recursive searches and indexed locations.
+An entry can match up to eight spellings but appears only once. Plain
+words must match one spelling together, and negative words exclude any
+matching spelling. Wildcards and extensions use the actual filename.
+Use original directory names in the parent portion of a path query.
+
+The lookup is compiled into the application. After reviewing changes
+to the pinned inputs in `blood/data`, use the private `PinyinUpdate`
+suite to regenerate the table. The All suite checks it without writing.
+
 Use `docs\report ext:pdf` to find PDF names containing "report" anywhere
 under a folder whose full path contains "docs". The last slash or backslash
 separates the folder and name terms. A trailing slash filters by folder

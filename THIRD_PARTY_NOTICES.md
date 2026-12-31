@@ -34,6 +34,8 @@ compatible with Arke's AGPL-3.0 license. Source is available at the link above o
 `crates/core/data/pinyin.txt`, the most common Mandarin reading of each Chinese character (for
 pinyin search, #217), is generated from that transform by `tools/gen-pinyin.ps1`; Arke reads the
 table, not ICU. The readings in `crates/core/data/pinyin-more.txt` are Arke's own.
+The Blood port retains both inputs under `blood/data/`. Its offline
+generator embeds these readings in `blood/pinyin_table.blood`.
 
 ```text
 UNICODE LICENSE V3

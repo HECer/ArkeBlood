@@ -9,10 +9,19 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, live directory updates | Windows locale keys, protected attributes, link handling, drive eject and watcher recovery |
 | Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, split folder views, independent reads and live updates, cancellation, refresh, hidden toggle, paging, cursor and range selection | Interrupting active OS reads, full rendering, tab gestures, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
-| Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, localized modified-time periods, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index, incremental branch updates and persistent Windows search in confirmed NTFS subfolders | Drive roots, persistent deltas, ranking, pinyin, accent normalization, fuzzy path matching, content and tag predicates |
+| Search | Filename and parent path filters, Pinyin spellings and initials, quoted phrases, type groups, byte ranges, localized modified-time periods, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index, incremental branch updates and persistent Windows search in confirmed NTFS subfolders | Drive roots, persistent deltas, ranking, Pinyin highlighting, accent normalization, fuzzy path matching, content and tag predicates |
 | Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview, stored ZIP creation and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, compression, editing archives, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI, unsigned development ZIP, clean package CI without Rust on PATH | Localization, other supported platforms, signing, installers, updates, repository-wide Rust removal and release CI |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
+
+The offline Pinyin generator verifies historical source hashes and
+20,906 Han readings. `SearchPinyin` compares the Rust reference built
+by `SearchBaseline` with Blood's release search host. Both returned
+identical path sets and multiplicities for six queries in fresh scans
+and reused indexes. Six additional Blood controls check exclusions,
+wildcards, metadata and path terms. Negative text vetoes every spelling.
+Blood retains its current sort order. The original score penalty,
+highlight ranges and fuzzy ranking remain open.
 
 The modified-time tests port the Sunday, leap day, date comparison and
 range cases from the historical core query parser. Blood rejects signed

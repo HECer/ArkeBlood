@@ -6,12 +6,12 @@ fn index_name_matches(terms: Query, root: str, name: str, folder: bool) -> bool 
     if !index_root(root) || !index_relative(name) { return false }
     let leaf = std.path.file_name_in(std.path.host_flavor(), name) ?? return false
     let key = std.text.lower(leaf)
-    if !accepts(terms, key, if folder { .Dir } else { .File }, false) { return false }
-    if terms.folders.is_empty() { return true }
+    let kind: std.sys.FileKind = if folder { .Dir } else { .File }
+    if terms.folders.is_empty() { return accepts(terms, key, kind, false) }
     let relative = std.path.parent_in(std.path.host_flavor(), name) ?? ""
     let path = if relative.is_empty() { root.clone() } else { child_path(root, relative) }
     matches_words(terms.folders, std.text.lower(path).replace("\\", "/"), .Dir, false) &&
-        (terms.leaf_term.is_empty() || parent_hit(terms, relative) || key.contains(terms.leaf_term))
+        accepts_leaf(terms, key, kind, false, parent_hit(terms, relative))
 }
 
 @derive(std.Eq)

@@ -140,7 +140,32 @@ def compare_dates(rust, before, blood):
             compare(hosts, root, "name+date", narrowed, mode)
 
 
+def compare_pinyin(blood, rust=None):
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        reports = [str(Path("文档") / leaf) for leaf in ("报告.docx", "報告.pdf")]
+        bank = "银行流水.xlsx"
+        alternate = str(Path("dir") / "行.bin")
+        for name in [*reports, "bg.png", bank, alternate]:
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).touch()
+        shared = {"bg": [*reports, "bg.png"], "baogao": reports, "yinhang": [bank],
+                  "wendang": ["文档"], "报告": reports[:1], "ext:pdf": reports[1:]}
+        controls = {"dir/xing hang": [], "dir/hang": [alternate],
+                    "baogao !bg": [], "baogao size:empty ext:docx": reports[:1],
+                    "bg*.pdf": [], "bg ext:pdf": reports[1:]}
+        for mode in ("scan", "index"):
+            measure(blood, root, mode, shared | controls)
+            if rust:
+                measure(rust, root, mode, shared)
+        print("Pinyin scan and reused index passed", len(shared), "shared queries and",
+              len(controls), "controls, Rust comparison", bool(rust), flush=True)
+
+
 def main():
+    if sys.argv[1] == "--pinyin":
+        compare_pinyin(*sys.argv[2:])
+        return
     if sys.argv[1] == "--dates":
         compare_dates(*sys.argv[2:])
         return

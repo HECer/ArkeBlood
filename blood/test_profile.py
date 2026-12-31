@@ -13,9 +13,9 @@ from test_interrupted import build_host, copy_package, inject
 
 def run(exe, base, mode, expected, fault=""):
     result = subprocess.run([exe, base, mode], timeout=30, env=dict(os.environ, PROFILE_FAULT=fault),
-                            stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
+                            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode != expected:
-        raise AssertionError((mode, result.returncode, expected, result.stderr))
+        raise AssertionError((mode, result.returncode, expected, result.stdout[-256:], result.stderr[-256:]))
 
 
 def race(exe, root, change, mode="wait", expected=3):
@@ -80,6 +80,12 @@ def check_walk(root, books, exe):
 
 def check_snapshot(root, books, folder, exe):
     # Force multiple pages and retain the independent walk's 512 text hits.
+    (books / "dir").mkdir()
+    for leaf in ("报告.pdf", "報告.pdf", "行.bin"):
+        (books / "dir" / leaf).touch()
+    walk = subprocess.run([exe, root, "cache-doc-walk"], capture_output=True, timeout=30,
+                          creationflags=subprocess.CREATE_NO_WINDOW)
+    assert walk.returncode == 1, (walk.returncode, walk.stdout[-128:])
     for i in range(6000):
         (books / f"batch-{i:05d}.bin").touch()
     run(exe, root, "cache-doc-build", 1)
@@ -104,6 +110,9 @@ def check_snapshot(root, books, folder, exe):
 
     names = [f"部/chapter 1/story-{i}.txt" for i in range(512)]
     assert query() == names
+    assert sorted(query("cache-doc-query-han")) == sorted(["dir/报告.pdf", "dir/報告.pdf"])
+    assert query("cache-doc-query-mixed") == []
+    assert query("cache-doc-query-alt") == ["dir/行.bin"]
     leaf = books / names[12]
     race(exe, root, lambda: leaf.write_bytes(bytes(700)), "cache-doc-build-race", 0)
     assert snapshot.read_bytes() == original and not snapshot.with_suffix(".part").exists()

@@ -32,6 +32,10 @@ The third_party, tools and web rows are separate from application crates.
 Each row links related assertions. Keyboard dispatch, UI layout and platform
 effects still need independent checks. Missing links mean unreviewed.
 
+- [the_table_reads_every_character_once](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/pinyin.rs#L351) → [Pinyin table covers the historical readings and leaves other scripts alone](pinyin_tests.blood)
+- [names_spell_in_full_pinyin_and_initials](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/pinyin.rs#L375) → [Han spellings retain punctuation, unknown characters and multiple readings](pinyin_tests.blood)
+- [polyphonic_characters_are_spelled_each_way](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/pinyin.rs#L390) → [Han spellings retain punctuation, unknown characters and multiple readings](pinyin_tests.blood)
+- [full_pinyin_initials_and_mixed_queries_match](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/pinyin.rs#L407) → [Pinyin matching keeps all text on one reading and applies filters to the real name](pinyin_tests.blood)
 - [several_items_take_the_folder_name](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L795) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)
 - [items_of_one_name_keep_it](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L807) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)
 - [one_item_keeps_its_own_name](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L826) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)

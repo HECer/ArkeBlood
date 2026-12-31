@@ -203,6 +203,11 @@ fn letters(haystack: str, needle: str) -> bool {
 }
 
 fn accepts(terms: Query, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
+    // Conservative prefilter, before a recursive parent has been checked.
+    accepts_leaf(terms, key, kind, similar, true)
+}
+
+fn accepts_leaf(terms: Query, key: str, kind: std.sys.FileKind, similar: bool, inherited: bool) -> bool {
     if terms.kind is .Some(required) && kind != required { return false }
     // Rust listings give folders size zero. Only an explicit folder:
     // overrides the implicit file filter, regardless of filter order.
@@ -219,21 +224,24 @@ fn accepts(terms: Query, key: str, kind: std.sys.FileKind, similar: bool) -> boo
             if terms.excluded_types.contains(group) || (!terms.types.is_empty() && !terms.types.contains(group)) { return false }
         }
     }
-    matches_words(terms.names, key, kind, similar)
+    leaf_words(terms, key, kind, similar, inherited)
+}
+
+fn word_hit(clause: Clause, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
+    match clause.predicate {
+        .Kind { folder } => if folder { kind == .Dir } else { kind == .File }
+        .Pattern { glob } => is_match(glob, key)
+        .Prefix { text } => key.starts_with(text)
+        .Suffix { text } => key.ends_with(text)
+        .Whole { text } => key == text
+        .Exact { text } => key.contains(text)
+        .Term { text } => key.contains(text) || (similar && !clause.negative && letters(key, text))
+    }
 }
 
 fn matches_words(words: Vec<Clause>, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
     for clause in words {
-        let hit = match clause.predicate {
-            .Kind { folder } => if folder { kind == .Dir } else { kind == .File }
-            .Pattern { glob } => is_match(glob, key)
-            .Prefix { text } => key.starts_with(text)
-            .Suffix { text } => key.ends_with(text)
-            .Whole { text } => key == text
-            .Exact { text } => key.contains(text)
-            .Term { text } => key.contains(text) || (similar && !clause.negative && letters(key, text))
-        }
-        if hit == clause.negative { return false }
+        if word_hit(clause, key, kind, similar) == clause.negative { return false }
     }
     true
 }
@@ -402,7 +410,6 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
     let inherited = false
     for row in index.rows {
         if current.load(.Acquire) != generation { return SearchResults {} }
-        if !accepts(terms, row.key, row.kind, false) { continue }
         if !terms.folders.is_empty() {
             let relative = std.path.parent_in(std.path.host_flavor(), row.name) ?? ""
             if !checked || previous != relative {
@@ -413,8 +420,8 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
                 checked = true
             }
             if !include { continue }
-            if !inherited && !terms.leaf_term.is_empty() && !row.key.contains(terms.leaf_term) { continue }
         }
+        if !accepts_leaf(terms, row.key, row.kind, false, inherited) { continue }
         if !metadata_matches(root, row.name, row.kind, terms, mut result, mut batch, current, generation) { continue }
         if result.items.len() == SEARCH_LIMIT {
             result.capped = true
@@ -467,8 +474,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: Se
             if hidden && !options.show_hidden { continue }
             let key = std.text.lower(entry.name)
             let descend = spec.recursive && entry.kind == .Dir && !skip_tree(key)
-            let exact = include && (inherited || terms.leaf_term.is_empty() || key.contains(terms.leaf_term)) &&
-                accepts(terms, key, entry.kind, false)
+            let exact = include && accepts_leaf(terms, key, entry.kind, false, inherited)
             let fuzzy = include && !spec.recursive && !exact && result.items.is_empty() && accepts(terms, key, entry.kind, true)
             if !building && !descend && !exact && !fuzzy { continue }
             let name = if relative.is_empty() { entry.name.clone() } else { child_path(relative, entry.name) }

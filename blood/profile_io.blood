@@ -73,14 +73,23 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sy
                         let watch_id = if before.config.paused { 0 } else { watch_index_root(root) }
                         defer RenameWin.index_unwatch(watch_id)
                         let file = stage_snapshot(store, before.config.revision, root, opts, watch_id, stop)
+                        if watch_id == 0 { std.sys.Stdio.write_out("Snapshot watch unavailable\n")? }
+                        else if file == 0 { std.sys.Stdio.write_out("Snapshot staging failed\n")? }
                         if file != 0 && args[1] == "cache-doc-build-race" {
                             std.sys.Stdio.write_out("ready\n")?
                             let signal = std.sys.Stdio.read_all_bytes(8)?
                             if (signal.to_str() ?? "") != "go\n" { stop.store(true, .Release) }
                         }
                         code = if finish_snapshot(store, before.config.revision, root, file, watch_id, stop) { 1 } else { 0 }
+                        if file != 0 && code == 0 { std.sys.Stdio.write_out("Snapshot publication refused\n")? }
                     } else {
-                        let term = if args[1] == "cache-doc-query-size" { "ext:txt size:700" } else { "ext:txt" }
+                        let term = match args[1] {
+                            "cache-doc-query-size" => "ext:txt size:700"
+                            "cache-doc-query-han" => "bg ext:pdf"
+                            "cache-doc-query-mixed" => "dir/xing hang"
+                            "cache-doc-query-alt" => "dir/hang"
+                            _ => "ext:txt"
+                        }
                         code = 0
                         let hits = query_snapshot(store, before.config.revision, root, opts, parse_clauses(term, true), stop)
                         if move hits is .Some(matches) {

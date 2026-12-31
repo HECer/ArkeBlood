@@ -76,6 +76,9 @@ extend-exclude = [
   # Pinyin readings of Chinese characters (#217), not English words
   "crates/core/data/pinyin.txt",
   "crates/core/data/pinyin-more.txt",
+  "blood/data/pinyin.txt",
+  "blood/data/pinyin-more.txt",
+  "blood/pinyin_table.blood",
   "third_party",
   "README.ja.md",
   "README.de.md",

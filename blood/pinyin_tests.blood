@@ -1,0 +1,66 @@
+namespace arke
+
+test "Pinyin table covers the historical readings and leaves other scripts alone" {
+    let covered: u64 = 0
+    let multiple: u64 = 0
+    for code in 19968..40960 {
+        let row = pinyin_reading(code)
+        if !row.is_empty() { covered += 1 }
+        if row.contains(" ") { multiple += 1 }
+    }
+    assert covered == 20906 && multiple > 100
+    assert pinyin_reading(25253) == "bao" && pinyin_reading(22577) == "bao"
+    assert pinyin_reading(22899) == "nv" && pinyin_reading(38271) == "chang zhang"
+    assert pinyin_reading(97).is_empty() && pinyin_reading(12354).is_empty()
+}
+
+test "Han spellings retain punctuation, unknown characters and multiple readings" {
+    assert spellings("ascii.txt").is_empty()
+    assert spellings("résumé🌷").is_empty()
+    assert spellings("兙").is_empty()
+    let mixed = spellings("兙-報告2🌷.pdf")
+    assert mixed.len() == 2 && mixed.contains("兙-baogao2🌷.pdf") && mixed.contains("兙-bg2🌷.pdf")
+    let bank = spellings("银行")
+    let report = spellings("2026季度報告 v2.xlsx")
+    assert report.len() == 2 && report[0] == "2026jidubaogao v2.xlsx" && report[1] == "2026jdbg v2.xlsx"
+    let city = spellings("重庆银行")
+    for want in ["zhongqingyinxing", "chongqingyinhang", "cqyh", "zqyx"] { assert city.contains(want) }
+    let many = spellings("长行重乐都还和大调传单参会")
+    assert many.len() <= 8 && many[0] == "changxingzhongledouhaihedadiaochuandancanhui"
+    assert bank.contains("yinxing") && bank.contains("yinhang")
+    assert bank.contains("yx") && bank.contains("yh")
+    let pair = spellings("行行")
+    assert pair.len() == 8 && pair.contains("hanghang") && pair.contains("xx") && pair.contains("xh")
+    let three = spellings("行行行")
+    assert three.len() <= 8 && three.contains("xxh") && !three.contains("xhh")
+    let prefix = ""
+    for i in 0..16380 { prefix.push("a") }
+    let full = spellings("${prefix}报")
+    assert full.len() == 2 && full[0].len() == 16383
+    let shorter = spellings("${prefix}a报")
+    assert shorter.len() == 1 && shorter[0].len() == 16382
+    assert accepts(clauses("报"), "${prefix}a报", .File, false)
+}
+
+test "Pinyin matching keeps all text on one reading and applies filters to the real name" {
+    for name in ["报告.docx", "報告.docx"] {
+        assert accepts(clauses("bg"), name, .File, false)
+        assert accepts(clauses("\"baogao\" *.docx"), name, .File, false)
+        assert accepts(clauses("^bg.docx$$"), name, .File, false)
+        assert !accepts(clauses("bg*.docx"), name, .File, false)
+        assert !accepts(clauses("bg ext:pdf"), name, .File, false)
+        assert !accepts(clauses("!baogao"), name, .File, false)
+        assert !accepts(clauses("docx !bg"), name, .File, false)
+        assert !accepts(clauses("baogao bg"), name, .File, false)
+    }
+    assert accepts(clauses("yinhang"), "银行流水.xlsx", .File, false)
+    assert accepts(clauses("yhls"), "銀行流水.pdf", .File, false)
+    assert accepts(clauses("report bg"), "report 报告.docx", .File, false)
+    assert accepts(clauses("bgao"), "报告.docx", .File, true)
+    assert !accepts(clauses("'jdbao"), "2026季度报告.xlsx", .File, false)
+    assert !accepts(clauses("xing hang"), "行.txt", .File, false)
+    assert !accepts_leaf(parse_clauses("dir/xing hang", true), "行.txt", .File, false, false)
+    assert accepts_leaf(parse_clauses("dir/xing hang", true), "行.txt", .File, false, true)
+    assert accepts(clauses("wendang folder:"), "文档", .Dir, false)
+    assert !matches_words(clauses("wendang").names, "文档", .Dir, false)
+}

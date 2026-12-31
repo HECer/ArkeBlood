@@ -11,6 +11,12 @@ MARKER = r"^[[:space:]]*#\[([[:alnum:]_]+::)*test(\]|\()"
 FUNCTION = r"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+"
 # Links identify shared assertions. No case is automatically certified as ported.
 LINKS = {
+    "crates/core/src/pinyin.rs": {
+        "the_table_reads_every_character_once": "Pinyin table covers the historical readings and leaves other scripts alone",
+        "names_spell_in_full_pinyin_and_initials": "Han spellings retain punctuation, unknown characters and multiple readings",
+        "polyphonic_characters_are_spelled_each_way": "Han spellings retain punctuation, unknown characters and multiple readings",
+        "full_pinyin_initials_and_mixed_queries_match": "Pinyin matching keeps all text on one reading and applies filters to the real name",
+    },
     "crates/app/src/explorer/menu/archive.rs": {
         "several_items_take_the_folder_name": "ZIP names use the common stem or the parent of mixed siblings",
         "items_of_one_name_keep_it": "ZIP names use the common stem or the parent of mixed siblings",

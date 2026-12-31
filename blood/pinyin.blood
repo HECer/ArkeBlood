@@ -1,0 +1,88 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+// One expansion per whole leaf, with the same bounded reading choices
+// as the historical core. Keep non-Han text and punctuation verbatim.
+fn spellings(key: str) -> Vec<str> {
+    let output = Vec.new<str>()
+    if std.text.is_ascii(key) { return output }
+    let readings = Vec.new<str>()
+    let found = false
+    let multiple: u64 = 0
+    let choices: u64 = 1
+    for ch in key.chars() {
+        let row = pinyin_reading(ch.to_u64())
+        if !row.is_empty() { found = true }
+        if row.contains(" ") {
+            multiple += 1
+            choices = if multiple == 1 { row.split(" ").len() } else { 4 }
+        }
+        readings.push(move row)
+    }
+    if !found { return output }
+    for choice in 0..choices {
+        let full = ""
+        let initials = ""
+        let index: u64 = 0
+        let ambiguous: u64 = 0
+        for ch in key.chars() {
+            let row = readings[index]
+            index += 1
+            if row.is_empty() {
+                std.text.push_char(mut full, ch)
+                std.text.push_char(mut initials, ch)
+            } else {
+                let part = row.clone()
+                if row.contains(" ") {
+                    ambiguous += 1
+                    let pick: u64 = if multiple == 1 { choice }
+                        else if choice == ambiguous || (multiple == 2 && choice == 3) { 1 } else { 0 }
+                    let options = row.split(" ")
+                    part = options[pick].clone()
+                }
+                full.push(part)
+                initials.push(part[0..1])
+            }
+            if initials.len() > 16383 { return output }
+        }
+        if full.len() <= 16383 && !output.contains(full) { output.push(move full) }
+        if !output.contains(initials) { output.push(move initials) }
+    }
+    output
+}
+
+// Match all positive words and the path tail on one reading. Exclusions
+// have veto power across all readings, even if the leaf matched directly.
+fn leaf_words(terms: Query, key: str, kind: std.sys.FileKind, similar: bool, inherited: bool) -> bool {
+    let tail = !inherited && !terms.leaf_term.is_empty()
+    let direct = !tail || key.contains(terms.leaf_term)
+    let negative = false
+    for clause in terms.names {
+        let literal = clause.predicate is .Pattern { .. } || clause.predicate is .Kind { .. }
+        let hit = word_hit(clause, key, kind, similar)
+        if literal {
+            if hit == clause.negative { return false }
+        } else if clause.negative {
+            if hit { return false }
+            negative = true
+        } else if !hit { direct = false }
+    }
+    if direct && !negative { return true }
+    if std.text.is_ascii(key) { return direct }
+    for spelling in spellings(key) {
+        let fits = !tail || spelling.contains(terms.leaf_term)
+        for clause in terms.names {
+            if clause.predicate is .Pattern { .. } || clause.predicate is .Kind { .. } { continue }
+            let hit = word_hit(clause, spelling, kind, similar)
+            if hit && clause.negative { return false }
+            if !hit && !clause.negative { fits = false }
+        }
+        if fits {
+            if !negative { return true }
+            direct = true
+        }
+    }
+    direct
+}

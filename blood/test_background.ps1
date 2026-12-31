@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -59,6 +59,11 @@ try {
         Invoke-Checked blood pkg fetch
         if ((Get-FileHash package.lock).Hash -ne $digest) { throw 'Package lock changed' }
         $env:BLOOD_OFFLINE = '1'
+    }
+    if ($Suite -in 'PinyinUpdate','All') {
+        if ($Suite -eq 'PinyinUpdate') { Invoke-Checked python -B pinyin.py --write }
+        Invoke-Checked python -B pinyin.py
+        if ($Suite -ne 'All') { return }
     }
     if ($Suite -in 'Messages','MessagesUpdate','All') {
         if ($Suite -eq 'MessagesUpdate') { Invoke-Checked python -B messages.py --write }
@@ -434,9 +439,16 @@ fn main() {
             Remove-Item -LiteralPath $work -Recurse -Force
         }
     }
-    if ($Suite -in 'SearchBench','All') {
+    if ($Suite -in 'SearchBench','SearchPinyin','All') {
         Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
         Invoke-Checked python -B test_dates.py
+        if ($Suite -eq 'SearchPinyin') {
+            $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
+            if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
+            Invoke-Checked python -B compare_search.py --pinyin ./search_bench.exe $reference
+        } else {
+            Invoke-Checked python -B compare_search.py --pinyin ./search_bench.exe
+        }
         if ($Suite -eq 'SearchBench') { Invoke-Checked python bench_search.py }
     }
     if ($Suite -in 'StartupSmoke','StartupBench','ResponseBench','All') {
