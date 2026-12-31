@@ -1,0 +1,30 @@
+namespace arke
+
+test "snapshot quick rejection only uses mandatory name letters" {
+    assert required_letter(parse_clauses("!needle", true)) == 0
+    assert required_letter(parse_clauses("n*le", true)) == 0
+    assert required_letter(parse_clauses("NEEDLE", true)) == 110
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("record0234.txt")
+    assert simple_miss(bytes.view_of(), 0, bytes.len(), 110)
+    assert !simple_miss(bytes.view_of(), 0, bytes.len(), 114)
+    for name in ["CONOUT$$.txt", "foo..", "bad/slash.txt", "aVeryNewFile", "überlang", "lpt1.long", ".hidden-name", "12345678.", "test fil.txt"] {
+        bytes.clear()
+        bytes.push_str(name)
+        assert !simple_miss(bytes.view_of(), 0, bytes.len(), 110)
+    }
+}
+
+test "snapshot quick rejection never hides a literal hit or invalid byte" {
+    for value in 0..256 {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str("prefix0123")
+        bytes.push_byte(value.to_u8())
+        bytes.push_str("eedle.txt")
+        if simple_miss(bytes.view_of(), 0, bytes.len(), 110) {
+            let name = bytes.to_str() ?? ""
+            assert extract_name(name)
+            assert !std.text.lower(name).contains("needle")
+        }
+    }
+}

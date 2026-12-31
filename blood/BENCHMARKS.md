@@ -34,6 +34,30 @@ These are warm filesystem measurements with fresh processes. They exclude
 UI dispatch, watcher update latency, and machine restart. Query times
 exceed the rollout threshold. Drive roots remain disabled.
 
+### Reducing repeated validation
+
+The first change skips joining parent paths, rechecking root syntax
+and constructing identity records for nonmatching files. The second
+also checks simple ASCII names for a mandatory search letter directly
+in page memory. It still checks component validity. A damaged nonmatch
+with a recomputed checksum must cause a cache miss. The full decoder
+handles Unicode, reserved names, punctuation and all possible matches.
+
+Two more batches on G used the same six-pair protocol. Each cell gives
+median / maximum. The reference slowed substantially during the final
+batch, so the change in absolute times between batches cannot isolate
+the effect of the ASCII check.
+
+| 100,000 files | Rust batch 2 | Blood skip joins | Rust batch 3 | Blood skip joins and ASCII check |
+|---|---:|---:|---:|---:|
+| Build and flush | 257.027 / 316.521 | 129.028 / 150.139 | 509.537 / 657.727 | 184.377 / 194.901 |
+| Open and first query | 5.433 / 6.744 | 46.876 / 51.864 | 9.451 / 14.392 | 55.382 / 60.725 |
+| Refined query | 0.104 / 0.154 | 40.127 / 43.544 | 0.272 / 0.357 | 37.397 / 38.333 |
+| Peak working set MiB | 13.016 / 13.184 | 11.135 / 11.168 | 13.176 / 13.234 | 11.148 / 11.152 |
+
+Saved sizes were unchanged. Both queries still exceed the rollout
+threshold. The current reader rereads every block for refinement.
+
 ## Settings and first accessible row
 
 On December 31, 2026 the Windows x64 release harness below ran four

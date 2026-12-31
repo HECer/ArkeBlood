@@ -23,7 +23,39 @@ fn read_snapshot_frame(file: u64, mut cursor: SnapshotCursor) -> bool needs { Re
     true
 }
 
-fn next_snapshot_row(mut cursor: SnapshotCursor, opts: ListingOptions) -> Option<IndexRecord> {
+// A required literal has to occur in the leaf when matching without fuzzy
+// fallback. Negative, wildcard and parent predicates cannot imply this.
+fn required_letter(terms: Query) -> u8 {
+    for clause in terms.names {
+        if clause.negative { continue }
+        let word = match clause.predicate {
+            .Term { text } => text.clone()
+            .Exact { text } => text.clone()
+            _ => continue
+        }
+        for i in 0..word.len() {
+            let b = word.byte(i)
+            if b >= 97 && b <= 122 { return b }
+        }
+    }
+    0
+}
+
+// This narrow ASCII subset is valid without allocating or decoding.
+// The stem is longer than every reserved device name. Anything else
+// takes the normal UTF-8, Windows name and predicate checks.
+fn simple_miss(data: [u8], start: u64, end: u64, letter: u8) -> bool {
+    if letter == 0 || end <= start + 7 || end > start + 255 || data[end-1] == 46 { return false }
+    for i in start..end {
+        let b = data[i]
+        if b >= 48 && b <= 57 || b == 45 || b == 95 || (b == 46 && i >= start + 8) { continue }
+        let lower = b | 32
+        if lower < 97 || lower > 122 || lower == letter { return false }
+    }
+    true
+}
+
+fn next_snapshot_row(mut cursor: SnapshotCursor, opts: ListingOptions, terms: Query, letter: u8) -> Option<IndexRecord> {
     let pos = cursor.offset
     if pos + 32 > cursor.page.len() { return .None }
     let data = cursor.page.view_of()
@@ -37,18 +69,25 @@ fn next_snapshot_row(mut cursor: SnapshotCursor, opts: ListingOptions) -> Option
     if depth == 0 || depth > 256 || depth > cursor.parents.len() + 1 ||
         length == 0 || length > 765 || end > cursor.page.len() ||
         (low == 0 && high == 0) || (attrs & 0x441400) != 0 { return .None }
-    let leaf = cursor.page.to_str_range(pos + 32, end) ?? return .None
     let folder = (attrs & 16) != 0
-    if !extract_name(leaf) || (folder && index_excluded(leaf)) ||
-        (!opts.show_hidden && ((attrs & 2) != 0 || (opts.dot_hidden && leaf.starts_with(".")))) { return .None }
+    if !opts.show_hidden && ((attrs & 2) != 0 || (opts.dot_hidden && data[pos+32] == 46)) { return .None }
     while cursor.parents.len() >= depth {
         let _ = cursor.parents.pop() ?? return .None
     }
-    let name = if depth == 1 { leaf.clone() } else { "${cursor.parents[depth-2]}/$leaf" }
-    if name.len() > 98301 { return .None }
-    if folder { cursor.parents.push(name.clone()) }
+    if depth > 1 && cursor.parents[depth-2].len() + 1 + length > 98301 { return .None }
     cursor.offset = end
     cursor.count += 1
+    // Validate every record, even on a miss. Only folders and possible
+    // hits need a joined path. An empty name cannot be a valid component.
+    let name = ""
+    if folder || !simple_miss(cursor.page.view_of(), pos + 32, end, letter) {
+        let leaf = cursor.page.to_str_range(pos + 32, end) ?? return .None
+        if !extract_name(leaf) || (folder && index_excluded(leaf)) { return .None }
+        if folder || accepts(terms, std.text.lower(leaf), .File, false) {
+            name = if depth == 1 { leaf.clone() } else { "${cursor.parents[depth-2]}/$leaf" }
+            if folder { cursor.parents.push(name.clone()) }
+        }
+    }
     .Some(IndexRecord { depth: depth, name: move name, low: low, high: high, size: size, attributes: attrs })
 }
 
@@ -68,6 +107,7 @@ fn query_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: Lis
         if intro.byte(i) != cursor.page.byte(i) { return .None }
     }
     let results = IndexMatches {}
+    let letter = required_letter(terms)
     loop {
         if stop.load(.Acquire) || !read_snapshot_frame(file, mut cursor) { return .None }
         if cursor.page.len() == 16 {
@@ -77,7 +117,8 @@ fn query_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: Lis
         }
         while cursor.offset < cursor.page.len() {
             if stop.load(.Acquire) { return .None }
-            let row = next_snapshot_row(mut cursor, opts) ?? return .None
+            let row = next_snapshot_row(mut cursor, opts, terms, letter) ?? return .None
+            if row.name.is_empty() { continue }
             let status = consider_index_entry(mut results, terms, opts, root.path, row.name, record_probe(root, row))
             if status == .Unavailable || status == .Limit { return .None }
         }

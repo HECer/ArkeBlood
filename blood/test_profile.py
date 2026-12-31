@@ -120,7 +120,22 @@ def check_snapshot(root, books, folder, exe):
         struct.pack_into("<I", edited, frame + 4, crc)
         return edited
 
-    for data in (b"", original[:11], original[:-1], original + b"x", damaged,
+    # Even a nonmatching leaf must be validated before skipping its row.
+    # Replace the first character with a path separator and repair the CRC.
+    bad_miss = bytearray(original)
+    frame = 8 + struct.unpack_from("<I", original)[0]
+    while True:
+        size = struct.unpack_from("<I", original, frame)[0]
+        start = frame + 8
+        end = start + size
+        pos = original.find(b"batch-00000.bin", start, end)
+        if pos >= 0:
+            bad_miss[pos] = ord("/")
+            struct.pack_into("<I", bad_miss, frame + 4, zlib.crc32(bad_miss[start:end]))
+            break
+        frame = end
+
+    for data in (b"", original[:11], original[:-1], original + b"x", damaged, bad_miss,
                  alter_record(0, 2), alter_record(2, 65535)):
         snapshot.write_bytes(data)
         query(success=False)
