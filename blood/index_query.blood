@@ -1,0 +1,36 @@
+namespace arke
+
+// Filter by the leaf, then match the full parent like recursive search.
+// The reducer sorts the displayed relative name, which can include folders.
+fn index_name_matches(terms: Query, root: str, name: str, folder: bool) -> bool {
+    if !index_root(root) || !index_relative(name) { return false }
+    let leaf = std.path.file_name_in(std.path.host_flavor(), name) ?? return false
+    let key = std.text.lower(leaf)
+    if !accepts(terms, key, if folder { .Dir } else { .File }, false) { return false }
+    if terms.folders.is_empty() { return true }
+    let relative = std.path.parent_in(std.path.host_flavor(), name) ?? ""
+    let path = if relative.is_empty() { root.clone() } else { child_path(root, relative) }
+    matches_words(terms.folders, std.text.lower(path).replace("\\", "/"), .Dir, false) &&
+        (terms.leaf_term.is_empty() || parent_hit(terms, relative) || key.contains(terms.leaf_term))
+}
+
+@derive(std.Eq)
+enum CandidateStatus { Skipped, Unavailable, Accepted, Limit }
+
+// Only the worker should call this. Unavailable entries cannot participate
+// in the cap. Limit invalidates the entire result, including earlier rows.
+fn consider_index_entry(mut results: IndexMatches, terms: Query, options: ListingOptions,
+                        root: str, name: str, saved: IndexProbe) -> CandidateStatus needs { RenameWin } {
+    if !index_name_matches(terms, root, name, saved.folder) { return .Skipped }
+    let live = probe_index(root, name, options) ?? return .Unavailable
+    if !same_index_entry(saved, live) { return .Unavailable }
+    if !live.folder && terms.size is .Some(range) {
+        let size = live.stamp[6]
+        if size < range.low || size > range.high { return .Skipped }
+    }
+    let kind: std.sys.FileKind = if live.folder { .Dir } else { .File }
+    let item = listing_item(name.clone(), kind, (live.stamp[7] & 2) != 0)
+    let hit = IndexHit { root: root.clone(), item: move item, proof: move live }
+    if !keep_match(mut results, move hit) { return .Limit }
+    .Accepted
+}

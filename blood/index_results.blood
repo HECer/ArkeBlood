@@ -2,7 +2,7 @@ namespace arke
 
 // Only feed this reducer matches that passed the live access and identity
 // checks. A result is a display candidate and cannot authorize an operation.
-struct IndexHit { root: str, item: Item }
+struct IndexHit { root: str, item: Item, proof: IndexProbe }
 
 // The cache uses slash-separated UTF-8 paths and uppercase drive letters.
 // Lexical validation precedes independent filesystem identity checks.
@@ -48,7 +48,7 @@ fn hit_key(hit: IndexHit) -> str { "${hit.root}\0${hit.item.name}" }
 
 fn hit_bytes(hit: IndexHit) -> u64 {
     // Includes both strings retained by the membership set.
-    2 * (hit.root.len() + hit.item.name.len()) + hit.item.key.len() + 1
+    2 * (hit.root.len() + hit.item.name.len()) + hit.item.key.len() + 1 + 8 * hit.proof.stamp.len()
 }
 
 // Max heap. Once full, a candidate worse than the root can never become

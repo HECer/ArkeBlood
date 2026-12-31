@@ -1,7 +1,19 @@
 namespace arke
 
 fn test_hit(root: str, name: str, folder: bool) -> IndexHit {
-    IndexHit { root: root.clone(), item: listing_item(name.clone(), if folder { .Dir } else { .File }, false) }
+    let proof = IndexProbe { stamp: Vec.filled<u64>(8, 0), folder: folder }
+    IndexHit { root: root.clone(), item: listing_item(name.clone(), if folder { .Dir } else { .File }, false),
+               proof: move proof }
+}
+
+test "indexed names use leaf filters and absolute parent predicates" {
+    let report = parse_clauses("file: docs/report size:>=3 ext:txt", true)
+    assert index_name_matches(report, "C:/docs", "Report.txt", false)
+    assert index_name_matches(report, "C:/files", "docs/Report.txt", false)
+    assert !index_name_matches(report, "C:/files", "Report.txt", false)
+    assert !index_name_matches(report, "C:/docs", "Report.txt", true)
+    assert !index_name_matches(report, "C:/docs", "Report.bin", false)
+    assert !index_name_matches(parse_clauses("docs", true), "C:/files", "docs/Report.txt", false)
 }
 
 fn merged_fixture(reverse: bool) -> IndexMatches {

@@ -124,7 +124,10 @@ checks root and entry identity, directory listing access along the path,
 visibility and current size. The private [profile fixture](test_profile.py)
 revokes an ancestor's listing permission while its child stays readable,
 denies sharing, replaces the root while retaining the child, replaces the
-child at the same path and changes its size in place. The probe rejects
+child at the same path and changes its size in place. The fixture runs
+the [query checks](index_query.blood) against those mutations. Only a
+match with current access and matching identity enters the reducer, and
+size filters read current metadata. The probe rejects
 paths deeper than 256 components below the chosen root. It does not
 authorize opening a result or guarantee continued access after it returns.
 None of these components serves desktop queries yet. Persistent storage,

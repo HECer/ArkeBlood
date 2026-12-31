@@ -64,9 +64,13 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
                 std.sys.Stdio.write_out("ready\n")?
                 let signal = std.sys.Stdio.read_all_bytes(8)?
                 if (signal.to_str() ?? "") != "go\n" { return 102 }
-                let after = probe_index(root, path, opts) ?? return 3
-                if !same_index_entry(before, after) { return 3 }
-                if after.stamp[6] != 6 { return 104 }
+                let results = IndexMatches {}
+                let query = parse_clauses("資料 size:6", true)
+                let status = consider_index_entry(mut results, query, opts, root, path, before)
+                if status == .Unavailable && results.rows.is_empty() { return 3 }
+                if status != .Accepted || results.rows.len() != 1 || results.rows[0].proof.stamp[6] != 6 { return 104 }
+                let old = parse_clauses("資料 size:3", true)
+                if consider_index_entry(mut results, old, opts, root, path, before) != .Skipped { return 109 }
             }
             return 1
         }
