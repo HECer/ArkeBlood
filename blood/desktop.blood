@@ -191,7 +191,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
         } else {
             let raw = std.sys.Fs.list(request.path)?
             if current.load(.Acquire) == request.generation {
-                .Some(select_items(raw, "*", request.options))
+                .Some(folder_items(move raw, request.options))
             } else {
                 .None
             }

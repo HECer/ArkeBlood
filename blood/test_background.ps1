@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -53,14 +53,15 @@ try {
         Invoke-Checked python inventory.py
         return
     }
-    if ($Suite -in 'WorkspaceBench','WorkspaceStartup') {
+    if ($Suite -in 'WorkspaceBench','WorkspaceStartup','ListingBench') {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
-            Invoke-Checked git archive --format=zip -o $zip f5d6fc863c5610c88a6df3915943c7ff28eddbd5 -- .
+            $baseline = if ($Suite -eq 'ListingBench') { 'db2d0c1af76c6cdb6b49631a7d4bc8afb9b92d29' } else { 'f5d6fc863c5610c88a6df3915943c7ff28eddbd5' }
+            Invoke-Checked git archive --format=zip -o $zip $baseline -- .
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
             Invoke-Checked blood --frozen check
-            $entry = if ($Suite -eq 'WorkspaceStartup') { 'arke.startup_bench.main' } else { 'arke.gui.main' }
+            $entry = if ($Suite -eq 'WorkspaceBench') { 'arke.gui.main' } else { 'arke.startup_bench.main' }
             Invoke-Checked blood build $entry --release -o "$work/source/current.exe"
             if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
                 throw 'Workspace builds must use the same locked packages'
@@ -71,7 +72,10 @@ try {
                 Invoke-Checked blood --frozen check
                 Invoke-Checked blood build $entry --release -o before.exe
             } finally { Pop-Location }
-            if ($Suite -eq 'WorkspaceStartup') {
+            if ($Suite -eq 'ListingBench') {
+                $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
+                Invoke-Checked python bench_startup.py --listing "$work/source"
+            } elseif ($Suite -eq 'WorkspaceStartup') {
                 $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
                 Invoke-Checked python bench_startup.py --workspace "$work/source"
             } else {

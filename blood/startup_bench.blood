@@ -12,11 +12,24 @@ struct StartupTiming {
 
 pub fn arke.startup_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let args = std.os.args()
-    if args.len() == 2 && args[1] == "--list" {
+    if args.len() == 2 && (args[1] == "--list" || args[1] == "--verify-list") {
         let start = std.sys.Clock.now()
         let entries = std.sys.Fs.list(args[0])?
         let read = std.sys.Clock.now()
-        let items = select_items(entries, "*", ListingOptions {})
+        if args[1] == "--verify-list" {
+            let original = std.sys.Fs.list(args[0])?
+            let options = ListingOptions { show_hidden: true }
+            let expected = select_items(original, "*", options)
+            let actual = folder_items(move entries, options)
+            if expected.len() != actual.len() { return 6 }
+            for i in 0..expected.len() {
+                if expected[i].name != actual[i].name || expected[i].kind != actual[i].kind ||
+                    expected[i].hidden != actual[i].hidden { return 7 }
+            }
+            std.sys.Stdio.write_out("Verified ${actual.len()} sorted entries\n")?
+            return 0
+        }
+        let items = folder_items(move entries, ListingOptions {})
         let end = std.sys.Clock.now()
         // Check the whole order outside the timed interval.
         for i in 1..items.len() {

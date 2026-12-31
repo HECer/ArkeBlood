@@ -225,6 +225,46 @@ def main(smoke, response):
                         print(count, exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values], flush=True)
 
 
+def verify_listing(exe, folder, count):
+    private_desktop()
+    result = subprocess.run([exe, folder, "--verify-list"], check=True, timeout=90,
+                            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.stdout.decode().strip() != f"Verified {count} sorted entries":
+        raise ValueError(result.stdout)
+    print(result.stdout.decode().strip(), flush=True)
+
+
+def listing(source):
+    private_desktop()
+    if win.windll.shell32.IsUserAnAdmin():
+        raise RuntimeError("Run paired measurements from a non-elevated shell")
+    before, current = source / "before.exe", source / "current.exe"
+    programs = [RUST, before, current]
+    for exe in programs:
+        print(exe.name, exe.stat().st_size, "bytes", flush=True)
+    with fixture(100000) as folder:
+        verify_listing(current, folder, 100000)
+        for mode in ("list", "startup"):
+            # Rust list mode exits before app initialization. Only the two
+            # Blood builds launch private desktop windows in this experiment.
+            variants = programs if mode == "list" else [before, current]
+            samples = {exe: [] for exe in variants}
+            for trial in range(ROUNDS + 1):
+                shift = trial % len(variants)
+                order = variants[shift:] + variants[:shift]
+                if trial > 3 and len(order) == 3:
+                    order.reverse()
+                for exe in order:
+                    report = source / f"{mode}-{trial}.txt"
+                    sample = measure(exe, folder, 100000, report, mode)
+                    if trial:
+                        samples[exe].append(sample)
+            for exe, runs in samples.items():
+                for key in runs[0]:
+                    values = [sample[key] for sample in runs]
+                    print(exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values], flush=True)
+
+
 def workspace(source):
     private_desktop()
     programs = [source / "before.exe", source / "current.exe"]
@@ -242,6 +282,9 @@ def workspace(source):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--listing":
+        listing(Path(sys.argv[2]))
+        sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--workspace":
         workspace(Path(sys.argv[2]))
         sys.exit(0)

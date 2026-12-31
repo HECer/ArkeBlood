@@ -28,6 +28,24 @@ fn by_folder(a: Item, b: Item) -> Ordering {
     by_name(a, b)
 }
 
+fn listing_item(move name: str, kind: std.sys.FileKind, hidden: bool) -> Item {
+    let key = if std.text.is_ascii(name) { std.text.ascii_lower_str(name) } else { std.text.lower(name) }
+    Item { name: move name, kind: kind, hidden: hidden, key: move key }
+}
+
+// The folder worker owns the enumeration. Reuse its names rather than
+// retaining both the raw and sorted strings for the duration of the sort.
+fn folder_items(move entries: Vec<std.sys.DirEntry>, options: ListingOptions) -> Vec<Item> {
+    let items = Vec.with_capacity<Item>(entries.len())
+    for entry in move entries {
+        let hidden = entry.hidden || (options.dot_hidden && entry.name.starts_with("."))
+        if hidden && !options.show_hidden { continue }
+        items.push(listing_item(move entry.name, entry.kind, hidden))
+    }
+    if options.folders_first { items.sort_by(by_folder) } else { items.sort_by(by_name) }
+    items
+}
+
 pub fn select_items(entries: [std.sys.DirEntry], pattern: str, options: ListingOptions) -> Vec<Item> {
     let filter = compile_pattern(pattern)
     // The desktop lists every visible entry. Avoid decoding every scalar
@@ -38,12 +56,7 @@ pub fn select_items(entries: [std.sys.DirEntry], pattern: str, options: ListingO
         let hidden = entry.hidden || (options.dot_hidden && entry.name.starts_with("."))
         if hidden && !options.show_hidden { continue }
         if !all && !is_match(filter, entry.name) { continue }
-        items.push(Item {
-            name: entry.name.clone(),
-            kind: entry.kind,
-            hidden: hidden,
-            key: if std.text.is_ascii(entry.name) { std.text.ascii_lower_str(entry.name) } else { std.text.lower(entry.name) },
-        })
+        items.push(listing_item(entry.name.clone(), entry.kind, hidden))
     }
     if options.folders_first { items.sort_by(by_folder) } else { items.sort_by(by_name) }
     items
@@ -52,7 +65,33 @@ pub fn select_items(entries: [std.sys.DirEntry], pattern: str, options: ListingO
 pub fn list_folder(path: str, pattern: str, options: ListingOptions) -> Vec<Item>
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let entries = std.sys.Fs.list(path)?
+    if pattern == "*" { return folder_items(move entries, options) }
     select_items(entries, pattern, options)
+}
+
+test "owned folder entries preserve filtering, keys and natural order" {
+    let entries: Vec<std.sys.DirEntry> = [
+        std.sys.DirEntry { name: "Report10.txt", kind: .File },
+        std.sys.DirEntry { name: "report2.TXT", kind: .File },
+        std.sys.DirEntry { name: "Über📁", kind: .Dir },
+        std.sys.DirEntry { name: "資料", kind: .Dir, hidden: true },
+        std.sys.DirEntry { name: ".env", kind: .File },
+        std.sys.DirEntry { name: "link", kind: .Symlink },
+    ]
+    for show in [false, true] {
+        for dot in [false, true] {
+            for folders in [false, true] {
+                let options = ListingOptions { show_hidden: show, dot_hidden: dot, folders_first: folders }
+                let expected = select_items(entries, "*", options)
+                let actual = folder_items(entries.clone(), options)
+                assert actual.len() == expected.len()
+                for i in 0..actual.len() {
+                    assert actual[i].kind == expected[i].kind && actual[i].hidden == expected[i].hidden
+                    assert actual[i].name == expected[i].name && actual[i].key == expected[i].key
+                }
+            }
+        }
+    }
 }
 
 test "listing separates hidden flags from dot names" {

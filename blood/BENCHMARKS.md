@@ -205,6 +205,72 @@ sample in any updated Blood run was 0.64 ms. Small-folder startup rose
 100000 startup_bench.exe total_ms 163.94 [200.47, 190.32, 158.75, 155.9, 162.84, 165.03]
 ```
 
+## Reusing enumerated names in Blood
+
+Run `./test_background.ps1 -Suite ListingBench` from blood with the
+historical Rust release from RustBaseline, the locked Blood packages
+and the Git history for `db2d0c1a`. The two Blood builds use the same
+compiler and lockfile. The new path moves names from the owned directory
+entries into the listing. Filtering a borrowed slice still copies names.
+Enumeration and the natural comparator are unchanged.
+
+Two sessions each used 100,000 entries, one warm-up per build and mode,
+then six measured rounds with rotated order. The private desktop runner
+used a disposable TEMP and TMP on G: (local NTFS) because of limited
+space on C:. The Windows PC was in use. A verification pass compared
+every sorted name, kind and hidden flag to the borrowed implementation
+before timing. The separate Comparison suite matched 19,611 Rust sort
+cases and 140,400 wildcard pairs. It exercises the fallback comparator,
+without proving Windows locale ordering.
+
+| Median of 12 | Rust 00edfa53 | Blood db2d0c1a | Blood owned names |
+| --- | ---: | ---: | ---: |
+| Headless enumeration, ms | 48.20 | 35.49 | 34.75 |
+| Preparation and sorting, ms | 70.05 | 31.84 | 29.45 |
+| Headless total, ms | 117.45 | 67.39 | 64.69 |
+| First frame, ms | — | 276.86 | 274.79 |
+| First desktop listing, ms | — | 309.63 | 339.39 |
+| Peak desktop working set, MiB | — | 130.04 | 128.46 |
+
+Pooled medians use the reported samples rounded to hundredths.
+Preparation fell about 7.5% and total headless time about 4%.
+Both sessions saved roughly 1.5 MiB at peak. Desktop results varied.
+Session medians moved from 541.13 to 392.09 ms and from 274.94 to
+283.54 ms. The pooled listing median rose 9.6%. A desktop speedup
+has not been established. Rust ran only in headless list mode here.
+Rust includes metadata during enumeration and Blood loads details for
+visible rows separately. Earlier runs on a different fixture location
+showed faster Rust enumeration. Avoid extrapolating across drives.
+
+A discarded NTFS batch reader matched all 100,000 rows but raised median
+enumeration from 35.00 to 47.68 ms over six rounds on G:. The production
+path continues to use Blood's filesystem service.
+
+<details>
+<summary>Measurements in trial order, six per session</summary>
+
+```text
+arke.exe enumerate_ms 52.6, 48.3, 46.1, 92, 45, 53.9 | 46.8, 46.2, 38.6, 53, 51.9, 48.1
+arke.exe prepare_sort_ms 84.9, 73.6, 75.9, 118.3, 73.6, 102.1 | 66.5, 51.9, 52.6, 63.3, 64.2, 48.4
+arke.exe total_ms 137.5, 121.9, 122, 210.3, 118.6, 156 | 113.3, 98.1, 91.2, 116.3, 116.1, 96.5
+before.exe enumerate_ms 40.6, 34.11, 34.48, 40.74, 36.5, 37.92 | 32.16, 24.29, 38.07, 28.92, 36.96, 25.67
+before.exe prepare_sort_ms 45.86, 32.48, 46.23, 74.97, 41.4, 30.27 | 27.58, 19.96, 28.25, 23.58, 32.37, 31.31
+before.exe total_ms 86.46, 66.59, 80.71, 115.7, 77.89, 68.18 | 59.74, 44.25, 66.33, 52.5, 69.33, 56.97
+current.exe enumerate_ms 33.25, 34.93, 37.21, 40.44, 45.75, 54.77 | 34.57, 26.84, 31.3, 36.4, 30.62, 29.52
+current.exe prepare_sort_ms 19.35, 29.57, 33.82, 40.65, 80.39, 30.87 | 30.31, 27.14, 27.1, 29.32, 25.27, 27.37
+current.exe total_ms 52.6, 64.5, 71.03, 81.09, 126.14, 85.63 | 64.87, 53.98, 58.39, 65.73, 55.89, 56.89
+before.exe frame_ms 600.82, 411.36, 565.65, 308.37, 212.43, 545.64 | 247.57, 263.29, 288.4, 265.31, 178.11, 264.82
+before.exe listing_ms 721.2, 520.56, 584.59, 322.58, 230.24, 561.7 | 264.04, 271.52, 296.68, 278.35, 187.94, 376.5
+before.exe peak_MiB 130.37, 129.52, 130.48, 128.04, 128.15, 130.56 | 129.83, 130.07, 130.14, 130.01, 128.43, 130.36
+before.exe ready_ms 600.85, 411.38, 565.71, 308.39, 212.45, 545.67 | 247.58, 263.3, 288.41, 265.33, 178.12, 264.84
+current.exe frame_ms 602.76, 383.77, 309.49, 276.73, 265.99, 272.84 | 568.73, 283.44, 251.55, 260.7, 271.03, 174.06
+current.exe listing_ms 726.44, 401.57, 429.08, 296.17, 382.61, 285.12 | 589.47, 295.62, 264.23, 271.46, 383.87, 184.7
+current.exe peak_MiB 128.7, 128.18, 128.71, 128.21, 128.34, 128.52 | 128.95, 128.62, 128.74, 128.39, 128.35, 126.95
+current.exe ready_ms 602.79, 383.8, 309.52, 276.75, 266, 272.86 | 568.74, 283.46, 251.57, 260.71, 271.05, 174.08
+```
+
+</details>
+
 ## Direct tab input with 20 tabs
 
 Run `./test_background.ps1 -Suite WorkspaceBench` in blood with the
