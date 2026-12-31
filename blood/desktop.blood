@@ -881,12 +881,7 @@ fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.E
         let measure = timing.enabled
         let a = fork { worker(requests, results, current, right, measure) }
         let b = fork { worker(requests, results, current, right, measure) }
-        let initial = browser(path)
-        let language_env: Option<str> = try { .Some(std.os.env("ARKE_LANG")?) } catch {
-            std.NotFound { .. } => .None
-        }
-        initial.settings.env = move language_env
-        code = run_browser(move initial, requests, results, current, right, paths, changes, mut timing)
+        code = run_browser(desktop_browser(path), requests, results, current, right, paths, changes, mut timing)
         paths.close()
         changes.close()
         requests.close()

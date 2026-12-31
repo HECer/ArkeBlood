@@ -1,5 +1,14 @@
 namespace arke
 
+fn desktop_browser(path: str) -> Browser needs { std.sys.Env } {
+    let s = browser(path)
+    let language_env: Option<str> = try { .Some(std.os.env("ARKE_LANG")?) } catch {
+        std.NotFound { .. } => .None
+    }
+    s.settings.env = move language_env
+    s
+}
+
 fn item_count(lang: Language, count: u64) -> str {
     if count == 1 && !single_form(lang) { return msg_info_items_one(lang, count) }
     msg_info_items_other(lang, count)

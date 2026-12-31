@@ -9,7 +9,7 @@ extend-ignore-re = [
   '(?m)^    "(zh-TW|zh-CN|ja|de|es|pt-BR|ru|fr|ko|th|vi|it|pl|uk|sk|cs)": ".*",?$',
   '(?m)^        \.(Traditional|Simplified|Japanese|German|Spanish|Portuguese|Russian|French|Korean|Thai|Vietnamese|Italian|Polish|Ukrainian|Slovak|Czech) => ".*"$',
   # German labels asserted in the private desktop and plural tests.
-  "'Suche'|\"0 Elemente\"",
+  "'Suche'|\"0 Elemente\"|'Ausgeblendete Elemente anzeigen'",
   "(?m)^  (ja|de|es|pt-BR|ru|fr|ko|th|vi|it|pl|uk|sk|cs): .*$",
   # The installer's own lines in other languages (installer/arke.iss, `de.KeepSettings=...`)
   "(?m)^(ja|de|es|ptbr|ru|fr|ko|th|vi|it|pl|uk|sk|cs)\\.[A-Za-z0-9]+=.*$",
