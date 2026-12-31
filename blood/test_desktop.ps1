@@ -179,11 +179,14 @@ public static class ArkeInput {
     }
     if ($Locale) {
         $labels = if ($Locale -eq 'de-AT') {
-            'Zurück','Nach oben','Öffnen 資料','Suche','1 Element'
+            'Zurück','Nach oben','Öffnen 資料','Suche','1 Element','Registerkarten','Registerkarte duplizieren','Auswahl umkehren','Neue Registerkarte hier'
         } else {
-            '返回','上一層','開啟 資料','搜尋','1 個項目'
+            '返回','上一層','開啟 資料','搜尋','1 個項目','分頁','複製分頁','反向選取','在目前的資料夾開新分頁'
         }
-        foreach ($label in $labels) { Wait-Control $label }
+        foreach ($i in 0,1,2,3,4,5,7,8) { Wait-Control $labels[$i] }
+        Invoke-Control $labels[5]
+        Wait-Control $labels[6]
+        Invoke-Control $labels[5]
         Invoke-Control $labels[2]
         Wait-Control $child
         Invoke-Control $labels[1]
@@ -237,8 +240,14 @@ public static class ArkeInput {
         Wait-Control 'Add current folder'
         Invoke-Control 'Add current folder'
         Wait-Control 'Confirm indexing'
-        Invoke-Control 'Confirm indexing'
+        # A provider may lose the button as the confirmation view closes.
+        # Never submit twice. Require the enrolled state in this fresh profile.
+        try { Invoke-Control 'Confirm indexing' }
+        catch [System.Management.Automation.MethodInvocationException] {
+            Add-Content -LiteralPath $Log -Value "Confirm indexing Invoke failed. Checking enrollment. $_"
+        }
         Wait-Control 'Search indexed locations'
+        if (Find-Control 'Confirm indexing') { throw 'Confirmation remained open after enrolling' }
         Set-NameField 'ext:txt' 'Search indexed locations'
         Invoke-Control 'Search index'
         Wait-Control 'Next'

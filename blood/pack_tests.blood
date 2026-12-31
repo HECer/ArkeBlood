@@ -1,0 +1,59 @@
+namespace arke
+
+test "ZIP names use the common stem or the parent of mixed siblings" {
+    let names: Vec<RowMark> = [RowMark { name: "Trip.jpg" }]
+    assert pack_stem("Report", names) == "Trip"
+    names.push(RowMark { name: "trip.raw" })
+    names.push(RowMark { name: "Trip", folder: true })
+    assert pack_stem("Report", names) == "Trip"
+    names.push(RowMark { name: "other.txt" })
+    assert pack_stem("Report", names) == "Report"
+    assert pack_stem("", names) == "Trip"
+    assert pack_stem("Report", [RowMark { name: "folder.v2", folder: true }]) == "folder.v2"
+    assert pack_stem("Report", [RowMark { name: ".env" }]) == ".env"
+    assert pack_stem("Report", [RowMark { name: "報告.tar.gz" }]) == "報告.tar"
+    assert pack_candidate("Trip", 1) == "Trip.zip"
+    assert pack_candidate("Trip", 2) == "Trip (2).zip"
+    assert pack_candidate("Trip", 9999) == "Trip (9999).zip"
+    assert pack_candidate("Trip", 10000).is_empty()
+}
+
+test "ZIP planning charges both copies of every path and the end record" {
+    let size = PackSize {}
+    assert pack_charge(mut size, "empty/", true, 0)
+    assert pack_charge(mut size, "abc", false, MEMBER_BYTES)
+    assert size.encoded == 22 + 76*2 + 18 + MEMBER_BYTES
+    assert !pack_charge(mut size, "bad/", true, 1)
+    assert !pack_charge(mut size, "bad", true, 0)
+    assert !pack_charge(mut size, "../escape", false, 1)
+    assert !pack_charge(mut size, "CON.txt", false, 1)
+    assert !pack_charge(mut size, "bad/", false, 0)
+    assert !pack_charge(mut size, "bad", false, MEMBER_BYTES+1)
+    assert size.entries == 2
+    let edge = PackSize { entries: 19999, encoded: ZIP_BYTES-78, names: MEMBER_BYTES-1 }
+    assert pack_charge(mut edge, "x", false, 0)
+    assert edge.encoded == ZIP_BYTES && edge.entries == 20000 && edge.names == MEMBER_BYTES
+    assert !pack_charge(mut edge, "y", false, 0)
+}
+
+test "stored ZIP output is accepted by the Blood browser" {
+    let bytes = std.bytes.Bytes.new()
+    let central = std.bytes.Bytes.new()
+    pack_headers(mut bytes, mut central, "資料/", true, 0, 0, 0)
+    let offset = bytes.len()
+    pack_headers(mut bytes, mut central, "資料/example.txt", false, 9, 0xcbf43926, offset)
+    bytes.push_str("123456789")
+    let at = bytes.len()
+    bytes.push_bytes(central.view_of())
+    pack_end(mut bytes, 2, at, central.len())
+    let archive = zip.Archive.from_bytes_with(bytes.view_of(), archive_limits())?
+    let current = std.sync.Atomic.new<u64>(1)
+    defer { let _ = std.sync.Atomic.into_inner(move current) }
+    let tree = zip_tree(move archive, current, 1)
+    assert tree is .Some(_)
+    if tree is .Some(view) {
+        assert view.nodes.len() == 3 && view.nodes[1].folder
+        assert view.nodes[1].name == "資料" && view.nodes[2].name == "example.txt"
+        assert view.nodes[2].size == 9 && view.nodes[2].parent == 1
+    }
+}

@@ -47,11 +47,13 @@ search labels remain open.
 
 The [language registry](language.blood) covers the 17 historical languages,
 their native names, preference IDs, regional aliases and the original
-plural and menu key rules. The first 29 messages have an editable
+plural and menu key rules. The first 48 messages have an editable
 [catalog](messages.json) and a deterministic [converter](messages.py).
-The desktop reads ARKE_LANG for navigation, some commands and unpaged
-counts. German and Traditional Chinese automation checks use translated
-accessible names and navigate a folder with a literal Unicode name.
+The desktop reads ARKE_LANG for navigation, tab actions, split panes,
+some file commands and unpaged counts. Tab actions use separate rows
+to allow longer translations. German and Traditional Chinese automation
+checks use translated accessible names, open the tab menu and navigate
+a folder with a literal Unicode name.
 The Windows settings worker uses a separate LocalAppData profile.
 The [profile suite](test_profile.py) checks cooperating writers,
 same-revision edits, replacement, deletion, hard links and publication
@@ -205,8 +207,17 @@ pause, access denial and recovery, resume and removal. Longer repairs
 can interrupt display because scanning and queries share one worker.
 Independent revision polling, sustained broad queries, per-root
 progress, scale measurements and translation of these controls remain
-open. Drive roots remain disabled.
+open. [Release measurements](BENCHMARKS.md#saved-windows-folder-index)
+cover 100,000 and one million files. Queries exceed the rollout thresholds
+and drive roots remain disabled.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
+
+The [ZIP encoder](pack.blood) covers sibling naming and calculates
+stored member headers, sizes, offsets and directory records. The
+[round-trip checks](test_extract.py) use Python zipfile and the Blood
+extractor on the same Unicode fixture. User-selected file creation
+and publication are still in progress under the
+[ZIP creation design](../docs/designs/blood-create-zip.md).
 
 ## Baseline checks for cutover
 

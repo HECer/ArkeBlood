@@ -243,7 +243,7 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
     }
     v.row("tabs", ui.Box { gap: 5.0 }) { mut v =>
         v.button("menu", msg_sidebar_tabs(s.language), .Tab { cmd: .Menu })
-        if t.start > 0 { v.button("earlier", "Earlier", .Tab { cmd: .Earlier }) }
+        if t.start > 0 { v.button("earlier", msg_sidebar_scroll_tabs_left(s.language), .Tab { cmd: .Earlier }) }
         for i in t.start..t.items.len() {
             if i >= t.start + 4 { break }
             let tab = t.items[i]
@@ -253,20 +253,24 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
             let active = if i == t.active { "● " } else { "" }
             v.button("tab${tab.id}", "$active$pin${i+1} $name", .Tab { cmd: .Select { id: tab.id } })
         }
-        if t.start + 4 < t.items.len() { v.button("later", "Later", .Tab { cmd: .Later }) }
-        v.button("split", if s.split { "Unsplit" } else { "Split" }, .Split)
-        v.button("newTab", "New tab here", .Tab { cmd: .New })
-        v.button("closeTab", if s.split { "Close pane" } else { "Close tab" }, .Tab { cmd: .Close })
+        if t.start + 4 < t.items.len() { v.button("later", msg_sidebar_scroll_tabs_right(s.language), .Tab { cmd: .Later }) }
+    }
+    v.row("tabActions", ui.Box { gap: 5.0 }) { mut v =>
+        v.button("split", if s.split { msg_sidebar_unsplit(s.language) } else { msg_layout_split(s.language) }, .Split)
+        v.button("newTab", msg_cmd_new_tab(s.language), .Tab { cmd: .New })
+        v.button("closeTab", if s.split { msg_sidebar_close_side(s.language) } else { msg_sidebar_close_tab(s.language) }, .Tab { cmd: .Close })
     }
     if s.tab_menu {
         v.row("tabMenu", ui.Box { gap: 5.0 }) { mut v =>
-            if !s.transfer.busy { v.button("chooser", "Go to folder", .Chooser) }
-            v.button("duplicate", "Duplicate", .Tab { cmd: .Duplicate })
-            v.button("pin", if t.items[t.active].pinned { "Unpin" } else { "Pin" }, .Tab { cmd: .TogglePin })
-            v.button("leftTab", "Move left", .Tab { cmd: .Left })
-            v.button("rightTab", "Move right", .Tab { cmd: .Right })
-            v.button("others", "Close others", .Tab { cmd: .CloseOthers })
-            if !t.closed.is_empty() { v.button("reopen", "Reopen", .Tab { cmd: .Reopen }) }
+            if !s.transfer.busy { v.button("chooser", msg_cmd_go_to_folder(s.language), .Chooser) }
+            v.button("duplicate", msg_sidebar_duplicate_tab(s.language), .Tab { cmd: .Duplicate })
+            v.button("pin", if t.items[t.active].pinned { msg_sidebar_unpin_tab(s.language) } else { msg_sidebar_pin_tab(s.language) }, .Tab { cmd: .TogglePin })
+        }
+        v.row("tabOrder", ui.Box { gap: 5.0 }) { mut v =>
+            v.button("leftTab", msg_layout_move_left(s.language), .Tab { cmd: .Left })
+            v.button("rightTab", msg_layout_move_right(s.language), .Tab { cmd: .Right })
+            v.button("others", msg_sidebar_close_other_tabs(s.language), .Tab { cmd: .CloseOthers })
+            if !t.closed.is_empty() { v.button("reopen", msg_sidebar_reopen_closed_tab(s.language), .Tab { cmd: .Reopen }) }
         }
         v.row("tabExtra", ui.Box { gap: 5.0 }) { mut v =>
             if !s.transfer.busy && !s.pane.editing_path {
@@ -359,13 +363,13 @@ fn open_selected(mut s: Browser) {
 }
 
 fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
-    v.field("choosePath", "Go to folder", s.pane.address, ui.FieldSpec {}, |move value| { Action.PathInput { text: move value } })
+    v.field("choosePath", msg_cmd_go_to_folder(s.language), s.pane.address, ui.FieldSpec {}, |move value| { Action.PathInput { text: move value } })
     v.on_key(.Enter, ui.Mods {}, .Visit)
     v.on_key(.Enter, ui.Mods { shift: true }, .ChooseSplit)
     v.key(.Escape, ui.Mods {}, .EscapePath)
     v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
-        v.button("chooseFolder", if s.pane.address.is_empty() { "New tab here" } else { "Open folder" }, .Visit)
-        v.button("chooseSplit", "Open in split", .ChooseSplit)
+        v.button("chooseFolder", if s.pane.address.is_empty() { msg_cmd_new_tab(s.language) } else { "Open folder" }, .Visit)
+        v.button("chooseSplit", msg_menu_open_in_split(s.language), .ChooseSplit)
         v.button("cancelFolder", msg_confirm_cancel(s.language), .EscapePath)
         v.text("choiceStatus", s.pane.status, ui.StyleId.none())
     }
@@ -383,7 +387,7 @@ fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
         }
         for i in 0..s.recent.len() {
             let path = s.recent[s.recent.len()-1-i]
-            v.button("recent$i", "Recent  $path", .FolderChoice { path: path.clone() })
+            v.button("recent$i", "${msg_palette_recent(s.language)}  $path", .FolderChoice { path: path.clone() })
         }
     }
 }

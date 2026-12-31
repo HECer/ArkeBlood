@@ -32,6 +32,10 @@ The third_party, tools and web rows are separate from application crates.
 Each row links related assertions. Keyboard dispatch, UI layout and platform
 effects still need independent checks. Missing links mean unreviewed.
 
+- [several_items_take_the_folder_name](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L795) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)
+- [items_of_one_name_keep_it](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L807) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)
+- [one_item_keeps_its_own_name](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L826) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)
+- [a_root_has_no_folder_name](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/app/src/explorer/menu/archive.rs#L835) → [ZIP names use the common stem or the parent of mixed siblings](pack_tests.blood)
 - [the_amount_grows_with_the_index](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L126) → [merge threshold scales with snapshot size](index_policy_tests.blood)
 - [nothing_happens_below_the_amount](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L136) → [merge waits until above the floor](index_policy_tests.blood)
 - [a_merge_waits_for_its_share_of_time](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L144) → [merge duty cycle survives bursts](index_policy_tests.blood)

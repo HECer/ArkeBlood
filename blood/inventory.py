@@ -11,6 +11,12 @@ MARKER = r"^[[:space:]]*#\[([[:alnum:]_]+::)*test(\]|\()"
 FUNCTION = r"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+"
 # Links identify shared assertions. No case is automatically certified as ported.
 LINKS = {
+    "crates/app/src/explorer/menu/archive.rs": {
+        "several_items_take_the_folder_name": "ZIP names use the common stem or the parent of mixed siblings",
+        "items_of_one_name_keep_it": "ZIP names use the common stem or the parent of mixed siblings",
+        "one_item_keeps_its_own_name": "ZIP names use the common stem or the parent of mixed siblings",
+        "a_root_has_no_folder_name": "ZIP names use the common stem or the parent of mixed siblings",
+    },
     "crates/core/src/index_service/merge_policy.rs": {
         "the_amount_grows_with_the_index": "merge threshold scales with snapshot size",
         "nothing_happens_below_the_amount": "merge waits until above the floor",

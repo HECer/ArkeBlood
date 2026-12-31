@@ -638,3 +638,421 @@ fn msg_confirm_cancel(lang: Language) -> str {
         .Czech => "Zrušit"
     }
 }
+
+fn msg_palette_recent(lang: Language) -> str {
+    match lang {
+        .Traditional => "最近"
+        .Simplified => "最近"
+        .English => "Recent"
+        .Japanese => "最近使用"
+        .German => "Zuletzt verwendet"
+        .Spanish => "Recientes"
+        .Portuguese => "Recentes"
+        .Russian => "Недавние"
+        .French => "Récents"
+        .Korean => "최근 항목"
+        .Thai => "ล่าสุด"
+        .Vietnamese => "Gần đây"
+        .Italian => "Recenti"
+        .Polish => "Ostatnio używane"
+        .Ukrainian => "Недавні"
+        .Slovak => "Nedávne"
+        .Czech => "Nedávné"
+    }
+}
+
+fn msg_sidebar_duplicate_tab(lang: Language) -> str {
+    match lang {
+        .Traditional => "複製分頁"
+        .Simplified => "复制标签页"
+        .English => "Duplicate"
+        .Japanese => "タブを複製"
+        .German => "Registerkarte duplizieren"
+        .Spanish => "Duplicar pestaña"
+        .Portuguese => "Duplicar guia"
+        .Russian => "Дублировать вкладку"
+        .French => "Dupliquer l'onglet"
+        .Korean => "탭 복제"
+        .Thai => "ทำซ้ำแท็บ"
+        .Vietnamese => "Nhân đôi thẻ"
+        .Italian => "Duplica scheda"
+        .Polish => "Duplikuj kartę"
+        .Ukrainian => "Дублювати вкладку"
+        .Slovak => "Duplikovať kartu"
+        .Czech => "Duplikovat kartu"
+    }
+}
+
+fn msg_sidebar_close_other_tabs(lang: Language) -> str {
+    match lang {
+        .Traditional => "關閉其他分頁"
+        .Simplified => "关闭其他标签页"
+        .English => "Close others"
+        .Japanese => "ほかのタブを閉じる"
+        .German => "Andere Registerkarten schließen"
+        .Spanish => "Cerrar otras pestañas"
+        .Portuguese => "Fechar outras guias"
+        .Russian => "Закрыть другие вкладки"
+        .French => "Fermer les autres onglets"
+        .Korean => "다른 탭 닫기"
+        .Thai => "ปิดแท็บอื่น"
+        .Vietnamese => "Đóng các thẻ khác"
+        .Italian => "Chiudi le altre schede"
+        .Polish => "Zamknij inne karty"
+        .Ukrainian => "Закрити інші вкладки"
+        .Slovak => "Zavrieť ostatné karty"
+        .Czech => "Zavřít ostatní karty"
+    }
+}
+
+fn msg_sidebar_reopen_closed_tab(lang: Language) -> str {
+    match lang {
+        .Traditional => "重新開啟關閉的分頁"
+        .Simplified => "重新打开关闭的标签页"
+        .English => "Reopen"
+        .Japanese => "閉じたタブを開きなおす"
+        .German => "Geschlossene Registerkarte wieder öffnen"
+        .Spanish => "Reabrir pestaña cerrada"
+        .Portuguese => "Reabrir guia fechada"
+        .Russian => "Открыть закрытую вкладку"
+        .French => "Rouvrir l'onglet fermé"
+        .Korean => "닫은 탭 다시 열기"
+        .Thai => "เปิดแท็บที่ปิดไปอีกครั้ง"
+        .Vietnamese => "Mở lại thẻ đã đóng"
+        .Italian => "Riapri scheda chiusa"
+        .Polish => "Otwórz ponownie zamkniętą kartę"
+        .Ukrainian => "Повторно відкрити закриту вкладку"
+        .Slovak => "Znova otvoriť zavretú kartu"
+        .Czech => "Znovu otevřít zavřenou kartu"
+    }
+}
+
+fn msg_sidebar_close_tab(lang: Language) -> str {
+    match lang {
+        .Traditional => "關閉分頁"
+        .Simplified => "关闭标签页"
+        .English => "Close tab"
+        .Japanese => "タブを閉じる"
+        .German => "Registerkarte schließen"
+        .Spanish => "Cerrar pestaña"
+        .Portuguese => "Fechar guia"
+        .Russian => "Закрыть вкладку"
+        .French => "Fermer l'onglet"
+        .Korean => "탭 닫기"
+        .Thai => "ปิดแท็บ"
+        .Vietnamese => "Đóng thẻ"
+        .Italian => "Chiudi scheda"
+        .Polish => "Zamknij kartę"
+        .Ukrainian => "Закрити вкладку"
+        .Slovak => "Zavrieť kartu"
+        .Czech => "Zavřít kartu"
+    }
+}
+
+fn msg_sidebar_scroll_tabs_left(lang: Language) -> str {
+    match lang {
+        .Traditional => "向左捲動分頁"
+        .Simplified => "向左滚动标签页"
+        .English => "Earlier"
+        .Japanese => "タブを左にスクロール"
+        .German => "Registerkarten nach links scrollen"
+        .Spanish => "Desplazar pestañas a la izquierda"
+        .Portuguese => "Rolar guias para a esquerda"
+        .Russian => "Прокрутить вкладки влево"
+        .French => "Faire défiler les onglets vers la gauche"
+        .Korean => "탭을 왼쪽으로 스크롤"
+        .Thai => "เลื่อนแท็บไปทางซ้าย"
+        .Vietnamese => "Cuộn các thẻ sang trái"
+        .Italian => "Scorri le schede a sinistra"
+        .Polish => "Przewiń karty w lewo"
+        .Ukrainian => "Прокрутити вкладки ліворуч"
+        .Slovak => "Posunúť karty doľava"
+        .Czech => "Posunout karty doleva"
+    }
+}
+
+fn msg_sidebar_scroll_tabs_right(lang: Language) -> str {
+    match lang {
+        .Traditional => "向右捲動分頁"
+        .Simplified => "向右滚动标签页"
+        .English => "Later"
+        .Japanese => "タブを右にスクロール"
+        .German => "Registerkarten nach rechts scrollen"
+        .Spanish => "Desplazar pestañas a la derecha"
+        .Portuguese => "Rolar guias para a direita"
+        .Russian => "Прокрутить вкладки вправо"
+        .French => "Faire défiler les onglets vers la droite"
+        .Korean => "탭을 오른쪽으로 스크롤"
+        .Thai => "เลื่อนแท็บไปทางขวา"
+        .Vietnamese => "Cuộn các thẻ sang phải"
+        .Italian => "Scorri le schede a destra"
+        .Polish => "Przewiń karty w prawo"
+        .Ukrainian => "Прокрутити вкладки праворуч"
+        .Slovak => "Posunúť karty doprava"
+        .Czech => "Posunout karty doprava"
+    }
+}
+
+fn msg_sidebar_close_side(lang: Language) -> str {
+    match lang {
+        .Traditional => "關閉目前這一側"
+        .Simplified => "关闭当前这一侧"
+        .English => "Close pane"
+        .Japanese => "アクティブな側を閉じる"
+        .German => "Aktive Seite schließen"
+        .Spanish => "Cerrar el lado activo"
+        .Portuguese => "Fechar lado ativo"
+        .Russian => "Закрыть активную сторону"
+        .French => "Fermer le côté actif"
+        .Korean => "활성 쪽 닫기"
+        .Thai => "ปิดด้านที่ใช้งานอยู่"
+        .Vietnamese => "Đóng bên đang hoạt động"
+        .Italian => "Chiudi il lato attivo"
+        .Polish => "Zamknij aktywną stronę"
+        .Ukrainian => "Закрити активну сторону"
+        .Slovak => "Zavrieť aktívnu stranu"
+        .Czech => "Zavřít aktivní stranu"
+    }
+}
+
+fn msg_sidebar_unsplit(lang: Language) -> str {
+    match lang {
+        .Traditional => "取消分割"
+        .Simplified => "取消拆分"
+        .English => "Unsplit"
+        .Japanese => "1 つのペインに戻す"
+        .German => "Zurück zu einem Bereich"
+        .Spanish => "Volver a un panel"
+        .Portuguese => "Voltar a um painel"
+        .Russian => "Вернуться к одной панели"
+        .French => "Revenir à un seul volet"
+        .Korean => "창 1개로 되돌리기"
+        .Thai => "กลับไปใช้บานหน้าต่างเดียว"
+        .Vietnamese => "Quay lại một ngăn"
+        .Italian => "Torna a un solo riquadro"
+        .Polish => "Wróć do jednego okienka"
+        .Ukrainian => "Повернутися до однієї панелі"
+        .Slovak => "Späť na jeden panel"
+        .Czech => "Zpět na jeden panel"
+    }
+}
+
+fn msg_sidebar_pin_tab(lang: Language) -> str {
+    match lang {
+        .Traditional => "釘選分頁"
+        .Simplified => "固定标签页"
+        .English => "Pin"
+        .Japanese => "タブをピン留め"
+        .German => "Registerkarte anheften"
+        .Spanish => "Anclar pestaña"
+        .Portuguese => "Fixar guia"
+        .Russian => "Закрепить вкладку"
+        .French => "Épingler l'onglet"
+        .Korean => "탭 고정"
+        .Thai => "ปักหมุดแท็บ"
+        .Vietnamese => "Ghim thẻ"
+        .Italian => "Fissa scheda"
+        .Polish => "Przypnij kartę"
+        .Ukrainian => "Закріпити вкладку"
+        .Slovak => "Pripnúť kartu"
+        .Czech => "Připnout kartu"
+    }
+}
+
+fn msg_sidebar_unpin_tab(lang: Language) -> str {
+    match lang {
+        .Traditional => "取消釘選分頁"
+        .Simplified => "取消固定标签页"
+        .English => "Unpin"
+        .Japanese => "タブのピン留めを外す"
+        .German => "Registerkarte lösen"
+        .Spanish => "Desanclar pestaña"
+        .Portuguese => "Desafixar guia"
+        .Russian => "Открепить вкладку"
+        .French => "Désépingler l'onglet"
+        .Korean => "탭 고정 해제"
+        .Thai => "เลิกปักหมุดแท็บ"
+        .Vietnamese => "Bỏ ghim thẻ"
+        .Italian => "Rimuovi scheda fissata"
+        .Polish => "Odepnij kartę"
+        .Ukrainian => "Відкріпити вкладку"
+        .Slovak => "Odopnúť kartu"
+        .Czech => "Odepnout kartu"
+    }
+}
+
+fn msg_cmd_go_to_folder(lang: Language) -> str {
+    match lang {
+        .Traditional => "新分頁：前往資料夾"
+        .Simplified => "新建标签页：前往文件夹"
+        .English => "Go to folder"
+        .Japanese => "新しいタブ：フォルダーへ移動"
+        .German => "Neue Registerkarte: zu Ordner wechseln"
+        .Spanish => "Nueva pestaña: ir a la carpeta"
+        .Portuguese => "Nova guia: ir para a pasta"
+        .Russian => "Новая вкладка: перейти к папке"
+        .French => "Nouvel onglet : aller au dossier"
+        .Korean => "새 탭: 폴더로 이동"
+        .Thai => "แท็บใหม่: ไปที่โฟลเดอร์"
+        .Vietnamese => "Thẻ mới: đi đến thư mục"
+        .Italian => "Nuova scheda: vai alla cartella"
+        .Polish => "Nowa karta: przejdź do folderu"
+        .Ukrainian => "Нова вкладка: перейти до папки"
+        .Slovak => "Nová karta: prejsť do priečinka"
+        .Czech => "Nová karta: přejít do složky"
+    }
+}
+
+fn msg_cmd_new_tab(lang: Language) -> str {
+    match lang {
+        .Traditional => "在目前的資料夾開新分頁"
+        .Simplified => "在当前文件夹打开新标签页"
+        .English => "New tab here"
+        .Japanese => "ここで新しいタブ"
+        .German => "Neue Registerkarte hier"
+        .Spanish => "Nueva pestaña aquí"
+        .Portuguese => "Nova guia aqui"
+        .Russian => "Новая вкладка здесь"
+        .French => "Nouvel onglet ici"
+        .Korean => "여기서 새 탭 열기"
+        .Thai => "แท็บใหม่ที่นี่"
+        .Vietnamese => "Thẻ mới tại đây"
+        .Italian => "Nuova scheda qui"
+        .Polish => "Nowa karta tutaj"
+        .Ukrainian => "Нова вкладка тут"
+        .Slovak => "Nová karta tu"
+        .Czech => "Nová karta zde"
+    }
+}
+
+fn msg_cmd_paste(lang: Language) -> str {
+    match lang {
+        .Traditional => "貼上"
+        .Simplified => "粘贴"
+        .English => "Paste"
+        .Japanese => "貼り付け"
+        .German => "Einfügen"
+        .Spanish => "Pegar"
+        .Portuguese => "Colar"
+        .Russian => "Вставить"
+        .French => "Coller"
+        .Korean => "붙여넣기"
+        .Thai => "วาง"
+        .Vietnamese => "Dán"
+        .Italian => "Incolla"
+        .Polish => "Wklej"
+        .Ukrainian => "Вставити"
+        .Slovak => "Prilepiť"
+        .Czech => "Vložit"
+    }
+}
+
+fn msg_cmd_invert_selection(lang: Language) -> str {
+    match lang {
+        .Traditional => "反向選取"
+        .Simplified => "反向选择"
+        .English => "Invert"
+        .Japanese => "選択の切り替え"
+        .German => "Auswahl umkehren"
+        .Spanish => "Invertir selección"
+        .Portuguese => "Inverter seleção"
+        .Russian => "Обратить выделение"
+        .French => "Inverser la sélection"
+        .Korean => "선택 영역 반전"
+        .Thai => "สลับการเลือก"
+        .Vietnamese => "Đảo lựa chọn"
+        .Italian => "Inverti selezione"
+        .Polish => "Odwróć zaznaczenie"
+        .Ukrainian => "Інвертувати виділення"
+        .Slovak => "Invertovať výber"
+        .Czech => "Invertovat výběr"
+    }
+}
+
+fn msg_layout_split(lang: Language) -> str {
+    match lang {
+        .Traditional => "分割"
+        .Simplified => "拆分"
+        .English => "Split"
+        .Japanese => "分割表示"
+        .German => "Geteilte Ansicht"
+        .Spanish => "Vista dividida"
+        .Portuguese => "Exibição dividida"
+        .Russian => "Две панели"
+        .French => "Affichage divisé"
+        .Korean => "분할 보기"
+        .Thai => "มุมมองแยก"
+        .Vietnamese => "Dạng xem chia đôi"
+        .Italian => "Visualizzazione divisa"
+        .Polish => "Widok podzielony"
+        .Ukrainian => "Розділене подання"
+        .Slovak => "Rozdelené zobrazenie"
+        .Czech => "Rozdělené zobrazení"
+    }
+}
+
+fn msg_layout_move_left(lang: Language) -> str {
+    match lang {
+        .Traditional => "往左移"
+        .Simplified => "左移"
+        .English => "Move left"
+        .Japanese => "左へ移動"
+        .German => "Nach links"
+        .Spanish => "Mover a la izquierda"
+        .Portuguese => "Mover para a esquerda"
+        .Russian => "Влево"
+        .French => "Déplacer vers la gauche"
+        .Korean => "왼쪽으로 이동"
+        .Thai => "ย้ายไปทางซ้าย"
+        .Vietnamese => "Di chuyển sang trái"
+        .Italian => "Sposta a sinistra"
+        .Polish => "Przenieś w lewo"
+        .Ukrainian => "Перемістити ліворуч"
+        .Slovak => "Presunúť doľava"
+        .Czech => "Přesunout doleva"
+    }
+}
+
+fn msg_layout_move_right(lang: Language) -> str {
+    match lang {
+        .Traditional => "往右移"
+        .Simplified => "右移"
+        .English => "Move right"
+        .Japanese => "右へ移動"
+        .German => "Nach rechts"
+        .Spanish => "Mover a la derecha"
+        .Portuguese => "Mover para a direita"
+        .Russian => "Вправо"
+        .French => "Déplacer vers la droite"
+        .Korean => "오른쪽으로 이동"
+        .Thai => "ย้ายไปทางขวา"
+        .Vietnamese => "Di chuyển sang phải"
+        .Italian => "Sposta a destra"
+        .Polish => "Przenieś w prawo"
+        .Ukrainian => "Перемістити праворуч"
+        .Slovak => "Presunúť doprava"
+        .Czech => "Přesunout doprava"
+    }
+}
+
+fn msg_menu_open_in_split(lang: Language) -> str {
+    match lang {
+        .Traditional => "在分割窗格開啟"
+        .Simplified => "在拆分窗格中打开"
+        .English => "Open in split"
+        .Japanese => "分割ペインで開く"
+        .German => "Im geteilten Bereich öffnen"
+        .Spanish => "Abrir en panel dividido"
+        .Portuguese => "Abrir no painel dividido"
+        .Russian => "Открыть в разделённой панели"
+        .French => "Ouvrir dans le volet divisé"
+        .Korean => "분할 창에서 열기"
+        .Thai => "เปิดในบานหน้าต่างที่แยก"
+        .Vietnamese => "Mở trong ngăn chia đôi"
+        .Italian => "Apri nel riquadro diviso"
+        .Polish => "Otwórz w podzielonym okienku"
+        .Ukrainian => "Відкрити в розділеній панелі"
+        .Slovak => "Otvoriť v rozdelenom paneli"
+        .Czech => "Otevřít v rozděleném panelu"
+    }
+}

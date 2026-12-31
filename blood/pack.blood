@@ -1,0 +1,99 @@
+namespace arke
+
+fn pack_item_stem(item: RowMark) -> str {
+    if !item.folder {
+        let i = item.name.len()
+        while i > 1 {
+            i -= 1
+            if item.name.byte(i) == 46 { return item.name[0..i].clone() }
+        }
+    }
+    item.name.clone()
+}
+
+fn pack_stem(parent: str, items: Vec<RowMark>) -> str {
+    if items.is_empty() { return "archive" }
+    let stem = pack_item_stem(items[0])
+    let key = std.text.ascii_lower_str(stem)
+    if !parent.is_empty() {
+        for i in 1..items.len() {
+            if std.text.ascii_lower_str(pack_item_stem(items[i])) != key {
+                stem = parent.clone()
+                break
+            }
+        }
+    }
+    if extract_name("$stem (9999).zip") && extract_name("$stem.zip") { stem } else { "archive" }
+}
+
+fn pack_candidate(stem: str, number: u64) -> str {
+    if number == 0 || number > 9999 { return "" }
+    if number == 1 { "$stem.zip" } else { "$stem ($number).zip" }
+}
+
+struct PackSize {
+    entries: u64 = 0,
+    encoded: u64 = 22,
+    names: u64 = 0,
+    payload: u64 = 0,
+}
+
+// Charge the local header, central record and both UTF-8 paths before
+// admitting a member. No extra fields, descriptors or comments.
+fn pack_charge(mut size: PackSize, path: str, folder: bool, bytes: u64) -> bool {
+    if path.is_empty() || path.len() > 65535 || path.ends_with("/") != folder ||
+        bytes > MEMBER_BYTES || (folder && bytes != 0) || size.entries >= 20000 ||
+        size.names + path.len() > MEMBER_BYTES { return false }
+    let end = if folder { path.len()-1 } else { path.len() }
+    let relative = path[0..end].clone()
+    if !index_relative(relative) || relative.split("/").len() > 128 { return false }
+    let encoded = size.encoded + 76 + 2*path.len() + bytes
+    if encoded > ZIP_BYTES { return false }
+    size.encoded = encoded
+    size.entries += 1
+    size.names += path.len()
+    size.payload += bytes
+    true
+}
+
+// Classic ZIP, stored member, UTF-8 flag and fixed DOS date 1980-01-01.
+// The charged archive limits keep all fields within their classic widths.
+fn pack_fields(mut out: std.bytes.Bytes, length: u64, size: u64, crc: u32) {
+    out.push_u16_le(20)
+    out.push_u16_le(0x0800)
+    out.push_u16_le(0)
+    out.push_u16_le(0)
+    out.push_u16_le(33)
+    out.push_u32_le(crc)
+    out.push_u32_le(size.to_u32())
+    out.push_u32_le(size.to_u32())
+    out.push_u16_le(length.to_u16())
+    out.push_u16_le(0)
+}
+
+fn pack_headers(mut local: std.bytes.Bytes, mut central: std.bytes.Bytes, path: str,
+                folder: bool, size: u64, crc: u32, offset: u64) {
+    local.push_u32_le(0x04034b50)
+    pack_fields(mut local, path.len(), size, crc)
+    local.push_str(path)
+    central.push_u32_le(0x02014b50)
+    central.push_u16_le(20)
+    pack_fields(mut central, path.len(), size, crc)
+    central.push_u16_le(0)
+    central.push_u16_le(0)
+    central.push_u16_le(0)
+    central.push_u32_le(if folder { 16 } else { 0 })
+    central.push_u32_le(offset.to_u32())
+    central.push_str(path)
+}
+
+fn pack_end(mut out: std.bytes.Bytes, count: u64, offset: u64, length: u64) {
+    out.push_u32_le(0x06054b50)
+    out.push_u16_le(0)
+    out.push_u16_le(0)
+    out.push_u16_le(count.to_u16())
+    out.push_u16_le(count.to_u16())
+    out.push_u32_le(length.to_u32())
+    out.push_u32_le(offset.to_u32())
+    out.push_u16_le(0)
+}

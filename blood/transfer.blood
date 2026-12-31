@@ -61,7 +61,7 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
     let t = s.transfer
     v.row("transfer", ui.Box { gap: 8.0 }) { mut v =>
         v.button("all", msg_cmd_select_all(s.language), .SelectAll)
-        v.button("invert", "Invert", .Invert)
+        v.button("invert", msg_cmd_invert_selection(s.language), .Invert)
         if s.pane.selection.names.len() > 0 {
             v.button("clear", "Clear", .Clear)
             if !t.busy {
@@ -74,7 +74,7 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
         if t.busy {
             v.button("stop", if t.operation == .Copy { "Stop copy" } else { "Stop operation" }, .StopTransfer)
         } else if !t.names.is_empty() && (!t.cut || t.source != s.pane.path) {
-            let verb = if t.cut { "Move here" } else { "Paste" }
+            let verb = if t.cut { "Move here" } else { msg_cmd_paste(s.language) }
             v.button("paste", "$verb (${t.names.len()})", .Paste { keep_both: false })
             if t.source != s.pane.path {
                 v.button("both", if t.cut { "Move keeping both" } else { "Paste keeping both" }, .Paste { keep_both: true })

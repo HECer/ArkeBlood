@@ -1,6 +1,6 @@
 """Exercise the actual NTFS handles used by the archive worker."""
 from pathlib import Path
-from subprocess import Popen, PIPE, CREATE_NO_WINDOW
+from subprocess import Popen, PIPE, CREATE_NO_WINDOW, check_output
 import tempfile
 import zipfile
 
@@ -34,6 +34,23 @@ def archive(path, names):
 
 
 def main(root):
+    stored = root / "created.zip"
+    stored.write_bytes(check_output([DRIVER, "--stored-fixture"], timeout=30,
+                                    creationflags=CREATE_NO_WINDOW))
+    payload = bytes(range(256)) * 256 + b"\0"
+    with zipfile.ZipFile(stored) as reader:
+        assert reader.testzip() is None
+        assert reader.namelist() == ["empty/", "資料/", "資料/📁.txt", ".hidden"]
+        assert all(item.compress_type == zipfile.ZIP_STORED for item in reader.infolist())
+        assert reader.read("資料/📁.txt") == payload
+        assert reader.read(".hidden") == b""
+    run(stored, "Extracted 2 files")
+    extracted = root / "created.zip.extracted"
+    assert (extracted / "empty").is_dir()
+    assert (extracted / "資料/📁.txt").read_bytes() == payload
+    assert (extracted / ".hidden").read_bytes() == b""
+    print("Stored ZIP cross-reader round trip passed")
+
     source = root / "資料"
     source.mkdir()
     path = source / "book.zip"

@@ -790,7 +790,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         else {
             v.row("resultSelection", ui.Box { gap: 8.0 }) { mut v =>
                 v.button("all", msg_cmd_select_all(s.language), .SelectAll)
-                v.button("invert", "Invert", .Invert)
+                v.button("invert", msg_cmd_invert_selection(s.language), .Invert)
                 v.button("clear", "Clear", .Clear)
                 v.text("selected", "${s.pane.selection.names.len()} selected · Read only", ui.StyleId.none())
             }

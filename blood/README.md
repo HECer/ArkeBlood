@@ -20,8 +20,9 @@ it aside before retrying. Saving is disabled while the error persists.
 
 **ARKE_LANG** takes precedence over the saved language and the Windows UI
 language. For example, `de-AT` uses German and `zh-Hant-CN` uses Traditional
-Chinese. Translation coverage is partial. Navigation, some commands,
-settings labels and unpaged counts use the selected language. Other
+Chinese. Translation coverage is partial. Navigation, tab and split
+actions, some file commands, settings labels and unpaged counts use
+the selected language. Other
 controls and error messages still use English.
 
 Edit `messages.json` and run `./test_background.ps1 -Suite MessagesUpdate`
@@ -221,7 +222,33 @@ The index covers the active folder and its visible descendants. It holds
 up to 200,000 entries and 32 MiB of UTF-8 paths and lowercase keys, plus
 container overhead. Larger, capped or incomplete scans still return results
 without retaining a partial index. Leaving recursive search drops the index.
-The app has no persistent drive index or content search yet.
+
+### Search saved locations on Windows
+
+Open the folder you want to search. Choose **Search**, **Indexed
+locations**, then **Add current folder**. Check the path and exclusions
+before choosing **Confirm indexing**. Only add folders whose names
+and metadata you are comfortable storing on this computer.
+
+Blood saves names, paths, flags and sizes under
+`%LOCALAPPDATA%\ArkeBloodIndex-v1`. The index does not store file
+contents. Choose up to 16 non-overlapping folders on fixed local NTFS
+drives. Drive roots, links, network folders, the cache and its ancestors
+are unavailable. Scans skip build and system folders and files marked
+for cloud recall. The snapshot limit is 60 MiB per location.
+
+Enter a query and choose **Search index**. The first 5,000 verified
+matches across locations appear in pages of 100. **Show in folder**
+opens the containing folder and selects the item. **Back** runs the
+query again. If a location cannot be verified, results may be incomplete.
+Use **Search subfolders** for a live scan of the current folder.
+
+**Pause indexing** keeps saved results searchable while stopping scans
+and watches. **Resume indexing** checks the folders again. Only one
+window can manage locations at a time. **Remove** forgets one location.
+**Clear index** forgets all locations. Confirm removal to delete saved
+metadata and leave source files untouched. If cleanup is pending, close
+other readers and choose **Retry or rebuild**.
 
 ## Create and rename
 

@@ -5,6 +5,28 @@ namespace arke
 pub fn arke.extract_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() != 1 { return 2 }
+    if args[0] == "--stored-fixture" {
+        provide { RenameWin } {
+            let bytes = std.bytes.Bytes.new()
+            let central = std.bytes.Bytes.new()
+            let body = std.bytes.Bytes.new()
+            for i in 0..65537 { body.push_byte((i % 256).to_u8()) }
+            pack_headers(mut bytes, mut central, "empty/", true, 0, 0, 0)
+            let at = bytes.len()
+            pack_headers(mut bytes, mut central, "資料/", true, 0, 0, at)
+            let start = bytes.len()
+            let crc = RenameWin.snapshot_crc(body.view_of())
+            pack_headers(mut bytes, mut central, "資料/📁.txt", false, body.len(), crc, start)
+            bytes.push_bytes(body.view_of())
+            let last = bytes.len()
+            pack_headers(mut bytes, mut central, ".hidden", false, 0, 0, last)
+            let offset = bytes.len()
+            bytes.push_bytes(central.view_of())
+            pack_end(mut bytes, 4, offset, central.len())
+            std.sys.Stdio.write_out(bytes.view_of())?
+            return 0
+        }
+    }
     let current = std.sync.Atomic.new<u64>(1)
     let stop = std.sync.Atomic.new<bool>(false)
     let count = std.sync.Atomic.new<u64>(0)
