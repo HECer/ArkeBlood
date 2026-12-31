@@ -1,0 +1,44 @@
+namespace arke
+
+test "Modified periods use the query offset, Monday and Gregorian leap days" {
+    let clock = SearchClock { now: 1794139200, offset: 28800 }
+    let inputs = ["today", "yesterday", "thisweek", "thismonth", "thisyear", "2024/2/29", "2026-12", "2026.1.31", "2026-01..2026-03"]
+    let lows: Vec<i64> = [1794067200, 1793980800, 1793548800, 1793462400, 1767196800, 1709136000, 1796054400, 1769788800, 1767196800]
+    let highs: Vec<i64> = [1794153600, 1794067200, 1794153600, 1796054400, 1798732800, 1709222400, 1798732800, 1769875200, 1774972800]
+    for i in 0..inputs.len() {
+        let span = date_filter(inputs[i], clock) ?? DateRange {}
+        assert span.low == lows[i] && span.high == highs[i]
+        assert date_matches(span, span.low) && !date_matches(span, span.high)
+    }
+    let final_year = date_filter("9999", clock) ?? DateRange {}
+    assert final_year.high == 253402272000
+    let invalid = ["2026-02-29", "2100-2-29", "2026/4/31", "13/40", "2024-13", "2024-0", "1969", "10000", "1w..", "..2024", "-2w", "18446744073709551616d", "9223372036854775807h", "2024-01-02-03"]
+    for value in invalid { assert date_filter(value, clock) is .None }
+}
+
+test "Modified query comparisons, open-ended spans, aliases and quoted literals" {
+    let clock = SearchClock { now: 1794139200 }
+    let terms = timed_clauses("size:empty dm:today DATEMODIFIED:>2024", true, clock)
+    assert terms.size is .Some(_)
+    let after = terms.modified ?? DateRange {}
+    assert after.low == 1735689600 && after.high == std.i64.MAX
+    let through = date_filter("<=2024", clock) ?? DateRange {}
+    assert through.high == after.low && through.low == std.i64.MIN
+    assert !date_matches(through, 0)
+    let before = date_filter("<2025", clock) ?? DateRange {}
+    let since = date_filter(">=2025", clock) ?? DateRange {}
+    assert before.high == after.low && since.low == after.low
+    let exact = date_filter("=2025", clock) ?? DateRange {}
+    assert exact.low == after.low && exact.high == 1767225600
+    let recent = date_filter("1w..2d", clock) ?? DateRange {}
+    assert recent.low == clock.now - 604800 && recent.high == std.i64.MAX
+    let future = date_filter("0h", clock) ?? DateRange {}
+    assert future.low == clock.now && date_matches(future, clock.now + 1)
+    let empty = date_filter(">2d", clock) ?? DateRange {}
+    assert empty.low == empty.high
+    let reversed = date_filter("2026..2024", clock) ?? DateRange {}
+    assert reversed.low > reversed.high
+    assert clauses("\"dm:today\"").modified is .None
+    assert clauses("!dm:today").modified is .None
+    assert clauses("dm:bad").modified is .None
+}

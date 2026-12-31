@@ -50,6 +50,7 @@ struct Query {
     types: Vec<SearchType> = [],
     excluded_types: Vec<SearchType> = [],
     size: Option<SizeRange> = .None,
+    modified: Option<DateRange> = .None,
 }
 
 fn query_words(text: str) -> Vec<str> {
@@ -80,6 +81,10 @@ fn clauses(text: str) -> Query {
 }
 
 fn parse_clauses(text: str, recursive: bool) -> Query {
+    timed_clauses(text, recursive, SearchClock {})
+}
+
+fn timed_clauses(text: str, recursive: bool, clock: SearchClock) -> Query {
     let terms = Query {}
     let words = Vec.new<str>()
     let split: u64 = 0
@@ -95,6 +100,13 @@ fn parse_clauses(text: str, recursive: bool) -> Query {
             else if word == "folder:" { terms.kind = .Some(.Dir) }
             else { terms.kind = .Some(.File) }
             continue
+        }
+        if !negative && (word.starts_with("dm:") || word.starts_with("datemodified:")) {
+            let prefix: u64 = if word.starts_with("dm:") { 3 } else { 13 }
+            if date_filter(word[prefix..word.len()], clock) is .Some(period) {
+                terms.modified = .Some(period)
+                continue
+            }
         }
         if !negative && word.starts_with("size:") {
             if size_filter(word[5..word.len()]) is .Some(range) {
@@ -322,11 +334,15 @@ fn update_index(root: str, options: ListingOptions, branches: Vec<str>, move ind
 }
 
 // Keep size predicates fresh even when the name index is reused.
-fn size_matches(root: str, name: str, range: SizeRange, mut result: SearchResults) -> bool needs { std.sys.Fs } {
+fn metadata_matches(root: str, name: str, kind: std.sys.FileKind, terms: Query, mut result: SearchResults) -> bool needs { std.sys.Fs } {
+    if terms.modified is .None && (kind != .File || terms.size is .None) { return true }
     let info = try { std.sys.Fs.lstat(child_path(root, name))? } catch {
         std.sys.IoError { .. } => { result.unavailable += 1; return false }
     }
-    info.kind == .File && info.len >= range.low && info.len <= range.high
+    if info.kind != kind { result.unavailable += 1; return false }
+    if terms.modified is .Some(period) && !date_matches(period, std.i64.div_floor(info.modified.ns, 1000000000)) { return false }
+    if kind == .File && terms.size is .Some(range) { return info.len >= range.low && info.len <= range.high }
+    true
 }
 
 fn parent_hit(terms: Query, relative: str) -> bool {
@@ -357,9 +373,7 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
             if !include { continue }
             if !inherited && !terms.leaf_term.is_empty() && !row.key.contains(terms.leaf_term) { continue }
         }
-        if row.kind == .File && terms.size is .Some(range) {
-            if !size_matches(root, row.name, range, mut result) { continue }
-        }
+        if !metadata_matches(root, row.name, row.kind, terms, mut result) { continue }
         if result.items.len() == SEARCH_LIMIT {
             result.capped = true
             break
@@ -369,10 +383,11 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
     result
 }
 
-fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
+fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: SearchClock,
                  current: std.sync.Atomic<u64>, generation: u64, build_index: bool, move prior: Option<SearchIndex>) -> SearchResults
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    let terms = parse_clauses(spec.text, spec.recursive)
+    let terms = timed_clauses(spec.text, spec.recursive, clock)
+    if clock.failed && terms.modified is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: root.clone() } }
     if current.load(.Acquire) != generation { return SearchResults {} }
     if move prior is .Some(index) {
         let hits = query_index(root, terms, index, current, generation)
@@ -422,11 +437,12 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions,
                     std.sys.IoError { .. } => { result.skipped += 1; continue }
                 }
                 if info.kind == .Dir { queue.push(name.clone()) }
+                if terms.modified is .Some(period) {
+                    if info.kind != .Dir || !date_matches(period, std.i64.div_floor(info.modified.ns, 1000000000)) { continue }
+                }
             }
             if !exact && !fuzzy { continue }
-            if entry.kind == .File && terms.size is .Some(range) {
-                if !size_matches(root, name, range, mut result) { continue }
-            }
+            if !descend && !metadata_matches(root, name, entry.kind, terms, mut result) { continue }
             if spec.recursive && result.items.len() == SEARCH_LIMIT {
                 result.capped = true
                 break

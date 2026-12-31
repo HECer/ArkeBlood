@@ -97,6 +97,7 @@ struct Pane {
 }
 
 struct ReadRequest {
+    clock: SearchClock = SearchClock {},
     origin: Option<IndexOrigin> = .None,
     reveal: str = "",
     reveal_kind: std.sys.FileKind = .Dir,
@@ -202,7 +203,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
                     prior = update_index(request.path, request.options, request.branches, move index, current, request.generation)
                 }
             }
-            let found = search_folder(request.path, request.query, request.options, current, request.generation, true, move prior)?
+            let found = search_folder(request.path, request.query, request.options, request.clock, current, request.generation, true, move prior)?
             request.index = move found.index
             if found.reused {
                 notice = if request.branches.is_empty() { "Indexed results" } else { "Index updated" }
@@ -924,6 +925,7 @@ fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<Rea
     loop {
         let request = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
         let start = if measure { std.time.wall_ns() } else { 0 }
+        request.clock = search_clock(request.query.text)
         let reply = if request.right { read_view(move request, right) } else { read_view(move request, current) }
         if measure {
             reply.started_ns = start

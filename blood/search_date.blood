@@ -1,0 +1,101 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+struct SearchClock { now: i64 = 0, offset: i64 = 0, failed: bool = false }
+struct DateRange { low: i64 = std.i64.MIN, high: i64 = std.i64.MAX }
+
+fn search_clock(text: str) -> SearchClock needs { std.sys.Clock } {
+    if !text.contains(":") { return SearchClock {} }
+    let stamp = std.sys.Clock.wall()
+    let offset = try { std.sys.Clock.zone_offset(stamp)? } catch {
+        std.sys.IoError { .. } => return SearchClock { failed: true }
+    }
+    SearchClock { now: std.i64.div_floor(stamp.ns, 1000000000), offset: offset }
+}
+
+fn date_number(value: str) -> Option<i64> {
+    if value.is_empty() { return .None }
+    let n: i64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !digit(c) { return .None }
+        let d = c.to_i64() - 48
+        if n > (std.i64.MAX - d) / 10 { return .None }
+        n = n * 10 + d
+    }
+    .Some(n)
+}
+
+fn date_period(year: i32, month: u8, day: u8, parts: u64, offset: i64) -> Option<DateRange> {
+    if month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let date = try { std.time.date(year, std.time.Month(month), std.time.Day(day))? } catch {
+        std.Malformed { .. } => return .None
+    }
+    let start = std.time.days_from_civil(date)
+    let end = if parts == 3 { start + 1 } else {
+        std.time.days_from_civil(std.time.add_months(date, if parts == 1 { 12 } else { 1 }))
+    }
+    .Some(DateRange { low: start * 86400 - offset, high: end * 86400 - offset })
+}
+
+fn date_span(value: str, clock: SearchClock) -> Option<DateRange> {
+    if value.is_empty() { return .None }
+    let local = std.i64.div_floor(clock.now + clock.offset, 86400)
+    if value == "today" || value == "yesterday" || value == "thisweek" {
+        let first = if value == "thisweek" { local - std.i64.rem_floor(local + 3, 7) }
+            else if value == "yesterday" { local - 1 } else { local }
+        let low = first * 86400 - clock.offset
+        return .Some(DateRange { low: low, high: low + (if value == "thisweek" { 604800 } else { 86400 }) })
+    }
+    if value == "thismonth" || value == "thisyear" {
+        if local < std.time.CIVIL_MIN_DAY || local > std.time.CIVIL_MAX_DAY { return .None }
+        let date = std.time.civil_from_days(local)
+        if value == "thisyear" { return date_period(date.year, 1, 1, 1, clock.offset) }
+        return date_period(date.year, date.month, 1, 2, clock.offset)
+    }
+    let last = value.len() - 1
+    let seconds: i64 = match value.byte(last) {
+        104 => 3600
+        100 => 86400
+        119 => 604800
+        _ => 0
+    }
+    if seconds > 0 {
+        let n = date_number(value[0..last]) ?? return .None
+        if n > std.i64.MAX / seconds { return .None }
+        let duration = n * seconds
+        if clock.now < std.i64.MIN + duration { return .None }
+        return .Some(DateRange { low: clock.now - duration })
+    }
+    let fields = value.replace("/", "-").replace(".", "-").split("-")
+    if fields.is_empty() || fields.len() > 3 { return .None }
+    let year = date_number(fields[0]) ?? return .None
+    let month: i64 = 1
+    let day: i64 = 1
+    if fields.len() >= 2 { month = date_number(fields[1]) ?? return .None }
+    if fields.len() == 3 { day = date_number(fields[2]) ?? return .None }
+    if year < 1970 || year > 9999 || month > 12 || day > 31 { return .None }
+    date_period(year.to_i32(), month.to_u8(), day.to_u8(), fields.len(), clock.offset)
+}
+
+fn date_filter(value: str, clock: SearchClock) -> Option<DateRange> {
+    if value.contains("..") {
+        let parts = value.split("..")
+        if parts.len() != 2 { return .None }
+        let first = date_span(parts[0], clock) ?? return .None
+        let last = date_span(parts[1], clock) ?? return .None
+        return .Some(DateRange { low: first.low, high: last.high })
+    }
+    let skip: u64 = if value.starts_with(">=") || value.starts_with("<=") { 2 }
+        else if value.starts_with(">") || value.starts_with("<") || value.starts_with("=") { 1 } else { 0 }
+    let period = date_span(value[skip..value.len()], clock) ?? return .None
+    if value.starts_with(">") { return .Some(DateRange { low: if skip == 2 { period.low } else { period.high } }) }
+    if value.starts_with("<") { return .Some(DateRange { high: if skip == 2 { period.high } else { period.low } }) }
+    .Some(period)
+}
+
+fn date_matches(range: DateRange, seconds: i64) -> bool {
+    seconds != 0 && seconds >= range.low && seconds < range.high
+}

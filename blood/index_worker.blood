@@ -24,9 +24,11 @@ struct IndexReply {
 }
 
 fn index_search_all(mut reply: IndexReply, store: IndexCache, latest: ConfigRead, text: str,
-                    opts: ListingOptions, stop: std.sync.Atomic<bool>) needs { RenameWin } {
+                    opts: ListingOptions, stop: std.sync.Atomic<bool>) needs { RenameWin, std.sys.Clock } {
     if latest.status != 1 || text.trim().is_empty() { return }
-    let terms = parse_clauses(text, true)
+    let clock = search_clock(text)
+    let terms = timed_clauses(text, true, clock)
+    if clock.failed && terms.modified is .Some(_) { return }
     let merged = IndexMatches {}
     for root in latest.config.roots {
         if stop.load(.Acquire) { return }
@@ -63,7 +65,7 @@ fn can_enroll(base: str, latest: ConfigRead, path: str) -> Option<IndexProbe> ne
 }
 
 fn index_command(mut store: IndexCache, mut repairs: IndexRepairs, base: str, job: IndexCommand,
-                 stop: std.sync.Atomic<bool>) -> IndexReply needs { RenameWin } {
+                 stop: std.sync.Atomic<bool>) -> IndexReply needs { RenameWin, std.sys.Clock } {
     let reply = IndexReply { started: RenameWin.tick_ms() }
     if store.status != 1 {
         let _ = close_index_cache(mut store)

@@ -3,7 +3,7 @@ namespace arke
 // Each stamp holds the volume and 128-bit file ID of both root and entry,
 // followed by the current byte length and attributes. An empty relative
 // name probes the root itself at enrollment.
-struct IndexProbe { stamp: Vec<u64>, folder: bool }
+struct IndexProbe { stamp: Vec<u64>, folder: bool, modified: i64 = 0 }
 
 fn probe_index(root: str, name: str, options: ListingOptions) -> Option<IndexProbe> needs { RenameWin } {
     if !(std.os.target() is .Windows) || !index_root(root) ||
@@ -12,10 +12,13 @@ fn probe_index(root: str, name: str, options: ListingOptions) -> Option<IndexPro
     let path = std.sys.utf8_to_utf16_nul(name.replace("/", "\\"))
     let flags: i32 = if options.show_hidden { 1 } else { 0 }
     if options.dot_hidden { flags += 2 }
-    let stamp = Vec.filled<u64>(8, 0)
-    let code = RenameWin.index_probe(base, path, flags, mut stamp.items.slice_mut(0, 8))
+    let stamp = Vec.filled<u64>(9, 0)
+    let code = RenameWin.index_probe(base, path, flags, mut stamp.items.slice_mut(0, 9))
     if code != 1 && code != 2 { return .None }
-    .Some(IndexProbe { stamp: move stamp, folder: code == 2 })
+    // The ninth word is live FILETIME, never part of a persisted identity.
+    let ticks = stamp.pop() ?? return .None
+    let seconds: i64 = if ticks == 0 { 0 } else { (ticks / 10000000).to_i64() - 11644473600 }
+    .Some(IndexProbe { stamp: move stamp, folder: code == 2, modified: seconds })
 }
 
 fn same_index_entry(saved: IndexProbe, current: IndexProbe) -> bool {

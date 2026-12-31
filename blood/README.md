@@ -231,6 +231,19 @@ the name and type and reports any missing sizes. Decimal values truncate to
 whole bytes using integer arithmetic, which can differ from Rust's floating
 point conversion for very large numbers.
 
+Use `dm:` or `datemodified:` to filter files and directories by modification
+time. For example, `ext:txt dm:2026-01..2026-03` covers the first three
+months of 2026. `dm:>2024` starts in January 2025. Combine dates with
+size, type and name filters. The last valid date filter wins.
+
+Enter a year from 1970 through 9999, a month or a day. Dash, dot and slash
+separators work. English shortcuts include `today`, `yesterday`, `thisweek`
+(Monday start), `thismonth` and `thisyear`. A duration like `dm:7d`, `dm:24h`
+or `dm:2w` includes everything from that moment onwards, including future
+timestamps. Resubmit to refresh the clock. Calendar periods use the current
+local UTC offset even across daylight saving changes. The details column
+continues to show UTC. Unknown timestamps, including Unix zero, never match.
+
 Recursive results show relative paths. Choose a folder to enter it or a file
 to visit its containing folder. **Back** restores the query and page. Recursive
 results are read-only. The scan stops after detecting more than 5,000 matches

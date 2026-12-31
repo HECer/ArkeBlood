@@ -322,8 +322,12 @@ def check_index_probe(fixture, exe):
     alternate = parent / "replacement"
     alternate.write_bytes(b"abc")
     race(exe, root, lambda: os.replace(alternate, leaf), "index-wait")
-    race(exe, root, lambda: leaf.write_bytes(b"abcdef"), "index-wait", 1)
-    print("NTFS index identity, ancestor access, visibility and live size checks passed")
+    def update_metadata():
+        leaf.write_bytes(b"abcdef")
+        os.utime(leaf, (946728000, 946728000))
+
+    race(exe, root, update_metadata, "index-wait", 1)
+    print("NTFS index identity, ancestor access, visibility and live size and time checks passed")
 
 
 def faults(root, path):

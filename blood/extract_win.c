@@ -1024,7 +1024,7 @@ int32_t arke_index_next(uint64_t value, WCHAR *leaf, size_t capacity, uint64_t *
 // even when the caller can traverse to a child by its known name.
 int32_t arke_index_probe(const WCHAR *base, const WCHAR *relative_name, int32_t flags,
                          uint64_t *stamp, size_t words) {
-    if (!base || !relative_name || words!=8 || flags<0 || flags>3) return 0;
+    if (!base || !relative_name || words!=9 || flags<0 || flags>3) return 0;
     size_t n=wcslen(base), m=wcslen(relative_name);
     if (n<4 || n+m+1>=32767 || base[n-1]==L'\\' || wcspbrk(relative_name,L":/")) return 0;
     WCHAR *path=calloc(n+m+2,sizeof(WCHAR));
@@ -1077,6 +1077,7 @@ int32_t arke_index_probe(const WCHAR *base, const WCHAR *relative_name, int32_t 
             ids[6]=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
             ids[7]=info.dwFileAttributes;
             memcpy(stamp,ids,sizeof(ids));
+            stamp[8]=((uint64_t)info.ftLastWriteTime.dwHighDateTime<<32)|info.ftLastWriteTime.dwLowDateTime;
             result=folder ? 2 : 1;
             break;
         }

@@ -585,7 +585,13 @@ public static class ArkeInput {
     . "$PSScriptRoot/archive_checks.ps1"
     Test-ArchiveViewer $root
     Invoke-Control Search
-    Set-NameField 'item101 type:doc size:empty' 'Search names'
+    Set-NameField 'folder: dm:>=2000' 'Search names'
+    Invoke-Control Filter
+    Wait-Control '資料  /'
+    Set-NameField 'folder: dm:1990' 'Search names'
+    Invoke-Control Filter
+    Wait-Control '0 items'
+    Set-NameField 'item101 type:doc size:empty dm:7d' 'Search names'
     Invoke-Control Filter
     Wait-Control '0 items'
     Wait-BrowserTitle "$rootName - Arke"

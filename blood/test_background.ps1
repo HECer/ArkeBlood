@@ -405,7 +405,10 @@ fn main() {
                 throw 'Search builds must use the same locked packages'
             }
             # Use identical per-query output framing for both Blood engines.
-            Copy-Item -LiteralPath search_bench.blood -Destination "$work/source/search_bench.blood" -Force
+            # The older engine predates the explicit search clock argument.
+            git show 3337051136a6260f0c6de379b2354dd571b08641:blood/search_bench.blood |
+                Set-Content -LiteralPath "$work/source/search_bench.blood" -Encoding utf8NoBOM
+            if ($LASTEXITCODE) { throw 'Cannot load historical search driver' }
             Invoke-Checked blood build arke.search_bench.main --release -o "$work/current.exe"
             $env:BLOOD_OFFLINE = '1'
             Push-Location "$work/source"
@@ -423,9 +426,10 @@ fn main() {
             Remove-Item -LiteralPath $work -Recurse -Force
         }
     }
-    if ($Suite -eq 'SearchBench') {
+    if ($Suite -in 'SearchBench','All') {
         Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
-        Invoke-Checked python bench_search.py
+        Invoke-Checked python -B test_dates.py
+        if ($Suite -eq 'SearchBench') { Invoke-Checked python bench_search.py }
     }
     if ($Suite -in 'StartupSmoke','StartupBench','ResponseBench','All') {
         Invoke-Checked blood build arke.startup_bench.main --release -o startup_bench.exe

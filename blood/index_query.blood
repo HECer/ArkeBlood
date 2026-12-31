@@ -24,6 +24,7 @@ fn consider_index_entry(mut results: IndexMatches, terms: Query, options: Listin
     if !index_name_matches(terms, root, name, saved.folder) { return .Skipped }
     let live = probe_index(root, name, options) ?? return .Unavailable
     if !same_index_entry(saved, live) { return .Unavailable }
+    if terms.modified is .Some(period) && !date_matches(period, live.modified) { return .Skipped }
     if !live.folder && terms.size is .Some(range) {
         let size = live.stamp[6]
         if size < range.low || size > range.high { return .Skipped }
