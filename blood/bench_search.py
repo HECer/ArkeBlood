@@ -14,7 +14,7 @@ def measure(program, root, mode, queries, expected):
     start = perf_counter()
     result = run([program, root, mode, *queries], check=True, capture_output=True)
     elapsed = (perf_counter() - start) * 1000
-    actual = result.stdout.decode("utf-8").splitlines()
+    actual = [line for line in result.stdout.decode("utf-8").splitlines() if line]
     if actual != expected:
         raise AssertionError(f"{mode} returned {len(actual)} rows, expected {len(expected)} in order")
     return elapsed

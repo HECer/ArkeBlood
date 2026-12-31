@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -14,6 +14,7 @@ if (!$IsolatedDesktop) {
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
             'TransferBaseline' { 7200000 }
+            'SearchBaseline' { 7200000 }
             'Clean' { 3600000 }
             'WorkspaceBench' { 3600000 }
             'All' { 3000000 }
@@ -106,12 +107,15 @@ try {
         }
         return
     }
-    if ($Suite -in 'RustBaseline','TransferBaseline') {
+    if ($Suite -in 'RustBaseline','TransferBaseline','SearchBaseline') {
         # Optional historical comparison only. Never rebuild or replace
         # an existing reference executable behind the user's back.
         $binary = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/arke.exe'
         if ($Suite -eq 'TransferBaseline') {
             $binary = Join-Path (Split-Path $binary) 'transfer.exe'
+        }
+        if ($Suite -eq 'SearchBaseline') {
+            $binary = Join-Path (Split-Path $binary) 'recursive.exe'
         }
         if (Test-Path -LiteralPath $binary) { throw 'Baseline already exists' }
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeReference-').FullName
@@ -125,7 +129,49 @@ try {
                 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
                 $env:CARGO_BUILD_JOBS = '2'
                 Invoke-Checked rustc -Vv
-                if ($Suite -eq 'TransferBaseline') {
+                if ($Suite -eq 'SearchBaseline') {
+                    $bin = [IO.Directory]::CreateDirectory("$work/source/crates/core/src/bin")
+                    @'
+//! Temporary comparison host for the historical recursive search service.
+use arke_core::{fs::RealFs, index_query::{Clock, NameMatch, Query}, search::SearchService};
+use std::{fmt::Write, path::PathBuf, sync::{Arc, mpsc}, time::{Duration, Instant}};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let root = PathBuf::from(args.next().unwrap());
+    assert!(root.file_name().unwrap().to_string_lossy().starts_with("Arke search "));
+    let mode = args.next().unwrap();
+    assert!(mode == "index" || mode == "scan");
+    let (send, recv) = mpsc::channel();
+    let service = SearchService::new(Arc::new(RealFs), Arc::new(move |r| {
+        let _ = send.send(r);
+    }));
+    let mut output = String::new();
+    for (i, text) in args.enumerate() {
+        let mut query = Query::parse(&text, Clock::default());
+        query.names = NameMatch::Exact;
+        let generation = if i == 0 || mode == "scan" {
+            service.start_parsed(root.clone(), false, query)
+        } else {
+            service.set_parsed(query)
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let r = recv.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+            if r.generation != generation || r.searching { continue; }
+            assert!(!r.truncated && r.errors == 0 && r.matched as usize == r.hits.len());
+            for hit in r.hits.iter() {
+                writeln!(output, "{}", hit.rel).unwrap();
+            }
+            output.push('\n');
+            break;
+        }
+    }
+    print!("{output}");
+}
+'@ | Set-Content -LiteralPath (Join-Path $bin.FullName 'recursive.rs') -Encoding utf8NoBOM
+                    Invoke-Checked cargo build --locked --release --package arke-core --bin recursive
+                } elseif ($Suite -eq 'TransferBaseline') {
                     $bin = [IO.Directory]::CreateDirectory("$work/source/crates/platform/src/bin")
                     # Disposable driver for the historical desktop backend.
                     @'
@@ -219,6 +265,35 @@ fn main() {
     if ($Suite -in 'Extract','All') {
         Invoke-Checked blood build arke.extract_test.main --release -o extract_test.exe
         Invoke-Checked python test_extract.py
+    }
+    if ($Suite -eq 'SearchCompare') {
+        $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
+        if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
+        $work = [IO.Directory]::CreateTempSubdirectory('ArkeSearchBuild-').FullName
+        try {
+            Invoke-Checked git archive --format=zip -o "$work/source.zip" d2d712fa66b774586eb80a7e9bf49616b2939e55 -- .
+            [IO.Compression.ZipFile]::ExtractToDirectory("$work/source.zip", "$work/source")
+            if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
+                throw 'Search builds must use the same locked packages'
+            }
+            # Use identical per-query output framing for both Blood engines.
+            Copy-Item -LiteralPath search_bench.blood -Destination "$work/source/search_bench.blood" -Force
+            Invoke-Checked blood build arke.search_bench.main --release -o "$work/current.exe"
+            $env:BLOOD_OFFLINE = '1'
+            Push-Location "$work/source"
+            try {
+                Invoke-Checked blood --frozen check
+                Invoke-Checked blood build arke.search_bench.main --release -o "$work/before.exe"
+            } finally { Pop-Location }
+            Invoke-Checked python -B compare_search.py $reference "$work/before.exe" "$work/current.exe"
+        } finally {
+            $dir = Get-Item -LiteralPath $work
+            if ($dir.FullName -ne $work -or $dir.LinkType -or
+                (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
+                throw "Inspect retained search fixture at $work"
+            }
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
     }
     if ($Suite -eq 'SearchBench') {
         Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe

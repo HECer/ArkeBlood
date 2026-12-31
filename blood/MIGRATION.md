@@ -14,6 +14,11 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Distribution | Windows x64 desktop and CLI builds, clean package CI without Rust on PATH | Localization, other supported platforms, installers, updates, repository-wide Rust removal and release CI |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
+The [historical search comparison](BENCHMARKS.md#windows-recursive-search)
+measures fresh scans and repeated queries against Rust. Two Unicode
+path queries still give different result counts. Search ranking,
+persistent indexing and UI search latency remain open.
+
 Continue the [approved workspace rollout](../docs/designs/blood-workspace.md)
 with accessibility checks and direct input latency measurements.
 

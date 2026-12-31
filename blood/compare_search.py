@@ -1,0 +1,93 @@
+"""Compare exact recursive searches against the frozen Rust desktop backend."""
+from pathlib import Path
+from itertools import permutations
+from statistics import median
+import subprocess
+import sys
+import tempfile
+from time import perf_counter_ns
+
+from bench_search import QUERIES
+
+
+def measure(host, root, mode, cases):
+    args = [host, root, mode, *cases]
+    start = perf_counter_ns()
+    run = subprocess.run(args, capture_output=True, timeout=120,
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+    elapsed = (perf_counter_ns() - start) / 1e6
+    if run.returncode:
+        raise RuntimeError((host, mode, run.returncode, run.stderr[-512:]))
+    lines = iter(run.stdout.decode("utf-8").splitlines())
+    for query, expected in cases.items():
+        paths = []
+        for line in lines:
+            if not line:
+                break
+            paths.append(line)
+        else:
+            raise AssertionError(f"Missing terminator for {host} {mode} {query}")
+        # Ranking differs. Require identical membership and multiplicity.
+        if sorted(paths) != sorted(expected):
+            raise AssertionError((host, mode, query, len(paths), len(expected),
+                                  paths[:2], expected[:2]))
+    if next(lines, None) is not None:
+        raise AssertionError("Unexpected trailing output")
+    return elapsed
+
+
+def compare(hosts, root, label, cases, mode):
+    samples = {name: [] for name, _ in hosts}
+    for _, exe in hosts:
+        measure(exe, root, mode, cases)
+    for order in permutations(hosts):
+        for name, exe in order:
+            samples[name].append(measure(exe, root, mode, cases))
+    for name, values in samples.items():
+        print(label, mode, name, f"median={median(values):.2f}",
+              ",".join(f"{n:.2f}" for n in values), flush=True)
+
+
+def main():
+    rust, before, blood = sys.argv[1:]
+    hosts = [("Rust", rust), ("Before", before), ("Blood", blood)]
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        folders = [Path("資料") / f"projects-{i:02}" for i in range(32)]
+        for folder in folders:
+            (root / folder).mkdir(parents=True)
+            for i in range(128):
+                (root / folder / f"note-{i:03}.txt").touch()
+        names = {q: [str(f / q) for f in folders] for q in QUERIES}
+        paths = {str(Path(f.name) / "note"): [str(f / f"note-{i:03}.txt") for i in range(128)]
+                 for f in folders[:20]}
+        compare(hosts, root, "single", {QUERIES[0]: names[QUERIES[0]]}, "index")
+        for mode in ("index", "scan"):
+            compare(hosts, root, "names", names, mode)
+            compare(hosts, root, "paths", paths, mode)
+
+    # Keep the original three-component query as a separate compatibility
+    # check. Only time workloads where all implementations agree.
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        for label, leaf in (("Unicode", "資料"), ("ASCII", "docs")):
+            folder = Path("projects-00") / leaf
+            (root / folder).mkdir(parents=True)
+            expected = [str(folder / f"note-{i:03}.txt") for i in range(128)]
+            for path in expected:
+                (root / path).touch()
+            for query in (str(folder / "note"), str(Path(leaf) / "note")):
+                parts = len(Path(query).parts)
+                result = subprocess.run([rust, root, "index", query], check=True, timeout=30,
+                                        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                lines = result.stdout.decode("utf-8").splitlines()
+                if not lines or lines[-1] or (lines != [""] and sorted(lines[:-1]) != expected):
+                    raise AssertionError((label, query, lines[:3]))
+                for exe in (before, blood):
+                    measure(exe, root, "index", {query: expected})
+                print(label, parts, "components: Rust", len(lines) - 1,
+                      "Before and Blood", len(expected))
+
+
+if __name__ == "__main__":
+    main()

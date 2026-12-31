@@ -316,3 +316,102 @@ move Rust median=39.349 39.349,38.262,39.591,31.436,33.483,36.599,45.650,43.609,
 move Before median=41.540 38.022,40.375,43.850,37.479,37.148,41.540,41.690,182.581,44.011
 move Blood median=36.886 41.795,40.192,36.714,30.591,33.307,32.026,42.796,37.199,36.886
 ```
+
+## Windows recursive search
+
+Run `./test_background.ps1 -Suite SearchBaseline` once from this directory
+in a full checkout with Rust available. It builds a temporary host against
+the historical `arke-core` at `00edfa53` (rustc 1.100.0, locked release,
+thin LTO, 16 codegen units). Only the resulting `recursive.exe` is kept
+in `.git/arke-baseline-00edfa53/target/release/`. The app and ordinary
+tests need no Rust tools. Run `./test_background.ps1 -Suite SearchCompare`
+with Blood 0.0.26 and Python. Both commands use the private desktop.
+
+The comparison builds the engine at `d2d712fa` before sibling-folder
+match reuse and the current engine (measured at `16fc43b8`) with identical
+Blood drivers and locked packages. The Rust host uses `RealFs` and
+`SearchService` in exact mode and waits for each generation's final result.
+Fresh walks call `start_parsed` on every query. Reuse starts with one walk
+and then calls `set_parsed`. Blood calls `search_folder` with its in-memory
+index disabled or enabled. No persistent drive index is involved.
+
+The fixture has 32 folders under `資料`, each with 128 empty files.
+The single query returns 32 paths. Twenty name queries return 640 total
+and twenty two-component path queries return 2,560. Each process runs one
+batch. Check every query's paths and multiplicity outside the timer.
+Rust relevance order and Blood natural order differ. Each workload warms
+each host once and times all six permutations of the three hosts.
+Medians in ms include process launch, walking, matching, writing paths
+to a pipe and exit. They exclude UI, cold disk and time to first partial
+result. The workstation was in use.
+
+| Workload | Rust | Blood before | Blood current |
+|---|---:|---:|---:|
+| One name query with initial walk | 31.94 | 32.34 | 31.48 |
+| 20 names with reuse | 43.27 | 34.26 | 34.20 |
+| 20 paths with reuse | 51.34 | 54.13 | 39.13 |
+| 20 names with fresh walks | 205.10 | 164.16 | 169.74 |
+| 20 paths with fresh walks | 215.39 | 187.22 | 186.90 |
+
+Reusing a sibling's parent match reduced the indexed path median by
+27.7% relative to earlier Blood. Fresh name scans rose 3.4%. A separate
+experiment skipped lowercasing files under excluded parents during
+unindexed scans. The path scan median rose from 155.84 to 167.28 ms
+and from 176.64 to 177.00 ms on repeat, so that change was removed.
+
+**Compatibility limit.** The original layout with the Unicode folder
+below each project failed the Rust result check. The separate probe below
+recreates one such folder. For `projects-00\資料\note`, historical Rust
+returned zero paths while both Blood engines returned all 128 expected
+paths. A second run reproduced this with the two-component query
+`資料\note`. With `docs` in place of `資料` both queries returned 128 paths
+on all hosts. The cause remains unverified. Only workloads with identical
+result membership are timed. The comparison checks the Blood probes
+against all expected paths and reports the historical discrepancy separately.
+
+```text
+single index Rust median=31.94 31.52,31.69,31.16,32.19,33.63,33.76
+single index Before median=32.34 34.49,31.21,31.92,30.15,32.76,33.86
+single index Blood median=31.48 37.71,30.26,31.27,30.15,31.70,34.24
+names index Rust median=43.27 42.09,44.45,44.95,44.61,40.63,41.19
+names index Before median=34.26 32.02,38.32,36.50,47.06,31.77,31.82
+names index Blood median=34.20 32.00,34.53,38.19,49.64,32.24,33.88
+paths index Rust median=51.34 44.38,59.20,47.04,54.43,48.25,55.35
+paths index Before median=54.13 49.45,56.65,56.17,45.30,52.08,69.84
+paths index Blood median=39.13 44.33,39.50,33.56,33.21,40.21,38.75
+names scan Rust median=205.10 203.94,216.71,205.99,214.63,202.92,204.21
+names scan Before median=164.16 158.87,151.88,158.48,170.50,169.44,171.81
+names scan Blood median=169.74 158.55,176.55,165.06,187.71,169.76,169.72
+paths scan Rust median=215.39 214.02,216.47,214.31,208.29,224.57,233.50
+paths scan Before median=187.22 189.15,182.02,185.29,156.33,189.53,207.89
+paths scan Blood median=186.90 188.00,187.30,164.32,165.13,186.50,200.55
+Three-component query Rust 0 of 128
+Three-component query Before 128 of 128
+Three-component query Blood 128 of 128
+```
+
+In the repeat with the additional probes, the indexed path median fell
+29.3% relative to earlier Blood. Fresh name scans varied in direction
+between runs. The following samples include the same five timed cases.
+
+```text
+single index Rust median=41.33 40.77,43.97,40.90,41.77,40.13,45.68
+single index Before median=42.01 44.55,39.61,42.40,44.07,41.36,41.62
+single index Blood median=39.89 52.63,39.69,37.75,40.10,38.36,40.73
+names index Rust median=55.19 53.84,53.84,55.58,54.81,55.80,57.92
+names index Before median=45.17 45.08,45.26,46.90,44.43,42.57,47.71
+names index Blood median=44.98 43.40,41.66,56.61,46.50,47.40,43.46
+paths index Rust median=54.71 55.60,51.60,53.86,52.06,59.47,55.57
+paths index Before median=64.35 57.42,70.99,66.48,61.10,79.02,62.22
+paths index Blood median=45.48 44.61,47.41,45.60,45.99,39.27,45.36
+names scan Rust median=238.14 250.86,232.12,232.12,259.73,228.07,244.17
+names scan Before median=194.56 205.66,196.84,192.28,175.96,206.63,175.05
+names scan Blood median=185.92 168.95,190.57,187.28,155.16,184.57,204.03
+paths scan Rust median=240.35 236.79,230.90,243.90,228.60,264.12,258.34
+paths scan Before median=200.89 197.78,180.12,175.12,218.00,213.32,204.00
+paths scan Blood median=189.08 188.58,194.77,180.98,173.92,189.58,207.32
+Unicode 3 components: Rust 0 Before and Blood 128
+Unicode 2 components: Rust 0 Before and Blood 128
+ASCII 3 components: Rust 128 Before and Blood 128
+ASCII 2 components: Rust 128 Before and Blood 128
+```

@@ -25,6 +25,7 @@ pub fn arke.search_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sy
             output.push(item.name)
             output.push("\n")
         }
+        output.push("\n")
         index = move hits.index
     }
     std.sys.Stdio.write_out(output)?
