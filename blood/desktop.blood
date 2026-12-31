@@ -1006,11 +1006,14 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     current.store(s.pane.generation, .Release)
     if timing.enabled { timing.sent = std.time.wall_ns() }
     if !dispatch(mut s.pane, mut slots, false, requests) { return 2 }
+    // Let the first settings read overlap window creation and enumeration.
+    // Its reply stays queued until the foreground listing is committed.
+    s.settings.busy = profile_jobs.try_send(.None) is .Ok(_)
+    if s.settings.busy { s.settings.due = std.time.wall_ns() + 2000000000 }
     shell(s, mut runner.sh)
     runner.reconcile_windows()
     if timing.enabled { timing.opened = std.time.wall_ns() }
     loop {
-        if poll_settings(mut s, profile_jobs, profile_results, std.time.wall_ns()) { runner.invalidate_all() }
         if s.quit { break }
         if pages.try_recv() is .Ok(page) {
             archive_busy = false
@@ -1069,6 +1072,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             route_read(mut s, move reply)
             runner.invalidate_all()
         }
+        if poll_settings(mut s, profile_jobs, profile_results, std.time.wall_ns()) { runner.invalidate_all() }
+        if s.quit { break }
         current.store(if s.pane.right { s.other.generation } else { s.pane.generation }, .Release)
         right.store(if s.pane.right { s.pane.generation } else { s.other.generation }, .Release)
         if !dispatch(mut s.pane, mut slots, s.split, requests) { return 2 }

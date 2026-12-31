@@ -79,6 +79,8 @@ fn accept_profile(mut s: Browser, move result: ProfileSnapshot, saved: bool) -> 
         }
     }
     let initial = !s.settings.loaded
+    let redraw = saved || s.settings.open || s.settings.blocked
+    let prior_language = s.language
     s.settings.loaded = true
     s.settings.error = ""
     s.settings.blocked = false
@@ -98,12 +100,13 @@ fn accept_profile(mut s: Browser, move result: ProfileSnapshot, saved: bool) -> 
             s.wait_close = false
         }
     }
-    true
+    redraw || prior_language != s.language || s.pane.loading || (s.split && s.other.loading)
 }
 
 fn poll_settings(mut s: Browser, jobs: std.sync.Channel<Option<ProfileWrite>>,
                  results: std.sync.Channel<ProfileResponse>, now: i64) -> bool {
     let redraw = false
+    if !s.settings.loaded && !settings_safe(s) { return false }
     if results.try_recv() is .Ok(response) {
         s.settings.busy = false
         if response.saved || (!s.settings.saving && settings_safe(s)) {

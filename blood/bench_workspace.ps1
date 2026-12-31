@@ -1,5 +1,5 @@
 # Invoked by test_background.ps1 on the private desktop.
-param([string]$IsolatedDesktop, [string]$Log, [string]$Work, [switch]$Selection)
+param([string]$IsolatedDesktop, [string]$Log, [string]$Work, [switch]$Selection, [switch]$SettingsBench)
 $ErrorActionPreference = 'Stop'
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Expected private desktop' }
 Add-Type -AssemblyName UIAutomationClient
@@ -60,7 +60,7 @@ function Measure-ListInput([string]$variant, [int]$round) {
     $crossing = @()
     $paging = @()
     # Resolve input and expected output before starting each timer.
-    if ($variant -eq 'current') {
+    if ($SettingsBench -or $variant -eq 'current') {
         foreach ($i in 0..119) {
             $down = $i -lt 100 -or $i % 2 -eq 0
             $key = if ($down) { 40 } else { 38 }
@@ -88,19 +88,21 @@ function Measure-ListInput([string]$variant, [int]$round) {
     if (![ArkeTestDesktop]::CloseBrowser($app.Id, $window) -or !$app.WaitForExit(15000) -or $app.ExitCode) {
         throw 'Listing did not exit cleanly'
     }
-    Add-Content -LiteralPath $Log -Value "$variant round $round peak MiB $peak"
-    return [pscustomobject]@{ variant=$variant; peak=$peak; inPage=$inPage; crossing=$crossing; paging=$paging }
+    $sortedInput = @($inPage | Sort-Object)
+    $tail = if ($sortedInput.Count) { $sortedInput[94] } else { 'n/a' }
+    Add-Content -LiteralPath $Log -Value "$variant round $round startup_ms $startup key_p95_ms $tail peak_MiB $peak"
+    return [pscustomobject]@{ variant=$variant; startup=$startup; peak=$peak; inPage=$inPage; crossing=$crossing; paging=$paging }
 }
 
 function Write-ListSummary($rows) {
     foreach ($variant in 'before','current') {
         $group = @($rows | Where-Object variant -eq $variant)
         if ($group.Count -ne 6) { throw 'Incomplete benchmark' }
-        foreach ($metric in 'peak','inPage','crossing','paging') {
+        foreach ($metric in 'startup','peak','inPage','crossing','paging') {
             $data = @($group | ForEach-Object { $_.$metric } | Sort-Object)
             $count = $data.Count
-            if (!$count -and $variant -eq 'before' -and $metric -in 'inPage','crossing') { continue }
-            $expected = switch ($metric) { peak {6} inPage {600} default {120} }
+            if (!$SettingsBench -and !$count -and $variant -eq 'before' -and $metric -in 'inPage','crossing') { continue }
+            $expected = switch ($metric) { startup {6} peak {6} inPage {600} default {120} }
             if ($count -ne $expected) { throw "Incomplete $variant $metric sample" }
             $mid = $count / 2
             $median = ($data[$mid-1] + $data[$mid]) / 2
@@ -117,6 +119,11 @@ function Measure-Workspace([string]$variant, [int]$round) {
     $created = New-Item -ItemType Directory -Path $base -ErrorAction Stop
     if ($created.LinkType -or (Get-ChildItem -LiteralPath $base -Force)) { throw 'Invalid benchmark profile' }
     $env:ARKE_BLOOD_TEST_ROOT = [ArkeTestDesktop]::ProfilePath($base)
+    if ($SettingsBench) {
+        $profileDir = New-Item -ItemType Directory -Path (Join-Path $base 'ArkeBlood') -ErrorAction Stop
+        $data = '{"version":1,"revision":1,"language":"en","show_hidden":false,"hide_dotfiles":false,"folders":"first"}'
+        [IO.File]::WriteAllText((Join-Path $profileDir.FullName 'settings.json'), $data)
+    }
     $start = [Diagnostics.Stopwatch]::StartNew()
     $app = [ArkeTestDesktop]::Launch($IsolatedDesktop, $exe, ('"' + $folder + '"'), $Log)
     try {
@@ -132,6 +139,7 @@ function Measure-Workspace([string]$variant, [int]$round) {
         } while ($true)
         if ($Selection) {
             $null = Wait-WorkspaceControl 'Select 00000.txt'
+            $startup = $start.Elapsed.TotalMilliseconds
             Start-Sleep -Milliseconds 500
             return Measure-ListInput $variant $round
         }

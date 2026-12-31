@@ -1,5 +1,55 @@
 # Windows startup, memory and listing
 
+## Settings and first accessible row
+
+On December 31, 2026 the Windows x64 release harness below ran four
+batches using the same 100,000-file selection workload. Both applications
+received a fresh disposable English profile with default listing options
+and ARKE_LANG=en. Blood `6143ec8d` predates the settings worker and
+ignores the profile. Blood `d5b2a6d6` reads it after listing. Overlapped
+denotes the change accompanying this table. It starts the read alongside
+directory enumeration, defers applying the reply until safe and skips
+a redraw when the settings have no visible effect.
+
+Run `./test_background.ps1 -Suite SettingsBench` from the Blood package
+for the older baseline or `-Suite SettingsOverlap` for the direct
+comparison against `d5b2a6d6`. The current checkout supplies the second
+executable. To repeat batches 1 and 2, use the same harness with the
+application sources from `d5b2a6d6`. The lock files must match.
+
+Each row reports median / nearest-rank p95. Startup runs from process
+launch to the first accessible file. Startup and peak working set each
+have six observations, so their p95 is the maximum. Each row pools 600
+in-page key presses, 120 page crossings and 120 paging clicks after
+discarding the warm-up pair. No measured outliers were discarded.
+
+| Batch | Blood | Startup ms | Peak MiB | Down ms | Crossing ms | Click ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6143ec8d | 245.89 / 396.22 | 135.74 / 136.47 | 17.05 / 35.17 | 37.61 / 71.61 | 57.99 / 104.13 |
+| 1 | d5b2a6d6 | 298.37 / 402.90 | 136.85 / 138.21 | 16.82 / 75.14 | 37.63 / 70.98 | 56.73 / 71.72 |
+| 2 | 6143ec8d | 274.13 / 478.81 | 134.56 / 135.46 | 17.22 / 50.81 | 38.15 / 66.27 | 63.34 / 124.82 |
+| 2 | d5b2a6d6 | 314.38 / 394.16 | 136.67 / 137.73 | 17.39 / 38.14 | 39.73 / 77.06 | 67.74 / 112.90 |
+| 3 | 6143ec8d | 292.24 / 571.15 | 135.45 / 136.18 | 16.98 / 48.37 | 43.26 / 113.93 | 66.46 / 131.77 |
+| 3 | Overlapped | 368.76 / 511.85 | 134.22 / 135.57 | 16.95 / 127.81 | 37.25 / 176.78 | 59.08 / 145.08 |
+| 4 | d5b2a6d6 | 502.06 / 801.70 | 136.92 / 137.48 | 19.78 / 58.00 | 51.93 / 86.22 | 67.71 / 366.18 |
+| 4 | Overlapped | 341.90 / 589.75 | 134.45 / 135.03 | 17.91 / 50.73 | 47.92 / 102.69 | 69.04 / 156.59 |
+
+Batch 4 compares the scheduling change directly. Startup was lower in
+all six pairs. In order, the times in milliseconds were 469/325, 535/499,
+337/311, 414/317, 608/359 and 802/590. The median fell 32% and median
+peak memory fell 2.46 MiB. Crossing p95 increased by 16.47 ms and the
+median click took 1.33 ms longer.
+
+The PC was in use. Baseline startup varied substantially, and one click
+on the earlier build in batch 4 took 6.16 seconds. In batch 3, in-page
+p95 exceeded 100 ms. Its first measured process had a p95 of 220.69 ms
+and the other five ranged from 18.23 to 25.85 ms. The high pooled tail
+did not repeat in batch 4. Lower startup versus the immediately preceding
+build does not establish parity with the earlier build without settings.
+Repeat on a quiet machine before making a general speed claim. This
+comparison measures Blood builds only. The Rust measurements below use
+different instrumentation.
+
 ## Selection in a 100,000-file directory
 
 On December 31, 2026, `./test_background.ps1 -Suite SelectionBench`

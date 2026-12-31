@@ -1,9 +1,31 @@
 namespace arke
 
+test "initial settings reply waits for listing and skips invisible changes" {
+    let jobs = std.sync.Channel.new<Option<ProfileWrite>>(1)
+    let replies = std.sync.Channel.new<ProfileResponse>(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move replies)
+    let s = browser("/books")
+    s.pane.loading = true
+    s.settings.busy = true
+    s.settings.due = 1000
+    let english = ProfileSnapshot { status: 1, profile: Profile { revision: 1, defaults: Defaults { language: "en" } } }
+    assert replies.try_send(ProfileResponse { saved: false, result: move english }) is .Ok(_)
+    assert !poll_settings(mut s, jobs, replies, 10)
+    assert !s.settings.loaded && s.settings.busy
+    s.pane.loading = false
+    assert !poll_settings(mut s, jobs, replies, 20)
+    assert s.settings.loaded && !s.settings.busy && !s.pane.loading
+    assert s.defaults.language == "en" && s.settings.snapshot.profile.revision == 1
+    let german = ProfileSnapshot { status: 1, raw: "changed", profile: Profile { revision: 2, defaults: Defaults { language: "de" } } }
+    assert accept_profile(mut s, move german, false)
+    assert s.language == .German
+}
+
 test "profile save waits for publication and never cancels a transfer on close" {
     let s = browser("/books")
     s.pane.loading = false
-    assert accept_profile(mut s, ProfileSnapshot { status: 2 }, false)
+    assert !accept_profile(mut s, ProfileSnapshot { status: 2 }, false)
     handle(mut s, .Settings { cmd: .Open })
     handle(mut s, .Settings { cmd: .Language { id: "de" } })
     handle(mut s, .Settings { cmd: .Save })
@@ -30,7 +52,7 @@ test "profile save waits for publication and never cancels a transfer on close" 
 test "bad profiles block save and stale drafts require an explicit reload" {
     let s = browser("/books")
     s.pane.loading = false
-    assert accept_profile(mut s, ProfileSnapshot { status: 2 }, false)
+    assert !accept_profile(mut s, ProfileSnapshot { status: 2 }, false)
     handle(mut s, .Settings { cmd: .Open })
     handle(mut s, .Settings { cmd: .Hidden })
     assert accept_profile(mut s, ProfileSnapshot {}, false)
