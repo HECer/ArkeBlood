@@ -154,7 +154,8 @@ fn activate_tab(mut s: Browser, at: u64) {
 fn new_tab(mut s: Browser, path: str, duplicate: bool) {
     let from = s.tabs.items[s.tabs.active].id
     save_active(mut s)
-    let pane = if duplicate { s.tabs.items[s.tabs.active].pane.clone() } else { SavedPane { path: path.clone() } }
+    let pane = if duplicate { s.tabs.items[s.tabs.active].pane.clone() }
+        else { SavedPane { path: path.clone(), options: default_listing(s.defaults) } }
     let at = s.tabs.active + 1
     let copy = if duplicate { s.tabs.items[s.tabs.active].clone() } else { Tab {} }
     copy.pinned = false
@@ -350,7 +351,7 @@ fn open_selected(mut s: Browser) {
     new_tab(mut s, paths[0], false)
     let first = s.tabs.active
     for i in 1..paths.len() {
-        insert_tab(mut s.tabs, Tab { pane: SavedPane { path: paths[i].clone() } }, first+i)
+        insert_tab(mut s.tabs, Tab { pane: SavedPane { path: paths[i].clone(), options: default_listing(s.defaults) } }, first+i)
     }
     s.tabs.active = first
     reveal_tab(mut s.tabs)

@@ -1,0 +1,98 @@
+namespace arke
+
+test "late settings respect hidden overrides and new tabs inherit committed defaults" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/z")?
+        std.sys.write_text("/library/.hidden", "text")?
+        std.sys.write_text("/library/a", "text")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .Hidden)
+        settle_search(mut s)
+        assert s.pane.options.show_hidden
+        let defaults = Defaults { hide_dotfiles: true, folders: .Mixed }
+        apply_defaults(mut s, defaults, true)
+        settle_search(mut s)
+        assert s.pane.entries.len() == 3 && s.pane.entries[2].name == "z"
+        tab_command(mut s, .Duplicate)
+        settle_search(mut s)
+        assert s.pane.options.show_hidden
+        tab_command(mut s, .Close)
+        settle_search(mut s)
+        tab_command(mut s, .New)
+        settle_search(mut s)
+        assert !s.pane.options.show_hidden && s.pane.entries.len() == 2
+        open_side(mut s, "/library")
+        exchange_panes(mut s)
+        settle_search(mut s)
+        assert !s.pane.options.show_hidden
+        exchange_panes(mut s)
+        let folders = Defaults { hide_dotfiles: true, folders: .AlwaysFirst }
+        apply_defaults(mut s, folders, false)
+        settle_search(mut s)
+        assert s.pane.entries[0].name == "z" && s.other.options.folders_first
+        assert s.tabs.items[0].pane.options.show_hidden && s.tabs.items[0].pane.options.folders_first
+        tab_command(mut s, .Reopen)
+        settle_search(mut s)
+        assert s.pane.options.show_hidden && s.pane.entries[0].name == "z"
+        apply_defaults(mut s, Defaults { show_hidden: true, folders: .AlwaysFirst }, false)
+        settle_search(mut s)
+        apply_defaults(mut s, Defaults {}, false)
+        assert !s.pane.options.show_hidden && !s.pane.options.hidden_override
+    }
+}
+
+test "profile rejects ambiguous versions revisions and nested fields" {
+    for source in ["", "[]", "{}", "{\"version\":1}", "{\"revision\":1}",
+        "{\"version\":2,\"revision\":1}", "{\"version\":1.0,\"revision\":1}",
+        "{\"version\":1,\"revision\":0}", "{\"version\":1,\"revision\":-1}",
+        "{\"version\":1,\"revision\":18446744073709551616}",
+        "{\"version\":1,\"revision\":1.5}", "{\"version\":1,\"revision\":\"1\"}",
+        "{\"version\":1,\"revision\":3,\"\\u0076ersion\":1}",
+        "{\"version\":1,\"revision\":1,\"extra\":[{\"k\":1,\"k\":1}]}",
+        "{\"version\":1,\"revision\":1,\"language\":\"pt-BR\"}",
+        "{\"version\":1,\"revision\":1,\"folders\":\"last\"}",
+        "{\"version\":1,\"revision\":1,\"show_hidden\":1}",
+        "{\"version\":1,\"revision\":1,\"hide_dotfiles\":null}",
+        "{\"version\":1,\"revision\":1,\"extra\":\"\\ud800\"}"] {
+        assert parse_profile(source) is .None
+    }
+}
+
+test "profile preserves future fields and never wraps the revision" {
+    let source = "{\"version\":1,\"revision\":18446744073709551614,\"extension\":{\"x\":[1.25e2,\"資料\"]}}"
+    let before = parse_profile(source) ?? Profile {}
+    assert before.revision == 18446744073709551614
+    assert before.defaults.language == "system" && !before.defaults.show_hidden
+    assert !before.defaults.hide_dotfiles && before.defaults.folders == .First
+    let prefs = Defaults { language: "pt_br", show_hidden: true, hide_dotfiles: true, folders: .AlwaysFirst }
+    let encoded = encode_profile(before, prefs) ?? ""
+    assert encoded.contains("\"extension\":{\"x\":[1.25e2,\"資料\"]}")
+    let after = parse_profile(encoded) ?? Profile {}
+    assert after.revision == 18446744073709551615 && after.defaults == prefs
+    assert encode_profile(after, Defaults {}) is .None
+    assert encode_profile(Profile {}, Defaults {}) is .None
+    assert encode_profile(Profile {}, Defaults { language: "xx" }) is .None
+    let mixed = Defaults { folders: .Mixed }
+    let new_file = encode_profile(Profile {}, mixed) ?? ""
+    let initial = parse_profile(new_file) ?? Profile {}
+    assert initial.revision == 1 && initial.defaults == mixed
+}
+
+test "profile bounds count UTF-8 bytes and all nested containers" {
+    let source = "{\"version\":1,\"revision\":1,\"future\":"
+    let nested = "0"
+    for i in 0..31 { nested = "[$nested]" }
+    assert parse_profile("$source$nested}") is .Some(_)
+    assert parse_profile("$source[$nested]}") is .None
+    let padded = std.bytes.Bytes.new()
+    padded.push_byte(239)
+    padded.push_byte(187)
+    padded.push_byte(191)
+    padded.push_str(source)
+    padded.push_str("0}")
+    while padded.len() < PROFILE_LIMIT { padded.push_byte(32) }
+    let exact = padded.to_str() ?? ""
+    assert parse_profile(exact) is .Some(_)
+    assert parse_profile("$exact ") is .None
+}

@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "arke.gui.main"
     ffi: Ffi {
-        symbols: ["MoveFileExW", "GetLastError", "arke_bin_operation", "arke_zip_read",
+        symbols: ["MoveFileExW", "GetLastError", "arke_profile", "arke_bin_operation", "arke_zip_read",
             "arke_zip_parent", "arke_zip_create", "arke_zip_mark", "arke_zip_write",
             "arke_zip_close", "arke_zip_directory", "arke_zip_unique",
             "arke_pane_folder", "arke_pane_open", "arke_pane_rename", "arke_pane_create", "arke_pane_child",

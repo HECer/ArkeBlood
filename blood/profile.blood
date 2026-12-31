@@ -1,0 +1,108 @@
+namespace arke
+
+const PROFILE_LIMIT: u64 = 262144
+
+@derive(Copy, Eq)
+enum FolderOrder { First, AlwaysFirst, Mixed }
+
+@derive(Eq)
+struct Defaults {
+    language: str = "system",
+    show_hidden: bool = false,
+    hide_dotfiles: bool = false,
+    folders: FolderOrder = .First,
+}
+
+struct Profile {
+    revision: u64 = 0,
+    defaults: Defaults = Defaults {},
+    extra: str = "",
+}
+
+fn known_language(id: str) -> bool { id == "system" || stored_language(id) is .Some(_) }
+
+// Check decoded keys, including objects inside extension arrays. The parser
+// bounds this recursion before any of the values reach the application.
+fn unique_keys(node: std.json.DocNode) -> bool {
+    if node.is_object() {
+        let seen = Set.new<str>()
+        let fields = node.fields()
+        while fields.next(node) is .Some(field) {
+            let key = field.key_str()
+            if seen.contains(key) || !unique_keys(field.value) { return false }
+            let _ = seen.insert(move key)
+        }
+    } else if node.is_array() {
+        let items = node.elems()
+        while items.next(node) is .Some(item) {
+            if !unique_keys(item) { return false }
+        }
+    }
+    true
+}
+
+fn parse_profile(source: str) -> Option<Profile> {
+    if source.len() > PROFILE_LIMIT { return .None }
+    let bom = source.len() >= 3 && source.byte(0) == 239 && source.byte(1) == 187 && source.byte(2) == 191
+    let start: u64 = if bom { 3 } else { 0 }
+    let doc = std.json.Doc.parse_with(source[start..source.len()],
+        std.json.ParseOptions { max_depth: 32, surrogates: .Reject }) ?? return .None
+    let root = doc.root()
+    if !root.is_object() || !unique_keys(root) { return .None }
+    let version = root.get("version") ?? return .None
+    if !(version.as_u64() is .Some(1)) { return .None }
+    let result = Profile {}
+    let extra = std.bytes.Bytes.new()
+    let fields = root.fields()
+    while fields.next(root) is .Some(field) {
+        let key = field.key_str()
+        let value = field.value
+        if key == "revision" { result.revision = value.as_u64() ?? return .None }
+        else if key == "language" {
+            result.defaults.language = value.as_str() ?? return .None
+            if !known_language(result.defaults.language) { return .None }
+        } else if key == "show_hidden" {
+            result.defaults.show_hidden = value.as_bool() ?? return .None
+        } else if key == "hide_dotfiles" {
+            result.defaults.hide_dotfiles = value.as_bool() ?? return .None
+        } else if key == "folders" {
+            let tag = value.as_str() ?? return .None
+            if tag == "always_first" { result.defaults.folders = .AlwaysFirst }
+            else if tag == "mixed" { result.defaults.folders = .Mixed }
+            else if tag != "first" { return .None }
+        } else if key != "version" {
+            extra.push_str(",")
+            extra.push_str(std.json.encode(key))
+            extra.push_str(":")
+            extra.push_bytes(value.raw_bytes())
+        }
+    }
+    if result.revision == 0 { return .None }
+    result.extra = extra.to_str() ?? return .None
+    .Some(move result)
+}
+
+fn encode_profile(current: Profile, prefs: Defaults) -> Option<str> {
+    if current.defaults == prefs || current.revision == 18446744073709551615 ||
+        !known_language(prefs.language) { return .None }
+    let order = match prefs.folders {
+        .First => "first"
+        .AlwaysFirst => "always_first"
+        .Mixed => "mixed"
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"version\":1,\"revision\":")
+    out.push_str("${current.revision + 1}")
+    out.push_str(",\"language\":")
+    out.push_str(std.json.encode(prefs.language))
+    out.push_str(",\"folders\":")
+    out.push_str(std.json.encode(order))
+    out.push_str(",\"show_hidden\":")
+    out.push_str(std.json.encode(prefs.show_hidden))
+    out.push_str(",\"hide_dotfiles\":")
+    out.push_str(std.json.encode(prefs.hide_dotfiles))
+    out.push_str(current.extra)
+    out.push_str("}")
+    if out.len() > PROFILE_LIMIT { return .None }
+    .Some(out.to_str() ?? return .None)
+}

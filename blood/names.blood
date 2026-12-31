@@ -49,6 +49,7 @@ struct Editor {
 
 // Both Win32 calls are thread-safe. Last-error state belongs to this worker thread.
 shareable extern service RenameWin {
+    fn profile(@ptr base: [u16], mut data: [u8], mut stamp: [u64], expected: [u8], replacement: [u8]) -> i32 = "arke_profile"
     fn pane_folder(@ptr path: [u16], mut stamp: [u64]) -> i32 = "arke_pane_folder"
     fn pane_open(@ptr src: [u16], @ptr dst: [u16], mut proof: [u64], op: i32) -> i32 = "arke_pane_open"
     fn pane_rename(file: u64, parent: u64, @ptr name: [u16]) -> i32 = "arke_pane_rename"

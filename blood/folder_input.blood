@@ -103,7 +103,7 @@ fn open_row_tab(mut s: Browser, id: u64, revision: u64, index: u64, background: 
         if background {
             let from = s.tabs.items[s.tabs.active].id
             let pos = s.tabs.active + 1
-            insert_tab(mut s.tabs, Tab { pane: SavedPane { path: move target } }, pos)
+            insert_tab(mut s.tabs, Tab { pane: SavedPane { path: move target, options: default_listing(s.defaults) } }, pos)
             s.tabs.active = tab_index(s.tabs, from)
             reveal_tab(mut s.tabs)
         } else {

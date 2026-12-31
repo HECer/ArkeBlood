@@ -27,6 +27,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    defaults: Defaults = Defaults {},
     language: Language = .English,
     initial_focus: bool = true,
     press: Option<RowPress> = .None,
@@ -133,7 +134,10 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     let incremental = action == .Changed && !s.pane.branches.is_empty() && s.pane.watch_ready && s.pane.query.recursive
     if (action == .Changed && !incremental) || action == .Refresh { s.pane.index = .None }
     let options = s.pane.options
-    if action == .Hidden { options.show_hidden = !options.show_hidden }
+    if action == .Hidden {
+        options.show_hidden = !options.show_hidden
+        options.hidden_override = true
+    }
     advance_read(mut s)
     s.pane.loading = true
     s.pane.refreshing = action == .Changed

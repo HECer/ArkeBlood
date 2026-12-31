@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Copy)
 pub struct ListingOptions {
+    hidden_override: bool = false,
     show_hidden: bool = false,
     dot_hidden: bool = false,
     folders_first: bool = true,

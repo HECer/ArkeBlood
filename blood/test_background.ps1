@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -292,6 +292,10 @@ fn main() {
     }
     Invoke-Checked blood --frozen check
     if ($Suite -in 'Native','All') { Invoke-Checked blood test }
+    if ($Suite -in 'Profile','All') {
+        Invoke-Checked blood build arke.profile_test.main --release -o profile_test.exe
+        Invoke-Checked python -B test_profile.py
+    }
     if ($Suite -in 'Checked','All') {
         Invoke-Checked blood build arke.checked_test.main --release -o checked_test.exe
         Invoke-Checked python test_checked.py

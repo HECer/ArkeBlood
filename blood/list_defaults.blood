@@ -1,0 +1,49 @@
+namespace arke
+
+fn default_listing(prefs: Defaults) -> ListingOptions {
+    ListingOptions { show_hidden: prefs.show_hidden, dot_hidden: prefs.hide_dotfiles,
+        folders_first: prefs.folders != .Mixed }
+}
+
+fn update_listing(mut options: ListingOptions, next: ListingOptions, reset_hidden: bool) -> bool {
+    if reset_hidden { options.hidden_override = false }
+    let hidden = if options.hidden_override { options.show_hidden } else { next.show_hidden }
+    let changed = options.show_hidden != hidden || options.dot_hidden != next.dot_hidden ||
+        options.folders_first != next.folders_first
+    options.show_hidden = hidden
+    options.dot_hidden = next.dot_hidden
+    options.folders_first = next.folders_first
+    changed
+}
+
+fn update_tab(mut tab: Tab, next: ListingOptions, reset_hidden: bool) {
+    let _ = update_listing(mut tab.pane.options, next, reset_hidden)
+    if tab.second.take() is .Some(side) {
+        let _ = update_listing(mut side.options, next, reset_hidden)
+        tab.second = .Some(move side)
+    }
+}
+
+fn update_live(mut s: Browser, next: ListingOptions, reset_hidden: bool) {
+    if !update_listing(mut s.pane.options, next, reset_hidden) { return }
+    s.pane.index = .None
+    s.pane.branches = []
+    let path = s.pane.path.clone()
+    navigate(mut s, path, .Refresh)
+}
+
+// The profile worker's reply is applied between foreground reads. Initial
+// loading preserves explicit overrides made while the worker was starting.
+fn apply_defaults(mut s: Browser, prefs: Defaults, initial: bool) {
+    let reset_hidden = !initial && s.defaults.show_hidden != prefs.show_hidden
+    let next = default_listing(prefs)
+    s.defaults = prefs.clone()
+    for i in 0..s.tabs.items.len() { update_tab(mut s.tabs.items[i], next, reset_hidden) }
+    for i in 0..s.tabs.closed.len() { update_tab(mut s.tabs.closed[i].tab, next, reset_hidden) }
+    update_live(mut s, next, reset_hidden)
+    if s.split {
+        exchange_panes(mut s)
+        update_live(mut s, next, reset_hidden)
+        exchange_panes(mut s)
+    }
+}

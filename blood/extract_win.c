@@ -386,3 +386,113 @@ int32_t arke_pane_streams(uint64_t src, uint64_t dst, uint64_t a, uint64_t b,
     CloseHandle(in);
     return ok;
 }
+
+// Profile transactions use the same local NTFS walk as pane transfers.
+// The base is the known LocalAppData directory or an isolated fixture.
+#define PROFILE_BYTES 262144
+static int exact_path(HANDLE h, const WCHAR *path) {
+    DWORD length = GetFinalPathNameByHandleW(h,NULL,0,FILE_NAME_NORMALIZED);
+    if (!length || length > 32768) return 0;
+    WCHAR *name = calloc(length,sizeof(WCHAR));
+    if (!name) return 0;
+    DWORD got = GetFinalPathNameByHandleW(h,name,length,FILE_NAME_NORMALIZED);
+    int ok = got > 4 && got < length && !wcsncmp(name,L"\\\\?\\",4) &&
+        CompareStringOrdinal(name+4,-1,path,-1,TRUE)==CSTR_EQUAL;
+    free(name);
+    return ok;
+}
+
+// 0 failure, 1 loaded or committed, 2 absent, 3 conflict, 4 contended,
+// 5 publication or cleanup needs inspection. No path-based deletion.
+int32_t arke_profile(const WCHAR *base, uint8_t *bytes, size_t capacity,
+                     uint64_t *stamp, size_t words, const uint8_t *expected, size_t previous,
+                     const uint8_t *replacement, size_t size) {
+    if (!base || capacity!=PROFILE_BYTES || words!=7 || size>capacity || previous>capacity) return 0;
+    size_t n = wcslen(base);
+    if (n<4 || n>32700 || base[n-1]==L'\\') return 0;
+    WCHAR *path = calloc(n+40,sizeof(WCHAR));
+    if (!path) return 0;
+    wcscpy(path,base);
+    wcscat(path,L"\\ArkeBlood");
+    uint64_t ids[7]={0};
+    HANDLE root = parent(path,ids), dir=NULL, lock=NULL, old=NULL, tmp=NULL;
+    int result=0;
+    DWORD done;
+    NTSTATUS status=0;
+    if (!root || !exact_path(root,base)) goto finish;
+    dir = relative(root,L"ArkeBlood",DIR_ACCESS,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                   size ? FILE_OPEN_IF : FILE_OPEN,FILE_DIRECTORY_FILE,&status);
+    if (!dir) {
+        if (!size && (ULONG)status==0xc0000034UL) result=2;
+        goto finish;
+    }
+    if (!regular(dir,1) || !identity(dir,ids) || !exact_path(dir,path)) goto finish;
+    if (size) {
+        lock=relative(dir,L"settings.lock",DELETE,0,FILE_CREATE,
+                      FILE_NON_DIRECTORY_FILE|FILE_DELETE_ON_CLOSE,&status);
+        if (!lock) {
+            if ((ULONG)status==0xc0000035UL || (ULONG)status==0xc0000043UL) result=4;
+            goto finish;
+        }
+    }
+    wcscat(path,L"\\settings.json");
+    old=relative(dir,L"settings.json",GENERIC_READ,FILE_SHARE_READ,FILE_OPEN,FILE_NON_DIRECTORY_FILE,&status);
+    if (old) {
+        BY_HANDLE_FILE_INFORMATION attrs;
+        if (!regular(old,0) || !exact_path(old,path) || !identity(old,ids+3) ||
+            !GetFileInformationByHandle(old,&attrs) || attrs.nNumberOfLinks!=1 ||
+            (attrs.dwFileAttributes & (FILE_ATTRIBUTE_ENCRYPTED|FILE_ATTRIBUTE_OFFLINE)) ||
+            attrs.nFileSizeHigh || attrs.nFileSizeLow>capacity) goto finish;
+        if (!ReadFile(old,bytes,attrs.nFileSizeLow,&done,NULL) || done!=attrs.nFileSizeLow) goto finish;
+        ids[6]=done;
+        if (!size) {
+            memcpy(stamp,ids,sizeof(ids));
+            result=1;
+            goto finish;
+        }
+        if (!previous || previous!=done || memcmp(stamp,ids,sizeof(ids)) || memcmp(expected,bytes,done)) {
+            result=3;
+            goto finish;
+        }
+    } else {
+        if ((ULONG)status!=0xc0000034UL) goto finish;
+        if (!size) { result=2; goto finish; }
+        if (previous) { result=3; goto finish; }
+    }
+
+    WCHAR leaf[64];
+    swprintf(leaf,64,L"settings-%lu-%lu.tmp",GetCurrentProcessId(),GetCurrentThreadId());
+    tmp=relative(dir,leaf,GENERIC_WRITE|FILE_READ_ATTRIBUTES|DELETE,0,FILE_CREATE,
+                 FILE_NON_DIRECTORY_FILE,NULL);
+    if (!tmp || !regular(tmp,0) || !identity(tmp,ids+3) ||
+        !WriteFile(tmp,replacement,(DWORD)size,&done,NULL) || done!=size ||
+        !FlushFileBuffers(tmp)) goto finish;
+
+    // Release the old file only at publication. Cooperating writers still
+    // hold the lock. A non-cooperating editor can race this final replace.
+    const WCHAR dest[]=L"settings.json";
+    FILE_RENAME_INFO *info=calloc(1,sizeof(*info)+sizeof(dest));
+    if (!info) goto finish;
+    info->RootDirectory=dir;
+    info->ReplaceIfExists=old!=NULL;
+    info->FileNameLength=sizeof(dest)-sizeof(WCHAR);
+    memcpy(info->FileName,dest,sizeof(dest));
+    if (old) { CloseHandle(old); old=NULL; }
+    IO_STATUS_BLOCK io;
+    status=NtSetInformationFile(tmp,&io,info,(ULONG)(sizeof(*info)+sizeof(dest)),(FILE_INFORMATION_CLASS)10);
+    free(info);
+    if (NT_SUCCESS(status)) {
+        ids[6]=size;
+        memcpy(stamp,ids,sizeof(ids));
+        result=CloseHandle(tmp) ? 1 : 5;
+        tmp=NULL;
+    }
+finish:
+    if (tmp && !arke_zip_close((uintptr_t)tmp,1)) result=5;
+    if (old) CloseHandle(old);
+    if (lock && !CloseHandle(lock)) result=5;
+    if (dir) CloseHandle(dir);
+    if (root) CloseHandle(root);
+    free(path);
+    return result;
+}
