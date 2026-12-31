@@ -22,6 +22,27 @@ Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
+## Tabs and split panes
+
+Press **Ctrl+T** or choose **Tabs → Go to folder**. Enter an absolute
+local path to switch to a matching pane or open a new tab. Use
+**Shift+Enter** to open the path in a split. If two tabs show the same
+folder, choose a numbered row to return to that particular tab and pane.
+Recent folders are matched by path. Back and Forward follow tab switches
+by default. Use the history control under **Tabs** to change the scope.
+
+**Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through tabs. **Ctrl+1** through
+**Ctrl+8** select a tab by number and **Ctrl+9** selects the last tab.
+Use **Ctrl+W** to close the active side of a split or a whole unsplit tab.
+**Ctrl+Shift+T** reopens the most recently closed tab in this window.
+
+Choose **Split** to show two folders. Use **Other pane** beside a folder
+to open it across the divider. Select items in one pane, then press
+**Alt+C** to copy or **Alt+M** to move. Check the source and destination
+in the confirmation view and choose whether to skip conflicts or keep both.
+This operation requires two different local NTFS folders. Stopping leaves
+completed output in place.
+
 ## Browse ZIP
 
 Choose **Browse ZIP** on a local ZIP file or recursive result. The browser

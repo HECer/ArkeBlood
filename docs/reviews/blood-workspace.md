@@ -73,6 +73,14 @@ driver also used F5 to retry a cancelled initial read. These tests send
 window messages on the private desktop. They do not simulate physical
 Ctrl+F, Alt+Up or Ctrl+R chords.
 
+The private desktop test reproduced a duplicate-path chooser failure on
+the December 31 build at `9f62479d`. Choosing the first numbered tab left
+the second active. Numbered rows now carry both tab and pane IDs. When
+an inactive split is chosen, its saved side and location are selected
+before recording the tab switch. Both release and delayed drivers chose
+between identical paths and retraced a split-side choice with Back and
+Forward. Native tests also checked separate selections and stale pane IDs.
+
 Outstanding verification includes physical modifier chords and IME,
 native watcher handle counts, interruption of real long-running
 writes, disk exhaustion, metadata preservation and power loss.

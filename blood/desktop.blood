@@ -8,7 +8,7 @@ enum Action {
     LeavePanes, Split, FocusSide { id: u64 }, SideRow { id: u64, index: u64, revision: u64, select: bool },
     Resize { percent: u64 }, OtherFolder { index: u64, revision: u64 }, ChooseSplit,
     Cross { id: u64, forward: bool },
-    Chooser, FolderChoice { path: str }, PickFolders,
+    Chooser, FolderChoice { path: str }, TabChoice { tab: u64, pane: u64 }, PickFolders,
     Tab { cmd: TabCommand },
     Forward, EditPath, PathInput { text: str }, Visit, EscapePath, Recover,
     OpenRow { index: u64, revision: u64 },
@@ -349,6 +349,7 @@ fn handle(mut s: Browser, action: Action) {
         if action == .EscapePath { s.chooser = false; s.pane.status = ""; return }
         if action is .PathInput { text } { s.pane.address = text.clone(); return }
         if action is .FolderChoice { path } { choose_folder(mut s, path); return }
+        if action is .TabChoice { tab, pane } { choose_tab(mut s, tab, pane); return }
         if action == .Visit {
             let target = s.pane.address.trim().clone()
             choose_folder(mut s, target)

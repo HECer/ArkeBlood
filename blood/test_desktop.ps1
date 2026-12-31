@@ -224,6 +224,18 @@ public static class ArkeInput {
         Invoke-Control 'New tab here'
         Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
         Wait-Control '資料  /'
+        # The two tabs have the same path. The numbered choice must still
+        # activate the first tab, then Back must retrace that activation.
+        Invoke-Control Tabs
+        Wait-Control 'Go to folder'
+        Invoke-Control 'Go to folder'
+        Wait-Control "Tab 1  $root"
+        Invoke-Control "Tab 1  $root"
+        Wait-Control "● 1 $([System.IO.Path]::GetFileName($root))"
+        Wait-Control '資料  /'
+        Invoke-Control Back
+        Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
+        Wait-Control '資料  /'
         Invoke-Control Back
         Wait-Control "● 1 $([System.IO.Path]::GetFileName($root))"
         Invoke-Control Forward
@@ -258,6 +270,23 @@ public static class ArkeInput {
         Invoke-Control 'Other pane'
         Wait-Control 'Right item1.txt'
         Wait-Control 'Left 資料  /'
+        Invoke-Control 'New tab here'
+        Wait-Control '資料  /'
+        Invoke-Control Tabs
+        Wait-Control 'Go to folder'
+        Invoke-Control 'Go to folder'
+        Wait-Control "Tab 1 other pane  $child"
+        Invoke-Control "Tab 1 other pane  $child"
+        Wait-Control 'Right pane active'
+        Wait-Control 'Right item1.txt'
+        Invoke-Control Back
+        Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
+        Wait-Control '資料  /'
+        Invoke-Control Forward
+        Wait-Control 'Right pane active'
+        Wait-Control 'Right item1.txt'
+        Invoke-Control 'Focus Left pane'
+        Wait-Control 'Left pane active'
         $leftFile = Join-Path $root 'added-left.txt'
         $rightFile = Join-Path $child 'added-right.txt'
         [IO.File]::WriteAllText($leftFile, 'left')

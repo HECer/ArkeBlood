@@ -1,5 +1,70 @@
 namespace arke
 
+test "numbered chooser distinguishes identical paths and ignores stale pane identifiers" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        let s = browser("/library")
+        let root = read_pending(mut s)
+        finish_read(mut s, move root)
+        let first = s.pane.id
+        handle(mut s, .Toggle { index: 0, revision: s.pane.revision })
+        open_side(mut s, "/library")
+        let second = s.other.id
+        new_tab(mut s, "/library", false)
+        let another = read_pending(mut s)
+        finish_read(mut s, move another)
+        handle(mut s, .Chooser)
+        handle(mut s, .TabChoice { tab: 1, pane: s.pane.id })
+        assert s.chooser && s.tabs.active == 1
+        handle(mut s, .TabChoice { tab: 1, pane: second })
+        assert !s.chooser && s.tabs.active == 0 && s.pane.id == second
+        assert s.transfer.selected.is_empty() && s.other.selected.contains("docs")
+        handle(mut s, .Chooser)
+        handle(mut s, .TabChoice { tab: 1, pane: first })
+        assert s.pane.id == first && s.transfer.selected.contains("docs")
+        tab_command(mut s, .Close)
+        handle(mut s, .Chooser)
+        handle(mut s, .TabChoice { tab: 1, pane: first })
+        assert s.chooser && s.pane.id == second && !s.split
+    }
+}
+
+test "choosing a saved split side records that side in cross-tab history" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.Fs.make_dir_all("/other")?
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        open_side(mut s, "/library")
+        exchange_panes(mut s)
+        let side = s.pane.id
+        let second = read_pending(mut s)
+        finish_read(mut s, move second)
+        handle(mut s, .Choose { index: 0 })
+        let child = read_pending(mut s)
+        finish_read(mut s, move child)
+        exchange_panes(mut s)
+        new_tab(mut s, "/other", false)
+        let other = read_pending(mut s)
+        finish_read(mut s, move other)
+        handle(mut s, .Chooser)
+        handle(mut s, .TabChoice { tab: 1, pane: side })
+        let docs = read_pending(mut s)
+        finish_read(mut s, move docs)
+        assert s.pane.id == side && s.pane.history.len() == 1
+        handle(mut s, .Back)
+        let back = read_pending(mut s)
+        finish_read(mut s, move back)
+        assert s.tabs.active == 1 && s.pane.path == "/other"
+        handle(mut s, .Forward)
+        let forward = read_pending(mut s)
+        finish_read(mut s, move forward)
+        assert s.tabs.active == 0 && s.pane.id == side
+        assert s.pane.path == child_path("/library", "docs") && s.pane.history.len() == 1
+    }
+}
+
 test "middle click inserts a background tab without a new read or a timeline entry" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?

@@ -277,6 +277,33 @@ fn remember_path(mut s: Browser) {
     s.recent.push(s.pane.path.clone())
 }
 
+// A numbered chooser row identifies a specific pane, even when several
+// tabs or both sides of a split show the same directory.
+fn choose_tab(mut s: Browser, tab: u64, pane: u64) {
+    let i = tab_index(s.tabs, tab)
+    if i == s.tabs.items.len() { return }
+    if i == s.tabs.active {
+        if s.pane.id != pane && (!s.split || s.other.id != pane) { return }
+    } else if s.tabs.items[i].pane.id != pane {
+        let .Some(peer) = s.tabs.items[i].second else { return }
+        if peer.id != pane { return }
+        // Select the saved side before switched() records its location.
+        // Otherwise Back sees the previous side's history boundary.
+        if s.tabs.items[i].second.take() is .Some(saved) {
+            let old = std.mem.replace(mut s.tabs.items[i].pane, move saved)
+            s.tabs.items[i].second = .Some(move old)
+            let location = s.tabs.items[i].location
+            s.tabs.items[i].location = s.tabs.items[i].other_location
+            s.tabs.items[i].other_location = location
+        }
+    }
+    s.chooser = false
+    s.tab_menu = false
+    s.pane.status = ""
+    if i == s.tabs.active { focus_side(mut s, pane) }
+    else { activate_tab(mut s, i) }
+}
+
 fn choose_folder(mut s: Browser, path: str) {
     let flavor = std.path.host_flavor()
     if !local_address(path, flavor) { s.pane.status = "Enter an absolute local folder path"; return }
@@ -292,7 +319,7 @@ fn choose_folder(mut s: Browser, path: str) {
         }
         if s.tabs.items[i].pane.path == target { activate_tab(mut s, i); return }
         if s.tabs.items[i].second is .Some(peer) {
-            if peer.path == target { activate_tab(mut s, i); exchange_panes(mut s); return }
+            if peer.path == target { choose_tab(mut s, s.tabs.items[i].id, peer.id); return }
         }
     }
     new_tab(mut s, target, false)
@@ -327,11 +354,13 @@ fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
     v.scroll("places", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
         for i in 0..s.tabs.items.len() {
             let path = if i == s.tabs.active { s.pane.path.clone() } else { s.tabs.items[i].pane.path.clone() }
-            v.button("open$i", "Tab ${i+1}  $path", .FolderChoice { path: path.clone() })
+            let tab = s.tabs.items[i].id
+            let pane = if i == s.tabs.active { s.pane.id } else { s.tabs.items[i].pane.id }
+            v.button("open$tab", "Tab ${i+1}  $path", .TabChoice { tab: tab, pane: pane })
             if i == s.tabs.active && s.split {
-                v.button("peer$i", "Tab ${i+1} other pane  ${s.other.path}", .FolderChoice { path: s.other.path.clone() })
+                v.button("peer$tab", "Tab ${i+1} other pane  ${s.other.path}", .TabChoice { tab: tab, pane: s.other.id })
             } else if s.tabs.items[i].second is .Some(peer) {
-                v.button("peer$i", "Tab ${i+1} other pane  ${peer.path}", .FolderChoice { path: peer.path.clone() })
+                v.button("peer$tab", "Tab ${i+1} other pane  ${peer.path}", .TabChoice { tab: tab, pane: peer.id })
             }
         }
         for i in 0..s.recent.len() {
