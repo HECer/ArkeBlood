@@ -205,9 +205,116 @@ sample in any updated Blood run was 0.64 ms. Small-folder startup rose
 100000 startup_bench.exe total_ms 163.94 [200.47, 190.32, 158.75, 155.9, 162.84, 165.03]
 ```
 
+## Direct tab input with 20 tabs
+
+Run `./test_background.ps1 -Suite WorkspaceBench` in blood with the
+baseline commit available. Three sessions each rotated three release
+configurations over six measured rounds after one warm-up per configuration.
+Before uses Blood `f5d6fc86`, current uses application code at `7200b562`.
+All used WARP on a private Windows desktop while the machine was in use.
+Each process opens 20 tabs. Tab 19 has 127 files and a subfolder.
+Tab 20 opens that subfolder containing 128 distinct files.
+
+| Median of 18 | Before | Current single | Current split |
+| --- | ---: | ---: | ---: |
+| Click to target listing accessible, ms | 34.56 | 33.96 | 48.16 |
+| Peak working set through activation, MiB | 126.97 | 127.50 | 128.91 |
+| Launch to first accessible row, ms | 651.16 | 635.54 | 737.06 |
+
+The driver resolves coordinates before timing, sends mouse messages to
+the private window and polls for the active tab and a target-only filename
+in every visible pane. The interval includes accessibility queries and
+10 ms polling delays. Exact pixel presentation and hardware input latency
+remain unknown. The two-second Invoke results below used a different
+driver and workload. The timing change cannot establish an app speedup.
+Split added 14.20 ms and 1.41 MiB over current single. Single remained
+within the design thresholds overall. The worst split sample was 168.22 ms.
+
+Startup precedes all tab or split operations. The first session showed
+400.78 vs 561.08 ms to an accessible row. The second showed 581.46 vs
+549.52 and the third 667.91 vs 672.98. To check for a startup regression,
+`-Suite WorkspaceStartup` uses each revision's instrumented release entry
+with 128 items, one warm-up and 12 alternating paired trials. Median
+launch to first frame was 304.44 vs 294.66 ms, launch to first listing
+320.45 vs 308.54 ms, peak 123.29 vs 123.38 MiB. The initial difference
+did not repeat consistently. The two startup methods observe different
+events. The Rust tab comparison remains open.
+
+<details>
+<summary>Direct input observations including warm-up round zero</summary>
+
+```csv
+session,variant,round,launch_ms,activation_ms,peak_MiB
+1,before,0,298.69,27.19,127.25
+1,single,0,326.67,29.46,127.39
+1,split,0,457.81,36.2,129.3
+1,single,1,419.79,56.23,127.88
+1,split,1,891.68,51.51,128.98
+1,before,1,251.22,16.68,127.62
+1,split,2,756.21,50.28,128.73
+1,before,2,279.89,46.2,126.72
+1,single,2,492.41,31.68,127.92
+1,before,3,753.29,34.32,126.84
+1,single,3,463.55,30,127.32
+1,split,3,264.57,35.45,129.98
+1,single,4,629.74,34.55,127.12
+1,split,4,671.4,41.03,128.93
+1,before,4,657.73,43.42,126.93
+1,split,5,749.7,43.42,128.52
+1,before,5,404.97,31,127.48
+1,single,5,641.34,30.01,127.95
+1,before,6,396.59,37.47,126.51
+1,single,6,742.21,42.61,126.68
+1,split,6,380.59,48.08,128.3
+2,before,0,327.07,32.77,127.06
+2,single,0,370.51,38.03,126.59
+2,split,0,813.44,57.34,128.35
+2,single,1,734.83,33.37,127.96
+2,split,1,771.24,51.64,128.52
+2,before,1,432.17,32.33,127.6
+2,split,2,428.49,37.91,130.29
+2,before,2,701.3,39.2,126.96
+2,single,2,751.91,38.75,127.11
+2,before,3,764.94,103.16,126.92
+2,single,3,375.32,29.67,127.71
+2,split,3,421.27,168.22,129.61
+2,single,4,231.06,39.71,126.93
+2,split,4,483.79,35.4,129.3
+2,before,4,204.89,29.99,127.92
+2,split,5,383.05,36.89,129.39
+2,before,5,692.98,59.92,126.98
+2,single,5,723.72,29.07,128.38
+2,before,6,469.93,29.72,127.62
+2,single,6,369.01,29.62,127.7
+2,split,6,773.28,52.92,128.64
+3,before,0,384.4,28.89,128.38
+3,single,0,690.65,30.47,126.96
+3,split,0,733.51,48.97,128.79
+3,single,1,342.09,29.85,127.96
+3,split,1,449.99,36.9,128.99
+3,before,1,651.1,33.52,127.11
+3,split,2,732.53,51.26,128.71
+3,before,2,651.22,34.8,126.91
+3,single,2,670.08,48.83,127.3
+3,before,3,684.6,31.11,127.02
+3,single,3,675.88,44.87,127.08
+3,split,3,793.07,46.86,128.89
+3,single,4,811.48,47.6,126.87
+3,split,4,789.23,60.06,129.66
+3,before,4,832.77,46.03,126.95
+3,split,5,741.58,65.71,128.49
+3,before,5,270.83,29,127.92
+3,single,5,452.99,29.51,127.68
+3,before,6,702.58,37.3,126.64
+3,single,6,771.59,39.41,126.88
+3,split,6,763.25,48.24,128.64
+```
+
+</details>
+
 ## Window activation and footprint with 20 tabs
 
-Run `./test_background.ps1 -Suite WorkspaceBench` in the Blood directory
+These earlier observations used `-Suite WorkspaceBench` at `c182f6bc`
 after fetching the locked packages. The runner compares release builds
 from the current sources and the single-pane revision `f5d6fc86` using
 identical package locks and software rendering on a private Windows

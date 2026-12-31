@@ -293,7 +293,14 @@ public static class ArkeInput {
         Invoke-Control "Tab 1 other pane  $child"
         Wait-Control 'Right pane active'
         Wait-Control 'Right item1.txt'
-        Invoke-Control Back
+        # Traverse both panes, then leave the list stops and activate Back.
+        Invoke-Control 'Focus Left pane'
+        Wait-Control 'Left pane active'
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Key($window, 9)
+        Wait-Control 'Right pane active'
+        [ArkeInput]::Key($window, 9)
+        [ArkeInput]::Key($window, 13)
         Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
         Wait-Control '資料  /'
         Invoke-Control Forward

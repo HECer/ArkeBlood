@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -53,14 +53,15 @@ try {
         Invoke-Checked python inventory.py
         return
     }
-    if ($Suite -eq 'WorkspaceBench') {
+    if ($Suite -in 'WorkspaceBench','WorkspaceStartup') {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
             Invoke-Checked git archive --format=zip -o $zip f5d6fc863c5610c88a6df3915943c7ff28eddbd5 -- .
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
             Invoke-Checked blood --frozen check
-            Invoke-Checked blood build --release -o "$work/source/current.exe"
+            $entry = if ($Suite -eq 'WorkspaceStartup') { 'arke.startup_bench.main' } else { 'arke.gui.main' }
+            Invoke-Checked blood build $entry --release -o "$work/source/current.exe"
             if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
                 throw 'Workspace builds must use the same locked packages'
             }
@@ -68,9 +69,14 @@ try {
             Push-Location "$work/source"
             try {
                 Invoke-Checked blood --frozen check
-                Invoke-Checked blood build --release -o before.exe
+                Invoke-Checked blood build $entry --release -o before.exe
             } finally { Pop-Location }
-            & "$PSScriptRoot/bench_workspace.ps1" -Work $work -IsolatedDesktop $IsolatedDesktop -Log $Log
+            if ($Suite -eq 'WorkspaceStartup') {
+                $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
+                Invoke-Checked python bench_startup.py --workspace "$work/source"
+            } else {
+                & "$PSScriptRoot/bench_workspace.ps1" -Work $work -IsolatedDesktop $IsolatedDesktop -Log $Log
+            }
         } finally {
             $dir = Get-Item -LiteralPath $work
             if ($dir.FullName -ne $work -or $dir.LinkType -or

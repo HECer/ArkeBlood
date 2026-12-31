@@ -19,8 +19,11 @@ measures fresh scans and repeated queries against Rust. Two Unicode
 path queries still give different result counts. Search ranking,
 persistent indexing and UI search latency remain open.
 
-Continue the [approved workspace rollout](../docs/designs/blood-workspace.md)
-with accessibility checks and direct input latency measurements.
+The [workspace tests](../docs/designs/blood-workspace.md) now traverse
+both panes with Tab and activate toolbar Back with Enter in release and
+delayed builds. [Direct tab input](BENCHMARKS.md#direct-tab-input-with-20-tabs)
+measures access to distinct listings. Screen reader checks, exact frame
+latency and equivalent historical Rust tab timings remain open.
 
 Split views support checked copy and same-volume move between fixed local
 NTFS folders. The worker reopens both parents and the selected object

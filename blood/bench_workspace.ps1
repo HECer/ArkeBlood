@@ -3,6 +3,25 @@ param([string]$IsolatedDesktop, [string]$Log, [string]$Work)
 $ErrorActionPreference = 'Stop'
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Expected private desktop' }
 Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WorkspaceMouse {
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int x, y; }
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr w, uint msg, IntPtr buttons, IntPtr point);
+    public static void Click(IntPtr w, int x, int y) {
+        var p = new Point { x=x, y=y };
+        if (!ScreenToClient(w, ref p)) throw new Exception("Test window disappeared");
+        var pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        SendMessage(w,0x201,(IntPtr)1,pos);
+        SendMessage(w,0x202,IntPtr.Zero,pos);
+    }
+}
+'@
 $env:BLOOD_UI_FORCE_WARP = '1'
 $element = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]::Descendants
@@ -21,7 +40,15 @@ function Wait-WorkspaceControl([string]$name) {
 
 function Invoke-WorkspaceControl([string]$name) {
     $node = Wait-WorkspaceControl $name
-    $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $target = Get-WorkspacePoint $node
+    [WorkspaceMouse]::Click($window, $target.X, $target.Y)
+}
+
+function Get-WorkspacePoint($node) {
+    if ($window -ne [ArkeTestDesktop]::BrowserWindow($app.Id)) { throw 'Test window changed' }
+    $rect = $node.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -lt 2 -or $rect.Height -lt 2) { throw 'Empty click target' }
+    return [pscustomobject]@{ X=$rect.Left + $rect.Width / 2; Y=$rect.Top + $rect.Height / 2 }
 }
 
 function Measure-Workspace([string]$variant, [int]$round) {
@@ -47,26 +74,29 @@ function Measure-Workspace([string]$variant, [int]$round) {
             $null = Wait-WorkspaceControl "● $i books"
         }
         $null = Wait-WorkspaceControl 'Select 000.txt'
+        Invoke-WorkspaceControl 'target  /'
+        $null = Wait-WorkspaceControl '● 20 target'
+        $null = Wait-WorkspaceControl 'Select result000.txt'
         if ($split) {
             Invoke-WorkspaceControl Split
-            $null = Wait-WorkspaceControl 'Right 000.txt'
+            $null = Wait-WorkspaceControl 'Right result000.txt'
         }
         Invoke-WorkspaceControl '19 books'
         $null = Wait-WorkspaceControl '● 19 books'
         $null = Wait-WorkspaceControl 'Select 000.txt'
-        # Start from a settled, unsplit tab in every variant. Resolve the
-        # invocation pattern before timing, then wait for the activated view.
+        # Resolve the click target before timing. Send messages only to the
+        # fixture window and include the wait for the new accessibility tree.
         Start-Sleep -Milliseconds 500
-        $node = Wait-WorkspaceControl '20 books'
-        $pattern = $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $node = Wait-WorkspaceControl '20 target'
+        $target = Get-WorkspacePoint $node
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        $pattern.Invoke()
-        $null = Wait-WorkspaceControl '● 20 books'
+        [WorkspaceMouse]::Click($window, $target.X, $target.Y)
+        $null = Wait-WorkspaceControl '● 20 target'
         if ($split) {
-            $null = Wait-WorkspaceControl 'Left 000.txt'
-            $null = Wait-WorkspaceControl 'Right 000.txt'
+            $null = Wait-WorkspaceControl 'Left result000.txt'
+            $null = Wait-WorkspaceControl 'Right result000.txt'
         } else {
-            $null = Wait-WorkspaceControl 'Select 000.txt'
+            $null = Wait-WorkspaceControl 'Select result000.txt'
         }
         $latency = $timer.Elapsed.TotalMilliseconds
         $app.Refresh()
@@ -88,7 +118,10 @@ $previous = Join-Path $Work 'source/before.exe'
 $current = Join-Path $Work 'source/current.exe'
 $folder = Join-Path $Work 'books'
 [void][IO.Directory]::CreateDirectory($folder)
-foreach ($n in 0..127) { [IO.File]::WriteAllText((Join-Path $folder ('{0:000}.txt' -f $n)), '') }
+$destination = Join-Path $folder 'target'
+[void][IO.Directory]::CreateDirectory($destination)
+foreach ($n in 0..126) { [IO.File]::WriteAllText((Join-Path $folder ('{0:000}.txt' -f $n)), '') }
+foreach ($n in 0..127) { [IO.File]::WriteAllText((Join-Path $destination ('result{0:000}.txt' -f $n)), '') }
 $variants = @('before','single','split')
 $rows = foreach ($round in 0..6) {
     foreach ($index in 0..2) {

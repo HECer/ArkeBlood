@@ -225,7 +225,26 @@ def main(smoke, response):
                         print(count, exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values], flush=True)
 
 
+def workspace(source):
+    private_desktop()
+    programs = [source / "before.exe", source / "current.exe"]
+    samples = {exe: [] for exe in programs}
+    with fixture(128) as folder:
+        for trial in range(13):
+            for exe in programs[:: -1 if trial % 2 else 1]:
+                sample = measure(exe, folder, 128, None, "startup")
+                if trial:
+                    samples[exe].append(sample)
+    for exe, runs in samples.items():
+        for key in runs[0]:
+            values = [sample[key] for sample in runs]
+            print(exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values])
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--workspace":
+        workspace(Path(sys.argv[2]))
+        sys.exit(0)
     if sys.argv[1:] not in ([], ["--smoke"], ["--response"]):
         raise SystemExit("Expected --smoke, --response or no arguments")
     main("--smoke" in sys.argv, "--response" in sys.argv)
