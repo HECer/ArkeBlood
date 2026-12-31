@@ -1,6 +1,6 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
 param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$IndexOnly, [switch]$PackOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log,
-      [ValidateSet('de-AT','zh-Hant-CN')][string]$Locale)
+      [ValidateSet('de-AT','zh-Hant-CN')][string]$Locale, [switch]$Portable)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
 if (!$IsolatedDesktop) {
@@ -10,6 +10,7 @@ if (!$IsolatedDesktop) {
         if ($WorkspaceOnly) { $arguments += ' -WorkspaceOnly' }
         if ($IndexOnly) { $arguments += ' -IndexOnly' }
         if ($PackOnly) { $arguments += ' -PackOnly' }
+        if ($Portable) { $arguments += ' -Portable' }
         if ($ShutdownOnly) { $arguments += ' -ShutdownOnly' }
         if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
@@ -50,7 +51,21 @@ try {
         [System.IO.File]::WriteAllText((Join-Path $child "item$number.txt"), '')
     }
     $launchArgs = if ($ShutdownOnly) { '--held-write' } else { '"' + $root + '"' }
-    $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, (Join-Path $PSScriptRoot $binary), $launchArgs, $Log)
+    $exe = Join-Path $PSScriptRoot $binary
+    $oldPath = $env:PATH
+    $oldCwd = [Environment]::CurrentDirectory
+    try {
+        if ($Portable) {
+            $exe = Join-Path $env:ARKE_PORTABLE_TEST_DIR 'ArkeBlood.exe'
+            if ($Locale -ne 'de-AT' -or !(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Invalid portable smoke test' }
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            [Environment]::CurrentDirectory = [IO.Directory]::CreateDirectory("$profileRoot/cwd").FullName
+        }
+        $p = [ArkeTestDesktop]::Launch($IsolatedDesktop, $exe, $launchArgs, $Log)
+    } finally {
+        [Environment]::CurrentDirectory = $oldCwd
+        $env:PATH = $oldPath
+    }
     Add-Type -AssemblyName UIAutomationClient
     $element=[System.Windows.Automation.AutomationElement]
     # A UIA handle obtained before the provider starts may have no descendants.
@@ -192,6 +207,13 @@ public static class ArkeInput {
         Wait-Control $child
         Invoke-Control $labels[1]
         Wait-Control $labels[4]
+        if ($Portable) {
+            Invoke-Control 'Einstellungen'
+            Wait-Control 'Copyright (C) 2026 Koimsurai'
+            Wait-Control 'Modified version of Arke · 2026-12-31'
+            Invoke-Control 'Abbrechen'
+            Wait-Control $labels[4]
+        }
         Close-TestWindow
         return
     }

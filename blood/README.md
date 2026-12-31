@@ -392,6 +392,21 @@ verifies every output. It reports median wall time in milliseconds, including
 process launch, pipes, parsing, matching and output. Sorting is disabled for
 timings. No filesystem, UI or indexer performance is measured.
 
+## Windows development ZIP
+
+Run `./blood/test_background.ps1 -Suite Portable` from the repository root
+with the verified Windows x64 Blood 0.0.26 SDK on PATH. It builds committed
+HEAD with fresh caches and Rust tools removed from PATH. The script tests
+the extracted CLI and desktop on a private Windows desktop before saving
+the unsigned archive and SHA-256 file in a versioned folder under `dist/`.
+Use `Get-FileHash` to compare the ZIP with its checksum. Repeated packaging
+of identical inputs produces the same ZIP. Independent compiles can differ.
+Inspect any reported conflict in dist and preserve existing files.
+
+Clean CI runs the full suite and checks the same package without publishing
+it. The development ZIP is for internal testing. Read PORTABLE.txt for
+profile behavior and limitations.
+
 ## Windows x64 sample results
 
 ### Recursive search in Blood

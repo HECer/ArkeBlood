@@ -1,0 +1,16 @@
+ArkeBlood for Windows x64
+Unsigned development build for internal testing. Modified version of Arke, 2026-12-31.
+Copyright (C) 2026 Koimsurai
+
+Extract the complete ZIP into a new folder. Start ArkeBlood.exe to browse
+or run arke-list.exe --list "C:\path to folder" from a terminal.
+Use disposable data for testing. File operations affect real files.
+
+No installation is required. Settings and explicitly enrolled search indexes
+persist under LocalAppData\ArkeBlood on this computer when you remove the
+extracted folder. Remove enrolled locations in the app before deleting it.
+This build does not migrate your original Arke profile.
+
+See build.json for the source revision and SHA256SUMS for file checksums.
+Checksums detect damage. They do not authenticate the publisher.
+See LICENSE, NOTICE, TRADEMARK.md and the bundled third-party and Blood notices.

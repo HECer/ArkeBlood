@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -315,12 +315,15 @@ fn main() {
         }
         return
     }
-    if ($Suite -eq 'Clean') {
+    if ($Suite -in 'Clean','Portable') {
         # Test committed sources with isolated package and compiler caches.
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeClean-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
-            Invoke-Checked git archive --format=zip -o $zip HEAD -- .
+            $revision = git rev-parse --verify HEAD
+            if ($LASTEXITCODE -or $revision -notmatch '^[0-9a-f]{40}$') { throw 'Invalid revision' }
+            $dist = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist'
+            Invoke-Checked git -C .. archive --format=zip -o $zip $revision -- blood LICENSE NOTICE TRADEMARK.md THIRD_PARTY_LICENSES.md THIRD_PARTY_NOTICES.md
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
             if (Get-ChildItem -LiteralPath "$work/source" -Recurse -Filter '*.rs') { throw 'Rust source in Blood package' }
             $env:PATH = ($env:PATH -split ';' | Where-Object {
@@ -332,15 +335,32 @@ fn main() {
             $env:BLOOD_PKG_CACHE = "$work/packages"
             $env:BLOOD_NO_VERDICT_CACHE = '1'
             $env:GIT_TERMINAL_PROMPT = '0'
-            Push-Location "$work/source"
+            Push-Location "$work/source/blood"
             try {
+                $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
+                Invoke-Checked python -B portable.py preflight
                 $lock = (Get-FileHash package.lock).Hash
                 Invoke-Checked blood --version
                 Invoke-Checked clang --version
                 Invoke-Checked blood pkg fetch
                 $env:BLOOD_OFFLINE = '1'
-                & ./test_background.ps1 -Suite All *>> $Log
+                if ($Suite -eq 'Clean') {
+                    & ./test_background.ps1 -Suite All *>> $Log
+                } else {
+                    Invoke-Checked blood --frozen check
+                    Invoke-Checked blood build arke.main --release -o arke.exe
+                    Invoke-Checked blood build --release -o explorer.exe
+                }
                 if ((Get-FileHash package.lock).Hash -ne $lock) { throw 'Package lock changed' }
+                Invoke-Checked python -B test_portable.py
+                Invoke-Checked python -B portable.py build $revision $work
+                $env:ARKE_PORTABLE_TEST_DIR = "$work/Arke 資料"
+                & ./test_desktop.ps1 -Portable -Locale de-AT *>> $Log
+                if ($Suite -eq 'Portable') {
+                    Invoke-Checked python -B portable.py publish $revision $work $dist
+                } else {
+                    Invoke-Checked python -B portable.py verify $revision $work
+                }
             } finally { Pop-Location }
         } finally {
             $dir = Get-Item -LiteralPath $work

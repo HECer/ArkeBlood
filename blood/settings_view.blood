@@ -53,6 +53,8 @@ fn draw_settings(s: Browser, mut v: ui.View<Action>) {
     let lang = if prefs.language == s.defaults.language { s.language }
         else { effective_language(.None, stored_language(prefs.language), state.system) }
     v.text("title", msg_cmd_open_settings(lang), ui.StyleId.none())
+    v.text("original", "Copyright (C) 2026 Koimsurai", ui.StyleId.none())
+    v.text("modified", "Modified version of Arke · 2026-12-31", ui.StyleId.none())
     if state.saving { v.text("saving", "Saving settings…", ui.StyleId.none()); return }
     v.key(.Escape, ui.Mods {}, .Settings { cmd: .Cancel })
     let editable = state.loaded && !state.blocked && !state.stale && !state.reload

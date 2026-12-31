@@ -3,9 +3,9 @@ name: Blood desktop
 on:
   push:
     branches: [main]
-    paths: ['blood/**', '.github/workflows/blood.yml']
+    paths: ['blood/**', '.github/workflows/blood.yml', 'LICENSE', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_LICENSES.md', 'THIRD_PARTY_NOTICES.md']
   pull_request:
-    paths: ['blood/**', '.github/workflows/blood.yml']
+    paths: ['blood/**', '.github/workflows/blood.yml', 'LICENSE', 'NOTICE', 'TRADEMARK.md', 'THIRD_PARTY_LICENSES.md', 'THIRD_PARTY_NOTICES.md']
   workflow_dispatch:
 
 permissions:
