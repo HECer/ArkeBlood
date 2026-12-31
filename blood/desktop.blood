@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    ListPage { pane: u64, revision: u64, forward: bool },
     ShowHistory { forward: bool }, HideHistory,
     Jump { pane: u64, tab: u64, visit: u64, forward: bool },
     FolderTab { id: u64, revision: u64, index: u64, background: bool },
@@ -161,7 +162,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
         } else { Preview {} }
         return ReadResult { request: move request, entries: .None, preview: move preview }
     }
-    if request.action == .Next || request.action == .Previous {
+    if request.action is .ListPage { .. } {
         let details = read_details(request.path, request.names, current, request.generation)
         return ReadResult { request: move request, entries: .None, details: move details }
     }
@@ -232,7 +233,9 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.preview = move result.preview
         return
     }
-    if result.request.action == .Previous || result.request.action == .Next {
+    if result.request.action is .ListPage { pane, revision, .. } {
+        if pane != s.pane.id || revision != s.pane.revision { return }
+        advance_view(mut s)
         s.pane.first = result.request.first
         s.pane.details = move result.details
         s.pane.status = ""
@@ -426,14 +429,14 @@ fn handle(mut s: Browser, action: Action) {
         return
     }
     if action is .SideRow { id, index, revision, select } {
-        if !s.split || s.other.id != id || s.other.revision != revision { return }
+        if !s.split || s.other.id != id || !current_row(s.other, revision, index) { return }
         focus_side(mut s, id)
         if select { handle(mut s, .Toggle { index: index, revision: revision }) }
         else { handle(mut s, .OpenRow { index: index, revision: revision }) }
         return
     }
     if action is .OtherFolder { index, revision } {
-        if s.pane.revision == revision && index < s.pane.entries.len() && s.pane.entries[index].kind == .Dir {
+        if current_row(s.pane, revision, index) && s.pane.entries[index].kind == .Dir {
             let path = child_path(s.pane.path, s.pane.entries[index].name)
             open_other(mut s, path)
         }
@@ -447,7 +450,7 @@ fn handle(mut s: Browser, action: Action) {
         }
     }
     if action is .OpenRow { index, revision } {
-        if revision == s.pane.revision && (!s.pane.loading || s.pane.refreshing) {
+        if current_row(s.pane, revision, index) {
             handle(mut s, .Choose { index: index })
         }
         return
@@ -477,7 +480,7 @@ fn handle(mut s: Browser, action: Action) {
         return
     }
     if action is .BrowseZip { index, revision } {
-        if revision != s.pane.revision || index >= s.pane.entries.len() || s.transfer.busy || (s.pane.loading && !s.pane.refreshing) { return }
+        if s.transfer.busy || !current_row(s.pane, revision, index) { return }
         if s.pane.entries[index].kind == .File && s.pane.entries[index].key.ends_with(".zip") {
             s.bundle.path = child_path(s.pane.path, s.pane.entries[index].name)
             queue_zip(mut s, .Open, [], 0, false)
@@ -485,7 +488,7 @@ fn handle(mut s: Browser, action: Action) {
         return
     }
     if action is .Peek { index, revision } {
-        if revision != s.pane.revision || index >= s.pane.entries.len() || s.transfer.busy || (s.pane.loading && !s.pane.refreshing) { return }
+        if s.transfer.busy || !current_row(s.pane, revision, index) { return }
         if s.pane.entries[index].kind == .File {
             let path = child_path(s.pane.path, s.pane.entries[index].name)
             queue_preview(mut s, path, 0, false)
@@ -494,7 +497,7 @@ fn handle(mut s: Browser, action: Action) {
     }
     if s.pane.query.recursive {
         match action {
-            .Poll | .Changed | .Cancel | .Up | .Back | .Forward | .Refresh | .Hidden | .Next | .Previous |
+            .Poll | .Changed | .Cancel | .Up | .Back | .Forward | .Refresh | .Hidden | .ListPage { .. } |
             .Choose { .. } | .QueryInput { .. } | .Filter | .SearchTree | .EndSearch => {}
             _ => return
         }
@@ -565,8 +568,14 @@ fn handle(mut s: Browser, action: Action) {
                 navigate(mut s, last, action)
             }
         }
-        .Previous => if s.pane.first >= PAGE_SIZE { change_page(mut s, s.pane.first - PAGE_SIZE, action) }
-        .Next => if s.pane.first + PAGE_SIZE < s.pane.entries.len() { change_page(mut s, s.pane.first + PAGE_SIZE, action) }
+        .ListPage { pane, revision, forward } => {
+            if pane != s.pane.id || !current_row(s.pane, revision, s.pane.first) { return }
+            if forward && s.pane.first + PAGE_SIZE < s.pane.entries.len() {
+                change_page(mut s, s.pane.first + PAGE_SIZE, action)
+            } else if !forward && s.pane.first >= PAGE_SIZE {
+                change_page(mut s, s.pane.first - PAGE_SIZE, action)
+            }
+        }
         .Refresh | .Hidden | .Changed | .Filter | .SearchTree | .EndSearch => {
             let current = s.pane.path.clone()
             navigate(mut s, current, action)
@@ -717,8 +726,12 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             }
         }
         v.row("footer", ui.Box { gap: 10.0 }) { mut v =>
-            if s.pane.first > 0 { v.button("prev", "Previous", .Previous) }
-            if s.pane.first + PAGE_SIZE < s.pane.entries.len() { v.button("next", "Next", .Next) }
+            if s.pane.first > 0 {
+                v.button("prev", "Previous", .ListPage { pane: s.pane.id, revision: s.pane.revision, forward: false })
+            }
+            if s.pane.first + PAGE_SIZE < s.pane.entries.len() {
+                v.button("next", "Next", .ListPage { pane: s.pane.id, revision: s.pane.revision, forward: true })
+            }
             v.text("count", summary, ui.StyleId.none())
             v.text("status", s.pane.status, ui.StyleId.none())
         }

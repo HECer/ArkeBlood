@@ -416,8 +416,20 @@ public static class ArkeInput {
     Invoke-Control '資料  /'
     Wait-Control $child
     Wait-Control '1–100 of 101 items'
+    Invoke-Control 'Select item1.txt'
+    Wait-Control 'Deselect item1.txt'
     Invoke-Control Next
     Wait-Control 'item101.txt'
+    Invoke-Control 'Select item101.txt'
+    Wait-Control 'Copy (2)'
+    Invoke-Control Previous
+    Wait-Control 'Deselect item1.txt'
+    Invoke-Control 'Deselect item1.txt'
+    Wait-Control 'Copy (1)'
+    Invoke-Control Next
+    Wait-Control 'Deselect item101.txt'
+    Invoke-Control Clear
+    Wait-Control 'Select item101.txt'
     # Changes must refresh the visible page without resetting it.
     $last = Join-Path $child 'item101.txt'
     [System.IO.File]::WriteAllText($last, '1234567')

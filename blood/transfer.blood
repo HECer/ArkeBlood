@@ -35,7 +35,7 @@ fn reconcile_selection(mut t: Transfer, entries: Vec<Item>, changed_folder: bool
 fn transfer_action(mut s: Browser, action: Action) {
     match action {
         .Toggle { index, revision } => {
-            if revision != s.pane.revision || index >= s.pane.entries.len() { return }
+            if !current_row(s.pane, revision, index) { return }
             let name = s.pane.entries[index].name
             if !s.transfer.selected.remove(name) {
                 let _ = s.transfer.selected.insert(name.clone())

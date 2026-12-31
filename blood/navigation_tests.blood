@@ -66,6 +66,89 @@ test "cancelled Up and a replacement file never gain selection" {
     }
 }
 
+test "page changes retire old rows even after returning to the same page" {
+    provide { std.sys.MemFs } {
+        for i in 0..101 { std.sys.Fs.make_dir_all("/library/d$i")? }
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        let first = s.pane.revision
+        handle(mut s, .Toggle { index: 1, revision: first })
+        let next = Action.ListPage { pane: s.pane.id, revision: first, forward: true }
+        handle(mut s, next)
+        handle(mut s, .Toggle { index: 0, revision: first })
+        assert s.transfer.selected.len() == 1
+        let page = read_pending(mut s)
+        finish_read(mut s, move page)
+        assert s.pane.first == 100
+        handle(mut s, .Toggle { index: 0, revision: first })
+        assert s.transfer.selected.len() == 1
+        handle(mut s, .OpenRow { index: 0, revision: first })
+        assert !s.pane.loading
+        handle(mut s, .ListPage { pane: s.pane.id, revision: s.pane.revision, forward: false })
+        let back = read_pending(mut s)
+        finish_read(mut s, move back)
+        assert s.pane.first == 0 && s.pane.revision != first
+        handle(mut s, next)
+        handle(mut s, .Next)
+        assert !s.pane.loading
+        handle(mut s, .OpenRow { index: 0, revision: first })
+        assert !s.pane.loading
+        handle(mut s, .OpenRow { index: 0, revision: s.pane.revision })
+        assert s.pane.loading
+    }
+}
+
+test "an off-page split row cannot take focus or change selection" {
+    provide { std.sys.MemFs } {
+        for i in 0..101 { std.sys.Fs.make_dir_all("/library/d$i")? }
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        open_side(mut s, "/library")
+        exchange_panes(mut s)
+        let right = read_pending(mut s)
+        finish_read(mut s, move right)
+        exchange_panes(mut s)
+        handle(mut s, .SideRow { id: s.other.id, revision: s.other.revision, index: 100, select: true })
+        assert !s.pane.right && s.transfer.selected.len() == 0
+    }
+}
+
+test "page input cannot cross panes or open off-page files and folders" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/docs")?
+        std.sys.write_text("/library/a.zip", "data")?
+        for i in 0..100 { std.sys.write_text("/library/b$i", "")? }
+        let s = browser("/library")
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        assert s.pane.entries[1].name == "a.zip"
+        let next = Action.ListPage { pane: s.pane.id, revision: s.pane.revision, forward: true }
+        handle(mut s, next)
+        let stale = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move stale)
+        assert s.pane.first == 0
+        handle(mut s, next)
+        let page = read_pending(mut s)
+        finish_read(mut s, move page)
+        let rev = s.pane.revision
+        handle(mut s, .FolderTab { id: s.pane.id, revision: rev, index: 0, background: true })
+        assert s.tabs.items.len() == 1
+        handle(mut s, .OtherFolder { index: 0, revision: rev })
+        assert !s.split
+        handle(mut s, .Peek { index: 1, revision: rev })
+        assert s.preview.path.is_empty()
+        handle(mut s, .BrowseZip { index: 1, revision: rev })
+        assert s.bundle.path.is_empty()
+        handle(mut s, .ListPage { pane: s.pane.id + 1, revision: rev, forward: false })
+        assert !s.pane.loading
+        handle(mut s, .Toggle { index: 100, revision: rev })
+        assert s.transfer.selected.len() == 1
+    }
+}
+
 test "failed navigation keeps the current directory and history" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?

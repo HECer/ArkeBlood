@@ -18,7 +18,7 @@ fn folder_stamp(path: str) -> Vec<u64> needs { RenameWin } {
 }
 
 fn read_view(move request: ReadRequest, current: std.sync.Atomic<u64>) -> ReadResult needs { std.sys.Fs, RenameWin } {
-    if request.action is .LoadPreview { .. } || request.action == .Previous || request.action == .Next ||
+    if request.action is .LoadPreview { .. } || request.action is .ListPage { .. } ||
         current.load(.Acquire) != request.generation { return read_folder(move request, current) }
     let stamp = folder_stamp(request.path)
     let reply = read_folder(move request, current)

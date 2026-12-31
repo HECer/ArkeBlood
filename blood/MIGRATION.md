@@ -25,6 +25,13 @@ delayed builds. [Direct tab input](BENCHMARKS.md#direct-tab-input-with-20-tabs)
 measures access to distinct listings. Screen reader checks, exact frame
 latency and equivalent historical Rust tab timings remain open.
 
+Folder paging now checks the originating pane and view revision and
+retires row actions on every page commit. Native tests reject delayed
+actions after a round trip, off-page split clicks, stale preview and ZIP
+requests and cancelled replies. Release and delayed desktop runs select
+items 1 and 101 together, then verify both pages after deselection.
+This covers the existing toggle controls. Keyboard ranges remain open.
+
 The Tabs menu lists up to 15 destinations per direction. A jump reads
 the requested folder before moving visits between stacks. Native tests
 cover the historical twelve-step cross-tab sequence, pinned navigation,
