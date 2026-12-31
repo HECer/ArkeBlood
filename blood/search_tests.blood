@@ -77,6 +77,41 @@ test "folder terms match the full parent in both scans and a reused index" {
     }
 }
 
+test "recursive path hits include descendants without dropping independent filters" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/Docs/Report-old/nested")?
+        std.sys.Fs.make_dir_all("/library/Docs/other")?
+        std.sys.write_text("/library/Docs/Report-old/nested/inside.bin", "abc")?
+        std.sys.write_text("/library/Docs/Report-old/nested/short.bin", "")?
+        std.sys.write_text("/library/Docs/Report-old/nested/inside.txt", "abc")?
+        std.sys.write_text("/library/Docs/other/inside.bin", "abc")?
+        std.sys.write_text("/library/Docs/report.bin", "abc")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .QueryInput { text: "file: docs\\report size:>=3 ext:bin" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.pane.entries.len() == 2
+        s.pane.watch_ready = true
+        handle(mut s, .QueryInput { text: "i*.bin DOCS/report" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.pane.notice == "Indexed results" && s.pane.entries.len() == 1
+        let nested = child_path(child_path("Docs", "Report-old"), "nested")
+        assert s.pane.entries[0].name == child_path(nested, "inside.bin")
+        std.sys.write_text("/library/Docs/Report-old/nested/item.bin", "abc")?
+        s.pane.branches = [branch_key(child_path(nested, "item.bin"))]
+        handle(mut s, .Changed)
+        settle_search(mut s)
+        assert s.pane.notice == "Index updated" && s.pane.entries.len() == 2
+        handle(mut s, .QueryInput { text: "docs/report !inside ext:bin" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.pane.entries.len() == 3
+        for item in s.pane.entries { assert item.key != "inside.bin" }
+    }
+}
+
 test "a full watcher queue coalesces updates without waiting for the UI" {
     let changes = std.sync.Channel.new<WatchBatch>(1)
     defer std.sync.Channel.release(move changes)

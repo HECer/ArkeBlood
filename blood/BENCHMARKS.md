@@ -674,6 +674,44 @@ paths scan Blood median=133.91 124.78,134.64,133.78,134.04,128.95,145.66
 
 </details>
 
+### Recursive parent matches
+
+The private desktop release rerun checks 17 shared filter queries before
+timing. It compares all paths and multiplicities for Rust and Blood in
+scan and index modes, plus Blood after a branch update. One case used
+to expect different results for the two engines. Both now include a
+descendant whose parent contains the entire query. The controls include
+case changes, filename patterns, extensions and byte limits.
+
+The original timed workloads still use the same fixtures, six permutations
+and historical builds described above. For 20 path queries, medians were
+56.41 ms for Rust and 43.17 ms for Blood with reuse, and 210.51 ms and
+136.22 ms with fresh walks. The separate descendant checks are untimed.
+The Before column refers to `d2d712fa` and cannot isolate this change.
+
+<details>
+<summary>Complete process times in milliseconds after the path fix</summary>
+
+```text
+single index Rust median=37.68 37.73,37.63,37.24,39.85,31.39,39.04
+single index Before median=34.94 34.85,46.16,34.27,36.72,35.03,33.32
+single index Blood median=37.13 36.67,42.83,36.60,33.53,37.59,40.44
+names index Rust median=51.31 48.45,51.45,50.35,53.18,55.47,51.18
+names index Before median=41.24 41.49,41.95,37.35,40.99,52.78,34.48
+names index Blood median=41.20 41.21,42.31,41.18,38.01,50.46,37.83
+paths index Rust median=56.41 49.83,57.05,55.77,55.26,59.04,57.18
+paths index Before median=60.73 59.89,64.19,64.49,59.86,61.56,59.74
+paths index Blood median=43.17 41.68,38.41,43.16,43.19,45.17,56.88
+names scan Rust median=219.33 220.49,224.86,218.17,233.13,211.44,214.87
+names scan Before median=122.18 122.06,121.15,135.95,122.31,113.20,133.54
+names scan Blood median=128.12 130.87,120.11,140.89,120.35,125.36,130.90
+paths scan Rust median=210.51 229.65,218.98,198.32,215.15,205.87,204.95
+paths scan Before median=139.79 141.01,133.97,139.27,144.36,132.34,140.31
+paths scan Blood median=136.22 143.19,158.16,139.33,133.11,128.01,102.81
+```
+
+</details>
+
 ### Original recursive search samples
 
 ```text

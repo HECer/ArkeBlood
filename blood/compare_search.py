@@ -104,15 +104,17 @@ def filter_order(rust, blood):
             r"folder: docs\report size:tiny": [],
             r"size:0 folder: docs\report": [str(folder)],
             r"type:folder size:empty docs\report": [],
+            r"file: docs\report size:>=3": [str(text), str(folder / "inside.bin")],
+            r"i*.bin docs\report": [str(folder / "inside.bin")],
+            r"DOCS\REPORT ext:bin": [str(folder / "inside.bin")],
+            r"file: docs\report size:>10": [],
+            r"docs\report-old ext:pdf": [],
         }
-        # Recursive Rust searches the entire relative path, so the parent
-        # alone can satisfy the name part. Blood requires a matching leaf.
-        path_query = r"file: docs\report size:>=3"
         for mode in ("scan", "index"):
-            measure(rust, root, mode, cases | {path_query: [str(text), str(folder / "inside.bin")]})
+            measure(rust, root, mode, cases)
         for mode in ("scan", "index", "update"):
-            measure(blood, root, mode, cases | {path_query: [str(text)]})
-        print("Filter order passed:", len(cases), "shared queries and one path difference per mode", flush=True)
+            measure(blood, root, mode, cases)
+        print("Filter order passed:", len(cases), "shared queries per mode", flush=True)
 
 
 def main():

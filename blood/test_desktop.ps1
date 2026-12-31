@@ -392,9 +392,17 @@ public static class ArkeInput {
     Invoke-Control 'Search subfolders'
     Wait-Control 'Indexed results'
     Wait-Control '0 items'
+    # The complete path term matches the parent of the extracted file.
+    # Only the Unicode file in docs is nonempty.
+    Set-NameField 'file: extracted\docs ext:txt size:>0' 'Search names'
+    Invoke-Control 'Search subfolders'
+    Wait-Control 'Indexed results'
+    Wait-Control 'book.zip.extracted\docs\資料.txt'
+    Wait-Control '1 item'
     Set-NameField '資料\copy' 'Search names'
     Invoke-Control 'Search subfolders'
     Wait-Control 'Indexed results'
+    Wait-Control '資料\item101 copy.txt'
     Wait-Control '1 item'
     [System.IO.File]::Delete($added)
     Wait-Control '0 items'

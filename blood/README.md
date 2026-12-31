@@ -140,6 +140,9 @@ Use `docs\report ext:pdf` to find PDF names containing "report" anywhere
 under a folder whose full path contains "docs". The last slash or backslash
 separates the folder and name terms. A trailing slash filters by folder
 alone. Both fresh scans and cached searches use the full containing path.
+**Search subfolders** also checks for the entire plain path term within
+the relative parent. For example, `docs\report ext:pdf` can find
+`docs\report-old\summary.pdf` as well as `docs\report.pdf`.
 Standalone filename patterns and kind filters can appear on either side
 of a path. For example, `r*.txt docs/report` and `docs/report r*.txt`
 give the same results. The last `file:` or `folder:` wins.

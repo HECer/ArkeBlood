@@ -19,17 +19,17 @@ measures fresh scans and repeated queries against Rust. Blood returns
 the expected paths for 34 non-ASCII queries missed by the historical
 recursive matcher. [Regression checks](BENCHMARKS.md#unicode-path-and-filter-regression-checks)
 cover path membership and Unicode filter separators. The release
-comparison also checks 12 combinations of path, wildcard, file kind,
+comparison also checks 17 combinations of path, wildcard, file kind,
 extension and size filters against Rust in fresh and reused searches,
-plus branch updates in Blood. All 12 agree, including explicit
+plus branch updates in Blood. All 17 agree, including explicit
 `folder: size:empty` on a directory containing a file.
 
-One separate path case differs. For `file: docs\report size:>=3`,
-both return `docs\report.txt`. Rust recursive search also matches
-`docs\report-old\inside.bin` because its relative path includes
-the whole substring. Blood follows the split folder and filename
-rule of Rust index search. The comparison checks both result sets
-separately and excludes this case from timing. Search ranking,
+For `file: docs\report size:>=3`, both recursive engines now find
+`docs\report.txt` and `docs\report-old\inside.bin`. Blood checks
+ordinary path terms against the relative parent once per sibling
+group and still supports separate folder and filename matches.
+The latter can match noncontiguous components, so these checks
+do not establish full equivalence for all path syntax. Search ranking,
 persistent indexing and UI search latency remain open.
 
 The [workspace tests](../docs/designs/blood-workspace.md) now traverse
