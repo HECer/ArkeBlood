@@ -66,6 +66,13 @@ The release UI driver exercised Enter in the path editor, a middle click
 on a folder, tab activation and Tab from the left pane to the right.
 The native input test checks Ctrl+double-click dispatch and stale rows.
 
+Both release and delayed drivers opened Search, sent text without clicking
+the field and used Backspace to edit it. After closing Search, Backspace
+went up one folder and Back and Forward retraced that visit. The delayed
+driver also used F5 to retry a cancelled initial read. These tests send
+window messages on the private desktop. They do not simulate physical
+Ctrl+F, Alt+Up or Ctrl+R chords.
+
 Outstanding verification includes physical modifier chords and IME,
 native watcher handle counts, interruption of real long-running
 writes, disk exhaustion, metadata preservation and power loss.

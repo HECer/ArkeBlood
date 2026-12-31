@@ -5,6 +5,11 @@ home folder or pass an absolute directory path. Choose a directory to enter it.
 Back, Up, Refresh and Show hidden operate on the current view. Selecting a file
 displays its path. File launching and editing are still pending.
 
+Use **Ctrl+L** or **Alt+D** to edit the path, **Ctrl+F** to focus Search,
+**F5** or **Ctrl+R** to refresh and **Alt+Up** to visit the parent.
+**Backspace** also goes up when the path and search fields are closed.
+**Alt+Left** and **Alt+Right** follow Back and Forward history.
+
 The browser displays up to 100 entries per page. Two workers read and sort
 folders outside the UI thread. Workers look up file size and UTC modification
 time only for the current page. An entry that disappears during the lookup

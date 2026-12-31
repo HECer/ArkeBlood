@@ -79,6 +79,49 @@ try {
             ForEach-Object { $_.Current.Name } | Select-Object -Last 8
         throw "Missing UI element $name. Last controls $labels"
     }
+    # Blood 0.0.26 exposes text fields through a read-only UIA value.
+    # Route input to our window only, independently of desktop focus.
+    if (-not ('ArkeInput' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ArkeInput {
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+    public static void Middle(IntPtr w, int x, int y) {
+        var p = new Point{x=x,y=y};
+        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
+        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        SendMessage(w,0x207,(IntPtr)16,pos);
+        SendMessage(w,0x208,IntPtr.Zero,pos);
+    }
+    public static void Character(IntPtr w, char c) {
+        SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
+    }
+    public static void Key(IntPtr w, int vk) {
+        SendMessage(w,0x100,(IntPtr)vk,(IntPtr)1);
+        SendMessage(w,0x101,(IntPtr)vk,(IntPtr)1);
+    }
+    public static void Type(IntPtr w, int x, int y, int count, string text) {
+        var p = new Point{x=x,y=y};
+        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
+        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
+        SendMessage(w,0x200,IntPtr.Zero,pos);
+        SendMessage(w,0x201,(IntPtr)1,pos);
+        SendMessage(w,0x202,IntPtr.Zero,pos);
+        SendMessage(w,0x100,(IntPtr)0x23,(IntPtr)1);
+        SendMessage(w,0x101,(IntPtr)0x23,(IntPtr)1);
+        for(int i=0;i<count;i++) {
+            SendMessage(w,0x100,(IntPtr)8,(IntPtr)1);
+            SendMessage(w,0x101,(IntPtr)8,(IntPtr)1);
+        }
+        foreach(char c in text) SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
+    }
+}
+'@
+    }
     if ($ShutdownOnly) {
         Wait-Control 'Stop copy'
         if (![ArkeTestDesktop]::CloseBrowser($p.Id, $window)) { throw 'Close never posted' }
@@ -100,7 +143,8 @@ try {
             Start-Sleep -Milliseconds 100
         }
         if (Find-Control Cancel) { throw "Cancel did not dismiss the pending read" }
-        Invoke-Control Refresh
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Key($window, 0x74) # F5 retries the cancelled initial read.
         Wait-Control '資料  /'
         if (Find-Control "Cannot read $root") { throw "Stale failure displayed" }
     }
@@ -127,46 +171,6 @@ try {
         Wait-Control $label
         $field = Find-Control $label
         $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        # Blood 0.0.26 exposes text fields through a read-only UIA value.
-        # Route input to our window only, independently of desktop focus.
-        if (-not ('ArkeInput' -as [type])) {
-            Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class ArkeInput {
-    [StructLayout(LayoutKind.Sequential)] public struct Point { public int x, y; }
-    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
-    public static void Middle(IntPtr w, int x, int y) {
-        var p = new Point{x=x,y=y};
-        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
-        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
-        SendMessage(w,0x200,IntPtr.Zero,pos);
-        SendMessage(w,0x207,(IntPtr)16,pos);
-        SendMessage(w,0x208,IntPtr.Zero,pos);
-    }
-    public static void Key(IntPtr w, int vk) {
-        SendMessage(w,0x100,(IntPtr)vk,(IntPtr)1);
-        SendMessage(w,0x101,(IntPtr)vk,(IntPtr)1);
-    }
-    public static void Type(IntPtr w, int x, int y, int count, string text) {
-        var p = new Point{x=x,y=y};
-        if (!ScreenToClient(w, ref p)) throw new Exception("No test window");
-        IntPtr pos = (IntPtr)((p.y << 16) | (p.x & 65535));
-        SendMessage(w,0x200,IntPtr.Zero,pos);
-        SendMessage(w,0x201,(IntPtr)1,pos);
-        SendMessage(w,0x202,IntPtr.Zero,pos);
-        SendMessage(w,0x100,(IntPtr)0x23,(IntPtr)1);
-        SendMessage(w,0x101,(IntPtr)0x23,(IntPtr)1);
-        for(int i=0;i<count;i++) {
-            SendMessage(w,0x100,(IntPtr)8,(IntPtr)1);
-            SendMessage(w,0x101,(IntPtr)8,(IntPtr)1);
-        }
-        foreach(char c in text) SendMessage(w,0x102,(IntPtr)c,(IntPtr)1);
-    }
-}
-'@
-        }
         $bounds = $field.Current.BoundingRectangle
         if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
         [ArkeInput]::Type($window, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
@@ -192,7 +196,26 @@ public static class ArkeInput {
         Wait-Control $root
         Invoke-Control Forward
         Wait-Control $child
+        Invoke-Control Search
+        Wait-Control 'Search names'
+        $query = (Find-Control 'Search names').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Character($window, 'a')
+        [ArkeInput]::Character($window, 'b')
+        [ArkeInput]::Key($window, 8)
+        for ($i = 0; $i -lt 50 -and $query.Current.Value -cne 'a'; $i++) {
+            Start-Sleep -Milliseconds 50
+        }
+        if ($query.Current.Value -cne 'a') { throw 'Search did not focus or Backspace left the editor' }
+        Wait-Control $child
+        Invoke-Control 'Close search'
+        Wait-Control Search
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Key($window, 8)
+        Wait-Control '資料  /'
         Invoke-Control Back
+        Wait-Control $child
+        Invoke-Control Forward
         Wait-Control '資料  /'
         Invoke-Control 'New tab here'
         Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"

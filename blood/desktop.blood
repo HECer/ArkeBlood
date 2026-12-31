@@ -576,6 +576,15 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         v.key(.Char { ch: 100 }, ui.Mods { opt: true }, .EditPath)
         v.key(.Left, ui.Mods { opt: true }, .Back)
         v.key(.Right, ui.Mods { opt: true }, .Forward)
+        v.key(.Up, ui.Mods { opt: true }, .Up)
+        v.key(.F { n: 5 }, ui.Mods {}, .Refresh)
+        v.key(.Char { ch: 114 }, ui.Mods { cmd: true }, .Refresh)
+        if !s.pane.editing_path && !s.pane.search_open {
+            v.key(.Backspace, ui.Mods {}, .Up)
+        }
+        if s.pane.ready && !s.transfer.busy {
+            v.key(.Char { ch: 102 }, ui.Mods { cmd: true }, .Find)
+        }
         v.row("toolbar", ui.Box { gap: 8.0 }) { mut v =>
             if s.pane.loading && !s.pane.refreshing { v.button("cancel", "Cancel", .Cancel) }
             v.button("back", "Back", .Back)
@@ -865,6 +874,9 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                     }
                 }
                 if msg == .LeavePanes { cmds.focus(ui.Id.root().child("root").child("toolbar").child("back")) }
+                if msg == .Find && state.pane.search_open {
+                    cmds.focus(ui.Id.root().child("root").child("query"))
+                }
                 if state.quit { cmds.quit() }
                 if msg == .Chooser && state.chooser {
                     cmds.focus(ui.Id.root().child("root").child("choosePath"))
