@@ -24,12 +24,17 @@ See [MIGRATION.md](MIGRATION.md) for the remaining work.
 
 ## Tabs and split panes
 
-Press **Ctrl+T** or choose **Tabs → Go to folder**. Enter an absolute
+Press **Ctrl+T** or choose **Tabs → Go to folder**. Press **Enter** in
+the empty field to open the current folder in a new tab. Enter an absolute
 local path to switch to a matching pane or open a new tab. Use
 **Shift+Enter** to open the path in a split. If two tabs show the same
 folder, choose a numbered row to return to that particular tab and pane.
 Recent folders are matched by path. Back and Forward follow tab switches
 by default. Use the history control under **Tabs** to change the scope.
+
+**Ctrl+Enter** opens up to eight selected folders in listing order and
+activates the first one. Files in a mixed selection are skipped. The other
+tabs load when selected and do not add visits to Back history.
 
 **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through tabs. **Ctrl+1** through
 **Ctrl+8** select a tab by number and **Ctrl+9** selects the last tab.

@@ -1,5 +1,74 @@
 namespace arke
 
+test "opening more than eight folders respects pinned tabs and reports the skipped count" {
+    provide { std.sys.MemFs } {
+        for i in 0..10 { std.sys.Fs.make_dir_all("/library/d$i")? }
+        let s = browser("/library")
+        let root = read_pending(mut s)
+        finish_read(mut s, move root)
+        tab_command(mut s, .TogglePin)
+        for i in 0..10 { handle(mut s, .Toggle { index: i, revision: s.pane.revision }) }
+        handle(mut s, .PickFolders)
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        assert s.tabs.items.len() == 9 && s.tabs.items[0].pinned && s.tabs.active == 1
+        assert s.pane.status == "Opened eight tabs. Skipped 2 folders"
+        assert s.pane.path == child_path("/library", "d0")
+        for i in 1..8 { assert s.tabs.items[i+1].pane.path == child_path("/library", "d$i") }
+    }
+}
+
+// Rust tabs_and_panes::ctrl_enter_opens_every_selected_folder.
+test "selected folders open in listing order with the first in front" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/one")?
+        std.sys.Fs.make_dir_all("/library/three")?
+        std.sys.Fs.make_dir_all("/library/two")?
+        std.sys.write_text("/library/f.txt", "x")?
+        let s = browser("/library")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        for i in 0..s.pane.entries.len() {
+            if s.pane.entries[i].name != "three" {
+                handle(mut s, .Toggle { index: i, revision: s.pane.revision })
+            }
+        }
+        handle(mut s, .PickFolders)
+        assert s.tabs.items.len() == 3 && s.tabs.active == 1
+        assert s.pane.path == child_path("/library", "one")
+        assert s.tabs.items[2].pane.path == child_path("/library", "two")
+        assert s.tabs.back.len() == 1
+        let first = read_pending(mut s)
+        finish_read(mut s, move first)
+        handle(mut s, .Back)
+        let original = read_pending(mut s)
+        finish_read(mut s, move original)
+        assert s.tabs.active == 0 && s.transfer.selected.len() == 3
+    }
+}
+
+test "empty chooser opens the current directory and split choice activates its target" {
+    let windows = std.path.host_flavor() == .Windows
+    let root = if windows { "C:\\work" } else { "/work" }
+    let other = if windows { "C:\\other" } else { "/other" }
+    let another = if windows { "C:\\another" } else { "/another" }
+    let s = browser(root)
+    handle(mut s, .Chooser)
+    handle(mut s, .Visit)
+    assert !s.chooser && s.tabs.active == 1 && s.pane.path == root
+    handle(mut s, .Chooser)
+    handle(mut s, .PathInput { text: other.clone() })
+    handle(mut s, .ChooseSplit)
+    assert s.tabs.items.len() == 2 && s.split && s.pane.right
+    assert s.pane.path == other && s.other.path == root
+    handle(mut s, .Chooser)
+    handle(mut s, .PathInput { text: another.clone() })
+    handle(mut s, .ChooseSplit)
+    assert s.tabs.items.len() == 2 && s.split && !s.pane.right
+    if s.pane.queued is .Some(request) { assert request.path == another }
+    else { assert false }
+}
+
 test "numbered chooser distinguishes identical paths and ignores stale pane identifiers" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?

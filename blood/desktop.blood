@@ -25,7 +25,6 @@ struct Browser {
     tab_menu: bool = false,
     chooser: bool = false,
     recent: Vec<str> = [],
-    excess: u64 = 0,
     quit: bool = false,
     closing: bool = false,
     wait_close: bool = false,
@@ -46,6 +45,7 @@ struct Browser {
 }
 
 struct Pane {
+    excess: u64 = 0,
     stamp: Vec<u64> = [],
     id: u64 = 0,
     right: bool = false,
@@ -269,9 +269,9 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.pane.first = page_start(result.request.first, s.pane.entries.len())
         s.pane.details = move result.details
         if result.request.action != .Changed && result.request.action != .Recover { s.pane.status = "" }
-        if s.excess > 0 {
-            s.pane.status = "Opened eight tabs. Skipped ${s.excess} folders"
-            s.excess = 0
+        if s.pane.excess > 0 {
+            s.pane.status = "Opened eight tabs. Skipped ${s.pane.excess} folders"
+            s.pane.excess = 0
         }
     } else {
         let action = result.request.action
@@ -344,6 +344,7 @@ fn handle(mut s: Browser, action: Action) {
             s.chooser = false
             s.tab_menu = false
             open_other(mut s, std.path.normalize_in(flavor, path))
+            if s.split { focus_side(mut s, s.other.id) }
             return
         }
         if action == .EscapePath { s.chooser = false; s.pane.status = ""; return }
@@ -351,6 +352,11 @@ fn handle(mut s: Browser, action: Action) {
         if action is .FolderChoice { path } { choose_folder(mut s, path); return }
         if action is .TabChoice { tab, pane } { choose_tab(mut s, tab, pane); return }
         if action == .Visit {
+            if s.pane.address.is_empty() {
+                s.chooser = false
+                tab_command(mut s, .New)
+                return
+            }
             let target = s.pane.address.trim().clone()
             choose_folder(mut s, target)
         }

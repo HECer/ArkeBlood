@@ -35,6 +35,32 @@ The existing clipboard commands use their earlier transfer implementation.
 Persistent indexing and additional search predicates remain open.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
+## Baseline checks for cutover
+
+The [historical inventory](RUST_TESTS.md) lists test declarations by source
+module, with links for reviewed behavior. Run `./test_background.ps1 -Suite Inventory`
+from this directory in a checkout containing the baseline commit. After
+reviewing new links in `inventory.py`, use `InventoryUpdate` to regenerate
+and check the report. These optional comparisons use Git history and Python.
+They require no Rust compiler. A shallow checkout can still build the app.
+
+The twelve application crates contain 6,015 test declarations. The tools
+contain another 60 and vendored dependencies contain 821. Execution counts
+vary with macros, platform gates and ignored tests. The six initial links
+describe overlapping assertions in the tab tests. They do not establish
+complete coverage of those Rust scenarios.
+
+| Baseline source at `00edfa53` | Remaining verification |
+| --- | --- |
+| `crates/app`, `crates/ui` | Compare commands, views, settings, saved workspaces, keyboard and accessibility behavior. Exercise the real application and its background workers. |
+| `crates/core`, `crates/formats`, `crates/indexd` | Compare query results and ordering, persistent indexes, change recovery, file formats and optional index service behavior. |
+| `crates/platform`, `crates/remote` | Check Windows and Linux integration, MTP and WPD devices, FTP, SFTP and WebDAV, including disconnects and credential handling. |
+| `crates/notes`, `crates/video`, `crates/video-host` | Verify document and media workflows, including failure and process isolation. |
+| `crates/lang`, eleven locale files under app, core and remote | Check all 17 registered languages, placeholders, plural forms, access keys and fallback. |
+| `crates/channel`, `tools/xtask`, `installer/arke.iss`, release workflow | Rebuild Windows x64 and ARM64 portable applications and installers, symbols, licenses, checksums and signed release artifacts. |
+| `packaging/linux`, `web/Dockerfile` | Test Debian, RPM and Arch packages and the WebAssembly build independently of Windows. |
+| `third_party`, `web/patches`, build scripts and workflows | Account for behavior supplied by patched dependencies and remove Rust-specific application, build and release paths at cutover. |
+
 ## Windows release measurements, December 30
 
 See [startup, memory and listing measurements](BENCHMARKS.md). Remaining

@@ -336,8 +336,16 @@ fn open_selected(mut s: Browser) {
     }
     s.tab_menu = false
     if paths.is_empty() { s.pane.status = "Select folders first"; return }
-    for path in paths { new_tab(mut s, path, false) }
-    if count > 8 { s.excess = count - 8 }
+    // Only the first tab is visited. The others have no live listing
+    // or history boundary until the user actually switches to them.
+    new_tab(mut s, paths[0], false)
+    let first = s.tabs.active
+    for i in 1..paths.len() {
+        insert_tab(mut s.tabs, Tab { pane: SavedPane { path: paths[i].clone() } }, first+i)
+    }
+    s.tabs.active = first
+    reveal_tab(mut s.tabs)
+    if count > 8 { s.pane.excess = count - 8 }
 }
 
 fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
@@ -346,7 +354,7 @@ fn draw_chooser(s: Browser, mut v: ui.View<Action>) {
     v.on_key(.Enter, ui.Mods { shift: true }, .ChooseSplit)
     v.key(.Escape, ui.Mods {}, .EscapePath)
     v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
-        v.button("chooseFolder", "Open folder", .Visit)
+        v.button("chooseFolder", if s.pane.address.is_empty() { "New tab here" } else { "Open folder" }, .Visit)
         v.button("chooseSplit", "Open in split", .ChooseSplit)
         v.button("cancelFolder", "Cancel", .EscapePath)
         v.text("choiceStatus", s.pane.status, ui.StyleId.none())

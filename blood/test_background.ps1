@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check','Native','Release','Delayed','Listing','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','WorkspaceBench','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -47,6 +47,11 @@ try {
         param([string]$program)
         & $program @args *>> $Log
         if ($LASTEXITCODE) { throw "$program exited $LASTEXITCODE" }
+    }
+    if ($Suite -in 'Inventory','InventoryUpdate') {
+        if ($Suite -eq 'InventoryUpdate') { Invoke-Checked python inventory.py --write }
+        Invoke-Checked python inventory.py
+        return
     }
     if ($Suite -eq 'WorkspaceBench') {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
