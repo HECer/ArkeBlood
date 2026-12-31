@@ -19,6 +19,8 @@ LINKS = {
         "reopen_duplicate_and_close_other_tabs": "tab groups preserve pinned order, reopen position and never reuse ids",
     },
     "crates/app/src/tests/tabs.rs": {
+        "up_from_a_pinned_tab_selects_where_it_came_from":
+            "Up from a pinned tab selects the source folder and preserves the pin",
         "pinned_tabs_stay_first_and_survive_bulk_closes":
             "tab groups preserve pinned order, reopen position and never reuse ids",
         "ctrl_tab_and_ctrl_shift_tab_cycle_in_tab_order_and_wrap":

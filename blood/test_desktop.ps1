@@ -217,6 +217,7 @@ public static class ArkeInput {
         if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
         [ArkeInput]::Key($window, 8)
         Wait-Control '資料  /'
+        Wait-Control 'Deselect 資料'
         Invoke-Control Back
         Wait-Control $child
         Invoke-Control Forward
@@ -495,6 +496,7 @@ public static class ArkeInput {
     Wait-Control $child
     Invoke-Control Up
     Wait-Control $root
+    Wait-Control 'Deselect 資料'
     # Leaving a folder releases its watcher. Windows can then rename it.
     $moved = Join-Path $root 'renamed'
     for ($i = 0; $i -lt 50; $i++) {

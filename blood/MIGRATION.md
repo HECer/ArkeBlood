@@ -25,6 +25,14 @@ delayed builds. [Direct tab input](BENCHMARKS.md#direct-tab-input-with-20-tabs)
 measures access to distinct listings. Screen reader checks, exact frame
 latency and equivalent historical Rust tab timings remain open.
 
+Up selects the folder just left and opens its page in the parent listing.
+The pinned origin stays in place. Selection uses the listed directory name
+and kind, so a file at that name is ignored. A replacement directory with
+the same name is indistinguishable. Native tests cover pinned navigation,
+page two, cancellation and replacement by a file. Private Windows desktop
+tests verify the selected Unicode folder after Backspace and toolbar Up
+in both release and delayed builds.
+
 Split views support checked copy and same-volume move between fixed local
 NTFS folders. The worker reopens both parents and the selected object
 relative to checked handles on each attempt. Conflicts can be skipped or
@@ -49,7 +57,7 @@ They require no Rust compiler. A shallow checkout can still build the app.
 
 The twelve application crates contain 6,015 test declarations. The tools
 contain another 60 and vendored dependencies contain 821. Execution counts
-vary with macros, platform gates and ignored tests. The six initial links
+vary with macros, platform gates and ignored tests. The seven links
 describe overlapping assertions in the tab tests. They do not establish
 complete coverage of those Rust scenarios.
 

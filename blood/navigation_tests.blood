@@ -8,6 +8,64 @@ fn read_pending(mut s: Browser) -> ReadResult needs { std.sys.Fs } {
     read_folder(move request, current)
 }
 
+test "Up from a pinned tab selects the source folder and preserves the pin" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/a")?
+        std.sys.Fs.make_dir_all("/library/sub")?
+        std.sys.Fs.make_dir_all("/library/z")?
+        let s = browser("/library/sub")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        tab_command(mut s, .TogglePin)
+        handle(mut s, .Up)
+        let parent = read_pending(mut s)
+        finish_read(mut s, move parent)
+        assert s.tabs.active == 1 && s.tabs.items.len() == 2
+        assert s.tabs.items[0].pinned && s.tabs.items[0].pane.path == "/library/sub"
+        assert !s.tabs.items[1].pinned && s.pane.path == "/library"
+        assert s.transfer.selected.len() == 1 && s.transfer.selected.contains("sub")
+    }
+}
+
+test "Up loads details on the page containing the previous folder" {
+    provide { std.sys.MemFs } {
+        for i in 0..101 { std.sys.Fs.make_dir_all("/library/d$i")? }
+        let s = browser("/library/d100")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        handle(mut s, .Up)
+        let parent = read_pending(mut s)
+        finish_read(mut s, move parent)
+        assert s.pane.first == PAGE_SIZE && s.pane.details.len() == 1
+        assert s.transfer.selected.len() == 1 && s.transfer.selected.contains("d100")
+        handle(mut s, .Back)
+        let back = read_pending(mut s)
+        finish_read(mut s, move back)
+        assert s.pane.path == "/library/d100" && s.transfer.selected.len() == 0
+    }
+}
+
+test "cancelled Up and a replacement file never gain selection" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/sub")?
+        let s = browser("/library/sub")
+        let initial = read_pending(mut s)
+        finish_read(mut s, move initial)
+        handle(mut s, .Up)
+        let late = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move late)
+        assert s.pane.path == "/library/sub" && s.transfer.selected.len() == 0
+        handle(mut s, .Up)
+        std.sys.Fs.remove_tree("/library/sub")?
+        std.sys.Fs.write("/library/sub", std.bytes.of_str("replacement"))?
+        let parent = read_pending(mut s)
+        finish_read(mut s, move parent)
+        assert s.pane.path == "/library" && s.pane.entries.len() == 1
+        assert s.transfer.selected.len() == 0
+    }
+}
+
 test "failed navigation keeps the current directory and history" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/docs")?

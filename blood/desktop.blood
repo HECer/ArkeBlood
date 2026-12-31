@@ -77,6 +77,7 @@ struct Pane {
 }
 
 struct ReadRequest {
+    reveal_folder: str = "",
     pane_id: u64 = 0,
     right: bool = false,
     branches: Vec<str> = [],
@@ -199,6 +200,16 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
     }
     let details = Vec.new<str>()
     if entries is .Some(items) {
+        if !request.reveal_folder.is_empty() {
+            let folder = std.mem.replace(mut request.reveal_folder, "")
+            for i in 0..items.len() {
+                if items[i].kind == .Dir && items[i].name == folder {
+                    request.first = (i / PAGE_SIZE) * PAGE_SIZE
+                    request.reveal_folder = folder.clone()
+                    break
+                }
+            }
+        }
         let first = page_start(request.first, items.len())
         details = read_details(request.path, page_names(items, first), current, request.generation)
     }
@@ -260,6 +271,9 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
             _ => {}
         }
         reconcile_selection(mut s.transfer, entries, result.request.path != s.pane.path || s.pane.query.recursive)
+        if !result.request.reveal_folder.is_empty() {
+            let _ = s.transfer.selected.insert(result.request.reveal_folder.clone())
+        }
         advance_view(mut s)
         s.pane.ready = true
         s.pane.path = result.request.path.clone()
@@ -501,7 +515,16 @@ fn handle(mut s: Browser, action: Action) {
         }
         .Up => {
             let parent = std.path.parent_in(std.path.host_flavor(), s.pane.path) ?? ""
-            if !parent.is_empty() { navigate(mut s, parent, action) }
+            if !parent.is_empty() && parent != s.pane.path {
+                let folder = std.path.file_name_in(std.path.host_flavor(), s.pane.path) ?? ""
+                // A pinned origin creates a new tab with a Refresh request.
+                // Attach the hint to that exact read so cancellation drops it.
+                navigate(mut s, parent, action)
+                if s.pane.queued.take() is .Some(request) {
+                    request.reveal_folder = folder.clone()
+                    s.pane.queued = .Some(move request)
+                }
+            }
         }
         .Forward => {
             if history_tab(mut s, true) { return }
