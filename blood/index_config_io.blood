@@ -26,7 +26,6 @@ fn read_index_config(store: IndexCache) -> ConfigRead needs { RenameWin } {
 fn config_step(before: IndexConfig, after: IndexConfig) -> bool {
     if before.revision == 18446744073709551615 || after.revision != before.revision + 1 { return false }
     if after.roots.len() + after.retired.len() > 16 { return false }
-    for id in before.retired { if !after.retired.contains(id) { return false } }
     for old in before.roots {
         if after.retired.contains(old.id) { continue }
         let kept = false
@@ -59,6 +58,17 @@ fn publish_index_config(store: IndexCache, before: ConfigRead, after: IndexConfi
     else if before.config.revision != 0 { return 0 }
     let next = std.bytes.Bytes.new()
     next.push_str(index_document(after) ?? return 0)
+    for id in before.config.retired {
+        if after.retired.contains(id) { continue }
+        // Verify the tombstone from disk before touching either file.
+        // If cleanup or the subsequent publication fails, retry from
+        // the committed revision. Missing files are already clean.
+        let current = read_index_config(store)
+        if current.status != 1 || current.config.revision != before.config.revision ||
+            !current.config.retired.contains(id) { return 3 }
+        if RenameWin.snapshot_purge(store.handles, id, 1) != 1 ||
+            RenameWin.snapshot_purge(store.handles, id, 0) != 1 { return 4 }
+    }
     let bytes = Vec.filled<u8>(CONFIG_LIMIT, 0)
     let count = RenameWin.cache_document(store.handles, mut bytes.items.slice_mut(0, CONFIG_LIMIT),
         expected.view_of(), next.view_of())

@@ -51,12 +51,31 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
     if !name.starts_with("ArkePreferences-") { return 101 }
     provide { RenameWin } {
         if args[1].starts_with("cache-") {
-            let writer = args[1] != "cache-read" && args[1] != "cache-doc-read" && args[1] != "cache-doc-monitor"
+            let writer = args[1] != "cache-read" && args[1] != "cache-doc-read" &&
+                args[1] != "cache-doc-monitor" && !args[1].starts_with("cache-doc-query")
             let store = open_index_cache(base, args[1] == "cache-create", writer)
             let status = store.status.to_u8()
             if args[1].starts_with("cache-doc-") {
                 let before = read_index_config(store)
                 let code = before.status
+                if args[1] == "cache-doc-build" || args[1].starts_with("cache-doc-query") {
+                    if before.status != 1 || before.config.roots.len() != 1 { return 112 }
+                    let root = before.config.roots[0]
+                    let opts = ListingOptions { dot_hidden: true }
+                    let stop = std.sync.Atomic.new<bool>(false)
+                    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+                    if args[1] == "cache-doc-build" {
+                        code = if build_snapshot(store, before.config.revision, root, opts, stop) { 1 } else { 0 }
+                    } else {
+                        let term = if args[1] == "cache-doc-query-size" { "ext:txt size:700" } else { "ext:txt" }
+                        code = 0
+                        let hits = query_snapshot(store, before.config.revision, root, opts, parse_clauses(term, true), stop)
+                        if move hits is .Some(matches) {
+                            for row in matches.rows { std.sys.Stdio.write_out("${row.item.name}\n")? }
+                            code = 1
+                        }
+                    }
+                }
                 if args[1] == "cache-doc-walk" || args[1] == "cache-doc-stop" {
                     if before.status != 1 || before.config.roots.len() != 1 { return 112 }
                     let root = before.config.roots[0]
@@ -81,6 +100,7 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
                     code = publish_index_config(store, ConfigRead { status: 2 }, initial)
                 }
                 if args[1] == "cache-doc-remove" { code = retire_index_roots(store, before, .Some(1)) }
+                if args[1] == "cache-doc-purge" { code = purge_retired(store, before) }
                 if args[1] == "cache-doc-clear" { code = retire_index_roots(store, before, .None) }
                 if args[1] == "cache-doc-pause" { code = pause_index(store, before, true) }
                 if args[1] == "cache-doc-resume" { code = pause_index(store, before, false) }

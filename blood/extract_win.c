@@ -630,6 +630,136 @@ done:
     return result;
 }
 
+// An enrollment owns at most one published snapshot and one staging file.
+// Reserve 60 MiB per file across 16 active or retired slots. No path or
+// filename is supplied by the caller.
+#define SNAPSHOT_LIMIT (60ULL*1024*1024)
+static void snapshot_name(WCHAR *out, uint64_t id, int stage) {
+    swprintf(out,64,L"index-%016llx.%ls",(unsigned long long)id,stage ? L"part" : L"bin");
+}
+
+static int snapshot_private(HANDLE file, PSID user) {
+    BY_HANDLE_FILE_INFORMATION info;
+    return regular(file,0) && cache_private(file,user,0) &&
+        GetFileInformationByHandle(file,&info) && info.nNumberOfLinks==1 &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_OPEN|
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+}
+
+uint64_t arke_snapshot_open(const uint64_t *handles, size_t count, uint64_t id, int32_t writing) {
+    if (count!=2 || !handles[0] || !id || (writing && !handles[1])) return 0;
+    HANDLE dir=(HANDLE)(uintptr_t)handles[0], file=NULL;
+    TOKEN_USER *user=cache_user();
+    SECURITY_DESCRIPTOR descriptor;
+    DWORD acl[128];
+    WCHAR leaf[64];
+    snapshot_name(leaf,id,writing);
+    if (!user || !regular(dir,1) || !cache_private(dir,user->User.Sid,CACHE_INHERIT)) goto done;
+    if (writing) {
+        if (!cache_descriptor(&descriptor,user->User.Sid,0,(PACL)acl,sizeof(acl))) goto done;
+        file=relative_sd(dir,leaf,GENERIC_WRITE|FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,
+                         0,FILE_CREATE,FILE_NON_DIRECTORY_FILE,NULL,&descriptor);
+    } else {
+        file=relative(dir,leaf,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+                      FILE_OPEN,FILE_NON_DIRECTORY_FILE|0x00400000,NULL);
+    }
+    LARGE_INTEGER size;
+    if (file && (!snapshot_private(file,user->User.Sid) || !GetFileSizeEx(file,&size) ||
+                 size.QuadPart<0 || (uint64_t)size.QuadPart>SNAPSHOT_LIMIT)) {
+        arke_zip_close((uintptr_t)file,writing);
+        file=NULL;
+    }
+done:
+    free(user);
+    return (uintptr_t)file;
+}
+
+// Remove only a privately owned, single-link file with a valid snapshot
+// header for this enrollment. An exclusive open prevents acknowledging
+// cleanup while another window still holds the old file.
+int32_t arke_snapshot_purge(const uint64_t *handles, size_t count, uint64_t id, int32_t staging) {
+    if (count!=2 || !handles[0] || !handles[1] || !id) return 0;
+    HANDLE dir=(HANDLE)(uintptr_t)handles[0];
+    WCHAR leaf[64];
+    snapshot_name(leaf,id,staging);
+    TOKEN_USER *user=cache_user();
+    NTSTATUS status=0;
+    int ok=0;
+    if (!user || !cache_private(dir,user->User.Sid,CACHE_INHERIT)) goto done;
+    HANDLE file=relative(dir,leaf,GENERIC_READ|DELETE,0,FILE_OPEN,FILE_NON_DIRECTORY_FILE|0x00400000,&status);
+    if (!file) {
+        ok=(ULONG)status==0xc0000034UL;
+        goto done;
+    }
+    uint32_t header[2];
+    DWORD got=0;
+    uint64_t *intro=NULL;
+    int match=snapshot_private(file,user->User.Sid) &&
+        ReadFile(file,header,sizeof(header),&got,NULL) && got==sizeof(header) &&
+        header[0]>=68 && header[0]<=262144 && (intro=malloc(header[0])) &&
+        ReadFile(file,intro,header[0],&got,NULL) && got==header[0] && cache_crc((uint8_t*)intro,got)==header[1] &&
+        intro[0]==0 && !memcmp(intro+1,"ARKEIDX1",8) && intro[2]==id;
+    free(intro);
+    ok=arke_zip_close((uintptr_t)file,match) && match;
+done:
+    free(user);
+    return ok;
+}
+
+uint32_t arke_snapshot_crc(const uint8_t *bytes, size_t size) {
+    return cache_crc(bytes,size);
+}
+
+int32_t arke_snapshot_read(uint64_t value, uint8_t *bytes, size_t size) {
+    DWORD got=0;
+    if (!value || size>262144 || !ReadFile((HANDLE)(uintptr_t)value,bytes,(DWORD)size,&got,NULL)) return -1;
+    return (int32_t)got;
+}
+
+int32_t arke_snapshot_write(uint64_t value, const uint8_t *bytes, size_t size) {
+    HANDLE file=(HANDLE)(uintptr_t)value;
+    DWORD sent=0;
+    LARGE_INTEGER length;
+    return value && size && size<=262144 && GetFileSizeEx(file,&length) &&
+        (uint64_t)length.QuadPart<=SNAPSHOT_LIMIT-size &&
+        WriteFile(file,bytes,(DWORD)size,&sent,NULL) && sent==size;
+}
+
+// The flushed snapshot contains its own manifest. A single rename switches
+// it into view. Readers holding the old file must finish before replacement
+// on systems that do not allow replacement of a shared destination.
+int32_t arke_snapshot_publish(const uint64_t *handles, size_t count, uint64_t id, uint64_t value) {
+    if (!value || count!=2 || !handles[0] || !handles[1] || !id) return 0;
+    HANDLE dir=(HANDLE)(uintptr_t)handles[0], stage=(HANDLE)(uintptr_t)value;
+    TOKEN_USER *user=cache_user();
+    WCHAR leaf[64];
+    snapshot_name(leaf,id,0);
+    int ok=0;
+    NTSTATUS status=0;
+    if (!user || !cache_private(dir,user->User.Sid,CACHE_INHERIT) ||
+        !snapshot_private(stage,user->User.Sid) || FlushFileBuffers(stage)==FALSE) goto done;
+    HANDLE old=relative(dir,leaf,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+                        FILE_OPEN,FILE_NON_DIRECTORY_FILE|0x00400000,&status);
+    if (old) {
+        int safe=snapshot_private(old,user->User.Sid);
+        CloseHandle(old);
+        if (!safe) goto done;
+    } else if ((ULONG)status!=0xc0000034UL) goto done;
+    FILE_RENAME_INFO *rename=calloc(1,sizeof(*rename)+sizeof(leaf));
+    if (!rename) goto done;
+    rename->RootDirectory=dir;
+    rename->ReplaceIfExists=old!=NULL;
+    rename->FileNameLength=(DWORD)(wcslen(leaf)*sizeof(WCHAR));
+    memcpy(rename->FileName,leaf,rename->FileNameLength);
+    IO_STATUS_BLOCK io;
+    status = NtSetInformationFile(stage,&io,rename,(ULONG)(sizeof(*rename)+sizeof(leaf)),(FILE_INFORMATION_CLASS)10);
+    free(rename);
+    ok=NT_SUCCESS(status);
+done:
+    free(user);
+    return ok;
+}
+
 // One bounded enumeration buffer per open level. Only directory handles
 // are opened. File ID, size and flags come from the parent enumeration.
 typedef struct {

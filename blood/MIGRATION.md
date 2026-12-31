@@ -160,11 +160,24 @@ and two folders, compares each with a fresh probe and exercises replacement
 and cancellation. It also tests a directory symlink when permitted.
 Enumeration or descent failure prevents reporting a complete walk.
 
-No desktop query uses these components yet. The fixture creates no
-persistent index in the user's profile. Snapshot publication, purge and
-retirement completion, exclusion and overlap checks against the live
-filesystem, periodic revalidation, workers, indexed locations UI and
-additional search predicates remain open.
+The [snapshot writer](index_snapshot.blood) stores a manifest, ordered
+pages up to 256 KiB and a final row count in one file. It checks access
+and configuration before publication. The [reader](index_snapshot_read.blood)
+checks each checksum, depth, component, length and identity before
+returning a complete answer. The private fixture uses 6,512 files and
+compares 512 ordered text results after process restart. It changes size,
+replaces a file, corrupts pages, repairs a valid abandoned staging file,
+refuses an unrelated staging file and exercises Clear with a locked
+snapshot and retry. A separate disposable package injects failures.
+
+Each of the 16 slots allows 60 MiB published and 60 MiB staged to leave
+space under the 2 GiB budget. A full slot keeps its previous generation.
+Truncated staging headers require inspection. A denied or replaced
+matching entry currently invalidates its root query. No desktop query
+uses the cache yet. No user folders were scanned for the tests.
+Remaining work includes automatic watch and repair, exclusions and
+overlap checks against the live filesystem, periodic revalidation,
+workers, indexed locations UI, scale tests and additional predicates.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
 ## Baseline checks for cutover

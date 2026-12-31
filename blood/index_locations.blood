@@ -27,6 +27,15 @@ fn pause_index(store: IndexCache, before: ConfigRead, pause: bool) -> u8 needs {
     publish_index_config(store, before, next)
 }
 
+fn purge_retired(store: IndexCache, before: ConfigRead) -> u8 needs { RenameWin } {
+    if before.status != 1 || before.config.retired.is_empty() ||
+        before.config.revision == 18446744073709551615 { return 0 }
+    let next = before.config.clone()
+    next.revision += 1
+    next.retired = []
+    publish_index_config(store, before, next)
+}
+
 // Retire the location before acknowledging removal. The returned status
 // describes configuration publication only. Cleanup is tracked separately.
 fn retire_index_roots(store: IndexCache, before: ConfigRead, id: Option<u64>) -> u8 needs { RenameWin } {

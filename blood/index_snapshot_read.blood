@@ -1,0 +1,88 @@
+namespace arke
+
+struct SnapshotCursor {
+    page: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SNAPSHOT_PAGE),
+    parents: Vec<str> = [],
+    offset: u64 = 0,
+    count: u64 = 0,
+    serial: u64 = 0,
+}
+
+fn read_snapshot_frame(file: u64, mut cursor: SnapshotCursor) -> bool needs { RenameWin } {
+    cursor.page.resize(8, 0)
+    if RenameWin.snapshot_read(file, mut cursor.page.slice_mut(0, 8)) != 8 { return false }
+    let size = std.bytes.load_u32_le(cursor.page.view_of(), 0).to_u64()
+    let crc = std.bytes.load_u32_le(cursor.page.view_of(), 4)
+    if size < 16 || size > SNAPSHOT_PAGE { return false }
+    cursor.page.resize(size, 0)
+    if RenameWin.snapshot_read(file, mut cursor.page.slice_mut(0, size)) != size.to_i32() ||
+        RenameWin.snapshot_crc(cursor.page.view_of()) != crc ||
+        std.bytes.load_u64_le(cursor.page.view_of(), 0) != cursor.serial { return false }
+    cursor.serial += 1
+    cursor.offset = 8
+    true
+}
+
+fn next_snapshot_row(mut cursor: SnapshotCursor, opts: ListingOptions) -> Option<IndexRecord> {
+    let pos = cursor.offset
+    if pos + 32 > cursor.page.len() { return .None }
+    let data = cursor.page.view_of()
+    let depth = std.bytes.load_u16_le(data, pos).to_u64()
+    let length = std.bytes.load_u16_le(data, pos + 2).to_u64()
+    let attrs = std.bytes.load_u32_le(data, pos + 4).to_u64()
+    let size = std.bytes.load_u64_le(data, pos + 8)
+    let low = std.bytes.load_u64_le(data, pos + 16)
+    let high = std.bytes.load_u64_le(data, pos + 24)
+    let end = pos + 32 + length
+    if depth == 0 || depth > 256 || depth > cursor.parents.len() + 1 ||
+        length == 0 || length > 765 || end > cursor.page.len() ||
+        (low == 0 && high == 0) || (attrs & 0x441400) != 0 { return .None }
+    let leaf = cursor.page.to_str_range(pos + 32, end) ?? return .None
+    let folder = (attrs & 16) != 0
+    if !extract_name(leaf) || (folder && index_excluded(leaf)) ||
+        (!opts.show_hidden && ((attrs & 2) != 0 || (opts.dot_hidden && leaf.starts_with(".")))) { return .None }
+    while cursor.parents.len() >= depth {
+        let _ = cursor.parents.pop() ?? return .None
+    }
+    let name = if depth == 1 { leaf.clone() } else { "${cursor.parents[depth-2]}/$leaf" }
+    if name.len() > 98301 { return .None }
+    if folder { cursor.parents.push(name.clone()) }
+    cursor.offset = end
+    cursor.count += 1
+    .Some(IndexRecord { depth: depth, name: move name, low: low, high: high, size: size, attributes: attrs })
+}
+
+// No names leave the worker until it checks the footer and rereads the
+// configuration. A denied or replaced result invalidates the root query.
+fn query_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: ListingOptions,
+                  terms: Query, stop: std.sync.Atomic<bool>) -> Option<IndexMatches> needs { RenameWin } {
+    if stop.load(.Acquire) || !current_enrollment(store, revision, root, false) { return .None }
+    let file = RenameWin.snapshot_open(store.handles, root.id, 0)
+    if file == 0 { return .None }
+    defer { let _ = RenameWin.zip_close(file, 0) }
+    let cursor = SnapshotCursor {}
+    if !read_snapshot_frame(file, mut cursor) { return .None }
+    let intro = snapshot_intro(root, opts)
+    if intro.len() != cursor.page.len() { return .None }
+    for i in 0..intro.len() {
+        if intro.byte(i) != cursor.page.byte(i) { return .None }
+    }
+    let results = IndexMatches {}
+    loop {
+        if stop.load(.Acquire) || !read_snapshot_frame(file, mut cursor) { return .None }
+        if cursor.page.len() == 16 {
+            if std.bytes.load_u64_le(cursor.page.view_of(), 8) != cursor.count ||
+                RenameWin.snapshot_read(file, mut cursor.page.slice_mut(0, 1)) != 0 { return .None }
+            break
+        }
+        while cursor.offset < cursor.page.len() {
+            if stop.load(.Acquire) { return .None }
+            let row = next_snapshot_row(mut cursor, opts) ?? return .None
+            let status = consider_index_entry(mut results, terms, opts, root.path, row.name, record_probe(root, row))
+            if status == .Unavailable || status == .Limit { return .None }
+        }
+    }
+    if !current_enrollment(store, revision, root, false) || stop.load(.Acquire) { return .None }
+    results.rows.sort_by(compare_hit)
+    .Some(move results)
+}

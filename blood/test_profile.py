@@ -78,6 +78,66 @@ def check_walk(root, books, exe):
     print("NTFS enumeration, directory replacement, exclusions and cancellation passed")
 
 
+def check_snapshot(root, books, folder, exe):
+    # Force multiple pages and retain the independent walk's 512 text hits.
+    for i in range(6000):
+        (books / f"batch-{i:05d}.bin").touch()
+    run(exe, root, "cache-doc-build", 1)
+    snapshot = folder / "index-0000000000000003.bin"
+    original = snapshot.read_bytes()
+    assert len(original) > 262144
+
+    def query(mode="cache-doc-query", success=True):
+        result = subprocess.run([exe, root, mode], timeout=60, stdout=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        assert result.returncode == int(success), (mode, result.returncode)
+        if not success:
+            assert not result.stdout
+        return result.stdout.decode("utf-8").splitlines()
+
+    names = [f"部/chapter 1/story-{i}.txt" for i in range(512)]
+    assert query() == names
+    leaf = books / names[12]
+    leaf.write_bytes(bytes(700))
+    assert query("cache-doc-query-size") == [names[12]]
+    replacement = books / "replacement"
+    replacement.write_bytes(bytes(700))
+    os.replace(replacement, leaf)
+    query(success=False)
+    run(exe, root, "cache-doc-build", 1)
+    assert query() == names
+    original = snapshot.read_bytes()
+    damaged = bytearray(original)
+    damaged[-12] ^= 1
+
+    def alter_record(offset, value):
+        edited = bytearray(original)
+        frame = 8 + struct.unpack_from("<I", edited)[0]
+        size = struct.unpack_from("<I", edited, frame)[0]
+        struct.pack_into("<H", edited, frame + 16 + offset, value)
+        crc = zlib.crc32(edited[frame + 8:frame + 8 + size])
+        struct.pack_into("<I", edited, frame + 4, crc)
+        return edited
+
+    for data in (b"", original[:11], original[:-1], original + b"x", damaged,
+                 alter_record(0, 2), alter_record(2, 65535)):
+        snapshot.write_bytes(data)
+        query(success=False)
+    snapshot.write_bytes(original)
+    assert query() == names
+    stage = snapshot.with_suffix(".part")
+    snapshot.rename(stage)
+    run(exe, root, "cache-doc-build", 1)
+    assert not stage.exists() and query() == names
+    stage.write_bytes(b"unmanaged")
+    try:
+        run(exe, root, "cache-doc-build", 0)
+        assert stage.read_bytes() == b"unmanaged" and query() == names
+    finally:
+        stage.unlink()
+    print("Paged index restart, live size, identity and damaged snapshot checks passed")
+
+
 def check_index_store(root, exe):
     folder = root / "ArkeBloodIndex-v1"
     run(exe, root, "cache-read", 3)
@@ -142,17 +202,27 @@ def check_index_store(root, exe):
     run(exe, root, "cache-doc-add", 1)
     run(exe, root, "cache-doc-add", 0)
     check_walk(root, books, exe)
+    check_snapshot(root, books, folder, exe)
     run(exe, root, "cache-doc-pause", 1)
     paused = json.loads(path.read_bytes()[12:])
     assert paused["paused"] and paused["revision"] == 4 and paused["roots"][0]["id"] == 3
     assert paused["roots"][0]["path"] == books.as_posix()
+    run(exe, root, "cache-doc-build", 0)
     run(exe, root, "cache-doc-resume", 1)
     race(exe, root, lambda: run(exe, root, "cache-doc-clear", 1), "cache-doc-monitor")
     run(exe, root, "cache-doc-read", 1)
     cleared = json.loads(path.read_bytes()[12:])
     assert not cleared["paused"] and cleared["revision"] == 6 and cleared["retired"] == [1, 3]
     assert cleared["roots"] == [] and books.is_dir()
-    assert list(folder.iterdir()) == [path]
+    assert {file.name for file in folder.iterdir()} == {"locations.v1", "index-0000000000000003.bin"}
+    snapshot = folder / "index-0000000000000003.bin"
+    with snapshot.open("rb"):
+        run(exe, root, "cache-doc-purge", 4)
+        assert json.loads(path.read_bytes()[12:]) == cleared
+    run(exe, root, "cache-doc-purge", 1)
+    purged = json.loads(path.read_bytes()[12:])
+    assert purged["revision"] == 7 and not purged["retired"] and not purged["roots"]
+    assert list(folder.iterdir()) == [path] and (books / "batch-00000.bin").exists()
     print("Index revision, corruption, stale write and removal checks passed")
 
 
@@ -240,7 +310,32 @@ static int fault(WCHAR mode) {
         inject(native, "WriteFile(stage,next,(DWORD)length,", "WriteFile(stage,next,(DWORD)length-fault(L'W'),")
         inject(native, "!FlushFileBuffers(stage)", "fault(L'F') || !FlushFileBuffers(stage)")
         inject(native, "status=NtSetInformationFile(stage,", "status=fault(L'P') ? (NTSTATUS)-1 : NtSetInformationFile(stage,")
+        inject(native, "WriteFile(file,bytes,(DWORD)size,&sent", "WriteFile(file,bytes,(DWORD)size-fault(L'W'),&sent")
+        inject(native, "FlushFileBuffers(stage)==FALSE", "fault(L'F') || FlushFileBuffers(stage)==FALSE")
+        inject(native, "status = NtSetInformationFile(stage,", "status = fault(L'P') ? (NTSTATUS)-1 : NtSetInformationFile(stage,")
         exe = build_host(work, "arke.profile_test.main")
+        scan = root / "ArkePreferences-scan"
+        scan.mkdir()
+        books = scan / "Books"
+        books.mkdir()
+        (books / "report.txt").write_bytes(b"first")
+        run(exe, scan, "cache-create", 1)
+        run(exe, scan, "cache-doc-add", 1)
+        run(exe, scan, "cache-doc-build", 1)
+        saved = scan / "ArkeBloodIndex-v1" / "index-0000000000000001.bin"
+        pristine = saved.read_bytes()
+        (books / "report.txt").write_bytes(b"second")
+        for mode in ("W", "F", "P"):
+            run(exe, scan, "cache-doc-build", 0, mode)
+            assert pristine == saved.read_bytes() and not saved.with_suffix(".part").exists()
+        # A canceled rebuild is distinct from a failed write. Inject the
+        # stop only into this disposable test package after one record.
+        inject(work / "index_snapshot.blood", "        count += 1",
+               "        count += 1\n        stop.store(true, .Release)")
+        exe = build_host(work, "arke.profile_test.main")
+        run(exe, scan, "cache-doc-build", 0)
+        assert pristine == saved.read_bytes() and not saved.with_suffix(".part").exists()
+        print("Snapshot short write, flush, publication and cancellation checks passed")
         cache = root / "ArkePreferences-faults"
         cache.mkdir()
         run(exe, cache, "cache-create", 1)

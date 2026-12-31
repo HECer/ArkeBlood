@@ -1,0 +1,96 @@
+namespace arke
+
+// Pages are length + CRC32 followed by a checksummed sequence number
+// and payload. The first page binds the format, enrollment and options.
+// A separate final page holds the exact number of rows.
+const SNAPSHOT_PAGE: u64 = 262144
+
+fn snapshot_frame(file: u64, data: std.bytes.Bytes) -> bool needs { RenameWin } {
+    let header = std.bytes.Bytes.new()
+    header.push_u32_le(data.len().to_u32())
+    header.push_u32_le(RenameWin.snapshot_crc(data.view_of()))
+    RenameWin.snapshot_write(file, header.view_of()) == 1 && RenameWin.snapshot_write(file, data.view_of()) == 1
+}
+
+fn snapshot_intro(root: IndexedRoot, opts: ListingOptions) -> std.bytes.Bytes {
+    let intro = std.bytes.Bytes.new()
+    intro.push_u64_le(0)
+    intro.push_str("ARKEIDX1")
+    intro.push_u64_le(root.id)
+    intro.push_u64_le(root.volume)
+    intro.push_u64_le(root.low)
+    intro.push_u64_le(root.high)
+    intro.push_u64_le(if opts.show_hidden { 1 } else { 0 })
+    intro.push_u64_le(if opts.dot_hidden { 1 } else { 0 })
+    intro.push_str(root.path)
+    intro
+}
+
+fn snapshot_record(mut page: std.bytes.Bytes, entry: IndexRecord, leaf: str) {
+    page.push_u16_le(entry.depth.to_u16())
+    page.push_u16_le(leaf.len().to_u16())
+    page.push_u32_le(entry.attributes.to_u32())
+    page.push_u64_le(entry.size)
+    page.push_u64_le(entry.low)
+    page.push_u64_le(entry.high)
+    page.push_str(leaf)
+}
+
+fn write_snapshot(file: u64, root: IndexedRoot, opts: ListingOptions,
+                  stop: std.sync.Atomic<bool>) -> bool needs { RenameWin } {
+    let walk = begin_index_walk(root)
+    defer end_index_walk(mut walk)
+    if walk.failed || !snapshot_frame(file, snapshot_intro(root, opts)) { return false }
+    let page = std.bytes.Bytes.with_capacity(SNAPSHOT_PAGE)
+    let serial: u64 = 1
+    let count: u64 = 0
+    page.push_u64_le(serial)
+    while !walk.failed && !walk.complete {
+        if stop.load(.Acquire) { return false }
+        let row = step_index_walk(mut walk, root, opts) ?? continue
+        let leaf = std.path.file_name_in(std.path.host_flavor(), row.name) ?? return false
+        if page.len() + 32 + leaf.len() > SNAPSHOT_PAGE {
+            if !snapshot_frame(file, page) { return false }
+            serial += 1
+            page.clear()
+            page.push_u64_le(serial)
+        }
+        snapshot_record(mut page, row, leaf)
+        count += 1
+    }
+    if walk.failed || !walk.complete || stop.load(.Acquire) { return false }
+    if page.len() > 8 {
+        if !snapshot_frame(file, page) { return false }
+        serial += 1
+    }
+    page.clear()
+    page.push_u64_le(serial)
+    page.push_u64_le(count)
+    snapshot_frame(file, page)
+}
+
+fn current_enrollment(store: IndexCache, revision: u64, root: IndexedRoot, writing: bool) -> bool needs { RenameWin } {
+    let latest = read_index_config(store)
+    if latest.status != 1 || latest.config.revision != revision || (writing && latest.config.paused) { return false }
+    for entry in latest.config.roots {
+        if entry.id == root.id && entry.path == root.path && entry.volume == root.volume &&
+            entry.low == root.low && entry.high == root.high {
+            let proof = probe_index(root.path, "", ListingOptions { show_hidden: true }) ?? return false
+            return proof.folder && proof.stamp[0] == root.volume &&
+                proof.stamp[1] == root.low && proof.stamp[2] == root.high
+        }
+    }
+    false
+}
+
+fn build_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: ListingOptions,
+                  stop: std.sync.Atomic<bool>) -> bool needs { RenameWin } {
+    if store.status != 1 || stop.load(.Acquire) || !current_enrollment(store, revision, root, true) { return false }
+    if RenameWin.snapshot_purge(store.handles, root.id, 1) != 1 { return false }
+    let file = RenameWin.snapshot_open(store.handles, root.id, 1)
+    if file == 0 { return false }
+    let done = write_snapshot(file, root, opts, stop) && current_enrollment(store, revision, root, true) &&
+        !stop.load(.Acquire) && RenameWin.snapshot_publish(store.handles, root.id, file) == 1
+    let closed = RenameWin.zip_close(file, if done { 0 } else { 1 })
+    done && closed == 1
+}
