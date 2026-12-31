@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Index { cmd: IndexButton },
     Settings { cmd: Setting }, SettingsFocus,
     FocusList, ListInput { pane: u64, revision: u64, event: ui.InputEvent },
     RowInput { pane: u64, revision: u64, index: u64, event: ui.InputEvent },
@@ -28,6 +29,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    index_panel: IndexPanel = IndexPanel {},
     settings: Settings = Settings {},
     defaults: Defaults = Defaults {},
     language: Language = .English,
@@ -93,6 +95,7 @@ struct Pane {
 }
 
 struct ReadRequest {
+    origin: Option<IndexOrigin> = .None,
     reveal: str = "",
     reveal_kind: std.sys.FileKind = .Dir,
     reveal_missing: bool = false,
@@ -271,6 +274,7 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         return
     }
     if move result.entries is .Some(entries) {
+        let revisit: Option<IndexVisit> = .None
         if result.request.action is .Cross { id, forward } {
             if !commit_boundary(mut s, id, forward) { s.pane.status = ""; return }
         } else if result.request.action is .Jump { pane, visit, forward, .. } {
@@ -279,14 +283,19 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
             s.pane.forward.push(location(s))
             let last = s.pane.history.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
             s.tabs.items[s.tabs.active].location = last.id
+            revisit = move last.indexed
         } else if result.request.action == .Forward {
             s.pane.history.push(location(s))
             let last = s.pane.forward.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
             s.tabs.items[s.tabs.active].location = last.id
+            revisit = move last.indexed
         } else if result.request.action == .Recover {
             s.pane.status = "Folder disappeared. Showing ${result.request.path}"
-        } else if result.request.path != s.pane.path || (result.request.action is .Choose { .. } && s.pane.query.recursive) {
-            s.pane.history.push(location(s))
+        } else if result.request.origin is .Some(_) || result.request.path != s.pane.path ||
+            (result.request.action is .Choose { .. } && s.pane.query.recursive) {
+            let previous = location(s)
+            if result.request.origin is .Some(origin) { previous.indexed = .Some(origin.visit.clone()) }
+            s.pane.history.push(move previous)
             s.pane.forward.clear()
             s.tabs.items[s.tabs.active].location = s.pane.generation
             s.tabs.ahead.clear()
@@ -326,6 +335,11 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         if result.request.action != .Changed { s.pane.scroll_y = 0.0 }
         wheel_list(mut s.pane, 0.0, s.pane.viewport)
         if !result.request.reveal.is_empty() { reveal_cursor(mut s.pane) }
+        if move revisit is .Some(visit) {
+            s.pane.search_open = true
+            s.index_panel = IndexPanel { open: true, busy: s.index_panel.busy,
+                restore: .Some(move visit), pending: .Some(.Inspect) }
+        }
         s.pane.details = move result.details
         if result.request.action != .Changed && result.request.action != .Recover { s.pane.status = "" }
         if result.request.reveal_missing { s.pane.status = "Item no longer matches the listing" }
@@ -343,7 +357,8 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
                 return
             }
         }
-        s.pane.status = "Cannot read ${result.request.path}"
+        s.pane.status = if result.request.origin is .Some(_) { "Indexed result changed or is no longer available" }
+            else { "Cannot read ${result.request.path}" }
     }
 }
 
@@ -368,6 +383,10 @@ fn handle(mut s: Browser, action: Action) {
     if action != .Poll && !(action is .RowInput { .. }) { s.press = .None }
     if s.closing || action == .CloseRequest { close_action(mut s, action); return }
     if action == .SettingsFocus { s.settings.return_focus = false; return }
+    if s.index_panel.open {
+        if action is .Index { cmd } { index_button(mut s, cmd) }
+        return
+    }
     if s.settings.open {
         if action is .Settings { cmd } { settings_action(mut s, cmd) }
         return
@@ -412,6 +431,7 @@ fn handle(mut s: Browser, action: Action) {
         return
     }
     if action is .Settings { cmd } { settings_action(mut s, cmd); return }
+    if action is .Index { cmd: .Open } { index_button(mut s, .Open); return }
     if s.chooser {
         if action == .ChooseSplit {
             let path = s.pane.address.trim().clone()
@@ -682,6 +702,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         if s.closing { draw_close(s, mut v); return }
         if s.settings.open { draw_settings(s, mut v); return }
+        if s.index_panel.open { draw_index_panel(s.index_panel, mut v); return }
         if !s.preview.path.is_empty() {
             let viewer = v.open_col("viewer", ui.Box { h: .Fill, gap: 12.0 })
             draw_preview(s, mut v)
@@ -760,6 +781,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             v.row("search", ui.Box { gap: 8.0 }) { mut v =>
                 v.button("filter", "Filter", .Filter)
                 v.button("tree", "Search subfolders", .SearchTree)
+                if !s.transfer.busy { v.button("locations", "Indexed locations", .Index { cmd: .Open }) }
                 v.button("end", "Close search", .EndSearch)
                 v.text("notice", s.pane.notice, ui.StyleId.none())
             }
@@ -946,6 +968,12 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let jobs = std.sync.Channel.new<TransferBatch>(1)
     let profile_jobs = std.sync.Channel.new<Option<ProfileWrite>>(1)
     let profile_results = std.sync.Channel.new<ProfileResponse>(1)
+    let index_jobs = std.sync.Channel.new<IndexCommand>(1)
+    let index_results = std.sync.Channel.new<IndexReply>(1)
+    let index_stop = std.sync.Atomic.new<bool>(false)
+    defer std.sync.Channel.release(move index_jobs)
+    defer std.sync.Channel.release(move index_results)
+    defer { let _ = std.sync.Atomic.into_inner(move index_stop) }
     defer std.sync.Channel.release(move profile_jobs)
     defer std.sync.Channel.release(move profile_results)
     let reports = std.sync.Channel.new<TransferReport>(4)
@@ -956,13 +984,18 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let code: u8 = 0
     scope {
         let prefs = fork { settings_worker(base, profile_jobs, profile_results) }
+        let indexer = fork { index_worker(base, index_jobs, index_results, index_stop) }
         let editor = fork { name_worker(edits, replies) }
         let copier = fork { transfer_worker(jobs, reports, stop) }
         let side_watcher = fork { monitor(side_paths, side_changes) }
         let reader = fork { archive_worker(archives, pages, archive_serial, zip_stop, zip_count) }
         code = window_loop(move s, requests, results, current, right, paths, changes, jobs, reports, stop, edits, replies,
             archives, pages, zip_stop, zip_count, side_paths, side_changes, archive_serial,
-            profile_jobs, profile_results, mut timing)
+            profile_jobs, profile_results, index_jobs, index_results, index_stop, mut timing)
+        index_stop.store(true, .Release)
+        index_jobs.close()
+        index_results.close()
+        std.tasks.Task.join_ok(move indexer)
         profile_jobs.close()
         profile_results.close()
         std.tasks.Task.join_ok(move prefs)
@@ -990,7 +1023,9 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, zip_stop: std.sync.Atomic<bool>,
     zip_count: std.sync.Atomic<u64>, side_paths: std.sync.Channel<WatchTarget>, side_changes: std.sync.Channel<WatchBatch>,
     archive_serial: std.sync.Atomic<u64>, profile_jobs: std.sync.Channel<Option<ProfileWrite>>,
-    profile_results: std.sync.Channel<ProfileResponse>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    profile_results: std.sync.Channel<ProfileResponse>, index_jobs: std.sync.Channel<IndexCommand>,
+    index_results: std.sync.Channel<IndexReply>, index_stop: std.sync.Atomic<bool>,
+    mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock, RenameWin } {
     if timing.enabled { timing.open = std.time.wall_ns() }
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
@@ -1001,6 +1036,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let right_sub = Subscription {}
     let slots = ReadSlots {}
     let archive_busy = false
+    let index_started = false
     // Let the first directory read overlap native window creation. Drain
     // ready results before Runner.next draws, without waiting for the worker.
     current.store(s.pane.generation, .Release)
@@ -1073,6 +1109,16 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             runner.invalidate_all()
         }
         if poll_settings(mut s, profile_jobs, profile_results, std.time.wall_ns()) { runner.invalidate_all() }
+        if !index_started && s.settings.loaded && !s.index_panel.open && !s.index_panel.busy {
+            let init = IndexCommand { action: .Inspect, revision: 0, options: default_listing(s.defaults) }
+            index_started = index_jobs.try_send(move init) is .Ok(_)
+            s.index_panel.busy = index_started
+        }
+        index_stop.store(s.index_panel.interrupt, .Release)
+        if (s.index_panel.open || s.index_panel.busy) &&
+            poll_index(mut s.index_panel, s.pane, index_jobs, index_results, RenameWin.tick_ms()) {
+            runner.invalidate_all()
+        }
         if s.quit { break }
         current.store(if s.pane.right { s.other.generation } else { s.pane.generation }, .Release)
         right.store(if s.pane.right { s.pane.generation } else { s.other.generation }, .Release)
@@ -1080,7 +1126,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         if s.split && !dispatch(mut s.other, mut slots, true, requests) { return 2 }
         // Check worker channels without dispatching a synthetic UI message.
         // Read replies and watcher changes invalidate their views explicitly.
-        runner.set_idle_wait_ms(if s.pane.loading || s.other.loading || s.settings.busy || s.settings.saving { 8 } else { 250 })
+        runner.set_idle_wait_ms(if s.pane.loading || s.other.loading || s.settings.busy || s.settings.saving { 8 }
+            else if s.index_panel.open { 50 } else { 250 })
         // Runner.next normally waits for the next timer after presentation.
         // Return immediately at the two measurement boundaries.
         if timing.enabled && (timing.frame == 0 || s.pane.ready) {
@@ -1092,7 +1139,14 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             |mut state, move msg, mut cmds| {
                 let preview = !state.preview.path.is_empty()
                 let form = state.settings.open
+                let indexed = state.index_panel.open
                 handle(mut state, msg)
+                if !indexed && state.index_panel.open {
+                    cmds.focus(ui.Id.root().child("root").child("header").child("back"))
+                }
+                if indexed && !state.index_panel.open {
+                    cmds.focus(ui.Id.root().child("root").child("search").child("locations"))
+                }
                 if msg == .SettingsFocus || (form && !state.settings.open) {
                     cmds.focus(ui.Id.root().child("root").child("toolbar").child("settings"))
                 }

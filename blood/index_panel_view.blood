@@ -1,0 +1,98 @@
+namespace arke
+
+fn draw_index_panel(p: IndexPanel, mut v: ui.View<Action>) {
+    let conf = p.latest.config
+    let cancel = if p.confirm is .Some(_) { IndexButton.Cancel } else { IndexButton.Close }
+    v.key(.Escape, ui.Mods {}, .Index { cmd: cancel })
+    v.row("header", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("back", "Close indexed locations", .Index { cmd: .Close })
+        v.text("title", "Indexed locations", ui.StyleId.none())
+        if !p.writer && p.latest.status != 0 { v.text("reader", "Read only · another window manages indexing", ui.StyleId.none()) }
+    }
+    if !p.error.is_empty() { v.text("error", p.error, ui.StyleId.none()) }
+    if p.confirm is .Some(action) {
+        let prompt = match action {
+            .Add { path, .. } => "Index $path"
+            .Remove { id: .Some(id) } => {
+                let name = ""
+                for root in conf.roots { if root.id == id { name = root.path.clone() } }
+                "Remove $name from the index?"
+            }
+            _ => "Clear all indexed locations?"
+        }
+        v.text("prompt", prompt, ui.StyleId.none())
+        if action is .Add { .. } {
+            v.text("what", "Store names, paths, flags and sizes locally in %LOCALAPPDATA%\\ArkeBloodIndex-v1.", ui.StyleId.none())
+            v.text("privacy", "No file contents or uploads. Remove or Clear erases the index. Source files stay in place.", ui.StyleId.none())
+            v.text("skip", "Skip links, offline files, snapshots, recycle folders, .git, .blood, target, node_modules and the cache.", ui.StyleId.none())
+            v.text("limits", "Uses current hidden-file settings. Up to 16 folders and 60 MiB per snapshot.", ui.StyleId.none())
+        } else {
+            v.text("keep", "Only cached metadata is removed. Source files stay in place.", ui.StyleId.none())
+        }
+        v.row("confirm", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("cancel", "Cancel", .Index { cmd: .Cancel })
+            v.button("yes", if action is .Add { .. } { "Confirm indexing" } else { "Confirm removal" }, .Index { cmd: .Confirm })
+        }
+        return
+    }
+    if p.latest.status == 0 { v.text("loading", "Checking local index…", ui.StyleId.none()); return }
+    if p.writer {
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("add", "Add current folder", .Index { cmd: .Prepare })
+            if !conf.roots.is_empty() {
+                if conf.paused { v.button("resume", "Resume indexing", .Index { cmd: .Resume }) }
+                else { v.button("pause", "Pause indexing", .Index { cmd: .Pause }) }
+                v.button("clear", "Clear index", .Index { cmd: .Clear })
+            }
+            if !conf.retired.is_empty() || !conf.roots.is_empty() {
+                v.button("retry", "Retry or rebuild", .Index { cmd: .Retry })
+            }
+        }
+        if !conf.retired.is_empty() { v.text("purge", "Removal pending · retry cleanup", ui.StyleId.none()) }
+    }
+    if conf.roots.is_empty() {
+        v.text("empty", "No indexed locations. Add a local NTFS folder to start.", ui.StyleId.none())
+        return
+    }
+    v.field("indexedQuery", "Search indexed locations", p.draft, ui.FieldSpec {}, |move value| {
+        Action.Index { cmd: .Edit { text: move value } }
+    })
+    let count = p.view.results.rows.len()
+    v.row("searchBar", ui.Box { gap: 8.0 }) { mut v =>
+        v.button("go", "Search index", .Index { cmd: .Search })
+        if p.first > 0 { v.button("previous", "Previous", .Index { cmd: .Previous }) }
+        if p.first + PAGE_SIZE < count { v.button("next", "Next", .Index { cmd: .Next }) }
+        if !p.query.is_empty() {
+            let suffix = if p.view.results.capped { "+" } else { "" }
+            let status = if p.view.checked is .None { "Verifying matches…" } else { "$count$suffix matches" }
+            v.text("count", "${p.query} · $status", ui.StyleId.none())
+        }
+    }
+    if p.unavailable > 0 { v.text("incomplete", "Incomplete results · some locations need verification", ui.StyleId.none()) }
+    v.scroll("indexedRows", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        for i in 0..conf.roots.len() {
+            let entry = conf.roots[i]
+            let state = if conf.paused { "Paused · may be stale" }
+                else if i >= p.states.len() { "May be stale" }
+                else { match p.states[i] {
+                    .Waiting => "Waiting for scan"
+                    .Backoff => "Unavailable or over limit · retrying"
+                    .Deferred => "Waiting for resources"
+                    .Current => "Watching"
+                } }
+            v.row("root$i", ui.Box { gap: 8.0 }) { mut v =>
+                if p.writer {
+                    v.button("remove", "Remove", .Index { cmd: .Remove { id: entry.id } })
+                    v.describe_label("Remove ${entry.path}")
+                }
+                v.text("location", "${entry.path} · $state", ui.StyleId.none())
+            }
+        }
+        let end = if p.first + PAGE_SIZE < count { p.first + PAGE_SIZE } else { count }
+        for i in p.first..end {
+            let hit = p.view.results.rows[i]
+            v.button("hit$i", "${hit.root}/${hit.item.name}", .Index { cmd: .Reveal { position: i, serial: p.shown } })
+            v.describe_label("Show in folder ${hit.root}/${hit.item.name}")
+        }
+    }
+}

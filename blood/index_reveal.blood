@@ -1,0 +1,59 @@
+namespace arke
+
+struct IndexVisit { text: str, first: u64 }
+
+struct IndexOrigin {
+    hit: IndexHit,
+    revision: u64,
+    visit: IndexVisit,
+}
+
+fn reveal_index_hit(mut s: Browser, position: u64, serial: u64) {
+    let p = s.index_panel
+    if !p.open || p.confirm is .Some(_) || p.shown != serial || p.view.checked is .None ||
+        s.pane.loading || s.transfer.busy || position >= p.view.results.rows.len() { return }
+    let request = p.view.request ?? return
+    if request != index_ticket(p, s.pane) { return }
+    let hit = p.view.results.rows[position]
+    let target = child_path(hit.root, hit.item.name)
+    let parent = std.path.parent_in(std.path.host_flavor(), target) ?? return
+    let leaf = std.path.file_name_in(std.path.host_flavor(), target) ?? return
+    let origin = IndexOrigin { hit: hit.clone(), revision: p.latest.config.revision,
+        visit: IndexVisit { text: p.query.clone(), first: p.first } }
+    s.index_panel = IndexPanel { busy: p.busy }
+    navigate(mut s, parent, .Choose { index: position })
+    if s.pane.queued.take() is .Some(read) {
+        read.reveal = move leaf
+        read.reveal_kind = origin.hit.item.kind
+        read.origin = .Some(move origin)
+        s.pane.queued = .Some(move read)
+    }
+}
+
+// Read the authoritative location list again on the listing worker.
+// A cached name never grants permission to navigate, preview or write.
+fn verify_index_origin(request: ReadRequest) -> bool needs { RenameWin } {
+    if request.origin is .Some(origin) {
+        let hit = origin.hit
+        let target = child_path(hit.root, hit.item.name)
+        let parent = std.path.parent_in(std.path.host_flavor(), target) ?? return false
+        let leaf = std.path.file_name_in(std.path.host_flavor(), target) ?? return false
+        if request.path != parent || request.reveal != leaf || request.reveal_kind != hit.item.kind { return false }
+        let path = Vec.filled<u16>(32768, 0)
+        let length = RenameWin.profile_path(mut path.items.slice_mut(0, 32768))
+        if length <= 0 { return false }
+        let base = std.sys.utf16_to_utf8(path.slice(0, length.to_u64())) ?? return false
+        let store = open_index_cache(base, false, false)
+        defer { let _ = close_index_cache(mut store) }
+        let latest = read_index_config(store)
+        if latest.status != 1 || latest.config.revision != origin.revision { return false }
+        for root in latest.config.roots {
+            if root.path != hit.root { continue }
+            let proof = probe_index(hit.root, hit.item.name, request.options) ?? return false
+            return proof.stamp[0] == root.volume && proof.stamp[1] == root.low &&
+                proof.stamp[2] == root.high && same_index_entry(hit.proof, proof)
+        }
+        return false
+    }
+    true
+}

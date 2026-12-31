@@ -99,6 +99,31 @@ try {
     Wait-SettingsLabel $repair 'Settings'
     if (Test-Path -LiteralPath $path) { throw 'Unchanged Save wrote profile' }
     Close-SettingsWindow $repair
+    $env:ARKE_LANG = 'en'
+    $manager = Start-SettingsWindow
+    Wait-SettingsLabel $manager 'Search' -Click
+    Wait-SettingsLabel $manager 'Indexed locations' -Click
+    Wait-SettingsLabel $manager 'Add current folder' -Click
+    Wait-SettingsLabel $manager 'Cancel' -Click
+    $cache = Join-Path $fixture 'ArkeBloodIndex-v1'
+    if (Test-Path -LiteralPath $cache) { throw 'Cancel created a cache' }
+    Wait-SettingsLabel $manager 'Add current folder' -Click
+    Wait-SettingsLabel $manager 'Confirm indexing' -Click
+    Wait-SettingsLabel $manager 'Pause indexing' -Click
+    Wait-SettingsLabel $manager 'Resume indexing' -Click
+    Wait-SettingsLabel $manager 'Pause indexing'
+    $reader = Start-SettingsWindow
+    Wait-SettingsLabel $reader 'Search' -Click
+    Wait-SettingsLabel $reader 'Indexed locations' -Click
+    Wait-SettingsLabel $reader 'Search index'
+    Wait-SettingsLabel $manager 'Clear index' -Click
+    Wait-SettingsLabel $manager 'Confirm removal' -Click
+    Wait-SettingsLabel $reader 'No indexed locations. Add a local NTFS folder to start.'
+    Wait-SettingsLabel $manager 'No indexed locations. Add a local NTFS folder to start.'
+    if (!(Test-Path -LiteralPath (Join-Path $folder '.note'))) { throw 'Clear deleted source data' }
+    Close-SettingsWindow $reader
+    Close-SettingsWindow $manager
+    Add-Content -LiteralPath $Log -Value 'Isolated indexed locations and cross-window Clear passed'
     Add-Content -LiteralPath $Log -Value 'Isolated settings restart and stale draft passed'
 } finally {
     foreach ($child in $children) {

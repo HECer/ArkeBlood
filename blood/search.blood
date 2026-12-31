@@ -11,6 +11,7 @@ struct SearchSpec {
 }
 
 struct Location {
+    indexed: Option<IndexVisit> = .None,
     id: u64 = 0,
     path: str,
     query: SearchSpec,

@@ -1,5 +1,5 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log,
+param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$IndexOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log,
       [ValidateSet('de-AT','zh-Hant-CN')][string]$Locale)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
@@ -8,6 +8,7 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
         if ($WorkspaceOnly) { $arguments += ' -WorkspaceOnly' }
+        if ($IndexOnly) { $arguments += ' -IndexOnly' }
         if ($ShutdownOnly) { $arguments += ' -ShutdownOnly' }
         if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
@@ -40,6 +41,7 @@ try {
     $profileDir = Get-Item -LiteralPath $profileRoot
     if ($profileDir.LinkType -or (Get-ChildItem -LiteralPath $profileRoot -Force)) { throw 'Invalid test profile' }
     $env:ARKE_BLOOD_TEST_ROOT = [ArkeTestDesktop]::ProfilePath($profileRoot)
+    if ($IndexOnly) { $root = [ArkeTestDesktop]::ProfilePath($root) }
     Add-Content -LiteralPath $Log -Value "Fixture $root"
     $child = Join-Path $root '資料'
     [void][System.IO.Directory]::CreateDirectory($child)
@@ -227,6 +229,56 @@ public static class ArkeInput {
     }
     $rootName = [IO.Path]::GetFileName($root)
     Wait-BrowserTitle "$rootName - Arke"
+    if ($IndexOnly) {
+        Wait-Control Search
+        Invoke-Control Search
+        Wait-Control 'Indexed locations'
+        Invoke-Control 'Indexed locations'
+        Wait-Control 'Add current folder'
+        Invoke-Control 'Add current folder'
+        Wait-Control 'Confirm indexing'
+        Invoke-Control 'Confirm indexing'
+        Wait-Control 'Search indexed locations'
+        Set-NameField 'ext:txt' 'Search indexed locations'
+        Invoke-Control 'Search index'
+        Wait-Control 'Next'
+        Invoke-Control 'Next'
+        $prefix = $root.Replace('\', '/')
+        $hit = "Show in folder $prefix/資料/item101.txt"
+        Wait-Control $hit
+        Invoke-Control $hit
+        Wait-Control 'Deselect item101.txt'
+        Invoke-Control Back
+        Wait-Control $hit
+        Invoke-Control 'Pause indexing'
+        Wait-Control 'Resume indexing'
+        Invoke-Control 'Search index'
+        Wait-Control 'Next'
+        Invoke-Control 'Next'
+        Wait-Control $hit
+        $aclTool = Join-Path $env:SystemRoot 'System32/icacls.exe'
+        try {
+            & $aclTool $child /deny '*S-1-1-0:(RD)' /L | Out-Null
+            if ($LASTEXITCODE) { throw 'Fixture access denial failed' }
+            Wait-Control 'Incomplete results · some locations need verification'
+            if (Find-Control $hit) { throw 'Access-denied indexed item still visible' }
+        } finally {
+            & $aclTool $child /remove:d '*S-1-1-0' /L | Out-Null
+            if ($LASTEXITCODE) { throw 'Fixture access restore failed' }
+        }
+        Wait-Control 'Next'
+        Invoke-Control 'Resume indexing'
+        Wait-Control 'Pause indexing'
+        Invoke-Control 'Clear index'
+        Wait-Control 'Confirm removal'
+        Invoke-Control 'Confirm removal'
+        Wait-Control 'No indexed locations. Add a local NTFS folder to start.'
+        if (!(Test-Path -LiteralPath (Join-Path $child 'item101.txt'))) { throw 'Clear removed source data' }
+        Invoke-Control 'Close indexed locations'
+        Wait-Control 'Close search'
+        Close-TestWindow
+        return
+    }
     if ($WorkspaceOnly) {
         Send-BrowserKey 40
         Wait-Control 'Deselect 資料'

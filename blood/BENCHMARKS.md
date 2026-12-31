@@ -1,5 +1,39 @@
 # Windows startup, memory and listing
 
+## Saved Windows folder index
+
+Run `./test_background.ps1 -Suite IndexBaseline` once with Rust installed.
+It builds the core from Git `00edfa53` with a temporary comparison
+entry point, thin LTO and 16 codegen units. `-Suite IndexBench` runs the
+release comparison on 100,000 empty files in 100 groups. `-Suite IndexMillion`
+uses 1,000 groups. Neither command starts the Rust desktop or enumerates
+drives. Each run creates a new index on the same synthetic tree, flushes
+it, reopens it and searches for `needle` and then `needle07`. The harness
+checks the exact set and multiplicity of returned paths. One in every
+10,000 files matches the first query. One file matches the second.
+
+Windows x64, December 31, 2026. Six pairs alternating launch order on a
+machine in use. Each cell gives the median and maximum. Times are ms.
+
+| 100,000 files | Rust | Blood initial |
+|---|---:|---:|
+| Build and flush | 264.383 / 282.181 | 150.225 / 167.410 |
+| Open and first query | 5.869 / 8.465 | 219.740 / 243.601 |
+| Refined query | 0.124 / 0.185 | 211.753 / 223.156 |
+| Peak working set MiB | 13.217 / 13.652 | 11.150 / 11.172 |
+| Saved MiB | 3.914 / 3.914 | 4.582 / 4.582 |
+
+Both use one walker and one query thread. Rust uses a mapped index and
+narrows the prior matched IDs. Blood streams and validates the snapshot
+on each query and checks live access and identity for candidates. Blood's
+open time alone excludes reading snapshot pages, so the table combines
+open and first query per trial. Peak working set is sampled every 5 ms
+across the process, including build. Disk sizes are logical bytes and
+include Blood's location configuration. Build starts after enrollment.
+These are warm filesystem measurements with fresh processes. They exclude
+UI dispatch, watcher update latency, and machine restart. Query times
+exceed the rollout threshold. Drive roots remain disabled.
+
 ## Settings and first accessible row
 
 On December 31, 2026 the Windows x64 release harness below ran four

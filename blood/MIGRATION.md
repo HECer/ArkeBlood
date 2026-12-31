@@ -9,7 +9,7 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, live directory updates | Windows locale keys, protected attributes, link handling, drive eject and watcher recovery |
 | Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, split folder views, independent reads and live updates, cancellation, refresh, hidden toggle, paging, cursor and range selection | Interrupting active OS reads, full rendering, tab gestures, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
-| Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index and incremental branch updates | Persistent drive index, per-entry deltas, ranking, pinyin, accent normalization, fuzzy path matching, date, content and tag predicates |
+| Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index, incremental branch updates and persistent Windows search in confirmed NTFS subfolders | Drive roots, persistent deltas, ranking, pinyin, accent normalization, fuzzy path matching, date, content and tag predicates |
 | Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, archive writes, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI builds, clean package CI without Rust on PATH | Localization, other supported platforms, installers, updates, repository-wide Rust removal and release CI |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
@@ -30,7 +30,7 @@ ordinary path terms against the relative parent once per sibling
 group and still supports separate folder and filename matches.
 The latter can match noncontiguous components, so these checks
 do not establish full equivalence for all path syntax. Search ranking,
-persistent indexing and UI search latency remain open.
+drive-scale indexing and UI search latency remain open.
 
 The [workspace tests](../docs/designs/blood-workspace.md) now traverse
 both panes with Tab and activate toolbar Back with Enter in release and
@@ -185,12 +185,27 @@ pressure. The worker currently uses a full walk for each repair.
 Each of the 16 slots allows 60 MiB published and 60 MiB staged to leave
 space under the 2 GiB budget. A full slot keeps its previous generation.
 Truncated staging headers require inspection. A denied or replaced
-matching entry currently invalidates its root query. No desktop query
-uses the cache yet. No user folders were scanned for the tests.
-Remaining work includes exclusions and overlap checks against the live
-filesystem, independent polling during long worker jobs, periodic display
-revalidation, the indexed locations UI, scale tests and additional
-predicates.
+matching entry currently invalidates its root query.
+
+On Windows, open Search and choose **Indexed locations**. Add current
+folder checks for overlap and excludes the cache and its ancestors.
+Confirm the path to start indexing. Pause keeps snapshots searchable.
+Resume triggers repair. Remove or Clear retires the selected locations
+before attempting cleanup. Only the writer window can edit the list.
+
+The [panel](index_panel.blood) requests fresh results after 500 ms.
+It hides locations and rows when a worker stalls for one second.
+[Show in folder](index_reveal.blood) rechecks configuration, identity
+and access around a fresh listing. Back saves the query and page and
+reruns the search. Indexed results offer no direct write actions.
+
+The isolated desktop tests use synthetic folders. They exercise cancel,
+cross-window Clear, paging through 101 matches, Show in folder, Back,
+pause, access denial and recovery, resume and removal. Longer repairs
+can interrupt display because scanning and queries share one worker.
+Independent revision polling, sustained broad queries, per-root
+progress, scale measurements and translation of these controls remain
+open. Drive roots remain disabled.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
 ## Baseline checks for cutover

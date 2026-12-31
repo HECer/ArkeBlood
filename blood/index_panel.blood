@@ -1,0 +1,198 @@
+namespace arke
+
+@derive(Eq)
+enum IndexButton {
+    Reveal { position: u64, serial: u64 },
+    Open, Close, Prepare, Confirm, Cancel, Pause, Resume, Remove { id: u64 }, Clear,
+    Retry, Edit { text: str }, Search, Previous, Next,
+}
+
+struct IndexPanel {
+    restore: Option<IndexVisit> = .None,
+    shown: u64 = 0,
+    open: bool = false,
+    busy: bool = false,
+    interrupt: bool = false,
+    writer: bool = false,
+    latest: ConfigRead = ConfigRead {},
+    states: Vec<RepairStatus> = [],
+    pending: Option<IndexAction> = .None,
+    confirm: Option<IndexAction> = .None,
+    preparing: str = "",
+    draft: str = "",
+    query: str = "",
+    error: str = "",
+    first: u64 = 0,
+    due: u64 = 0,
+    last: u64 = 0,
+    unavailable: u64 = 0,
+    serial: u64 = 0,
+    query_id: u64 = 0,
+    view: IndexWindow = IndexWindow {},
+}
+
+fn reset_index_results(mut p: IndexPanel) {
+    p.view = IndexWindow {}
+    p.query = ""
+    p.first = 0
+    p.unavailable = 0
+    p.query_id += 1
+}
+
+fn index_button(mut s: Browser, cmd: IndexButton) {
+    if cmd == .Open {
+        if s.index_panel.open || !s.pane.ready || s.pane.loading ||
+            !s.pane.search_open || s.transfer.busy || s.pane.editing_path || s.chooser { return }
+        s.index_panel = IndexPanel { open: true, busy: s.index_panel.busy, draft: s.pane.draft.clone(), pending: .Some(.Inspect) }
+        return
+    }
+    if !s.index_panel.open { return }
+    if cmd is .Reveal { position, serial } { reveal_index_hit(mut s, position, serial); return }
+    let p = move s.index_panel
+    if cmd == .Close {
+        p = IndexPanel { busy: p.busy }
+    } else if cmd is .Edit { text } && p.confirm is .None {
+        p.draft = text.clone()
+    } else if p.pending is .None {
+        if p.confirm is .Some(_) {
+            if cmd == .Cancel { p.confirm = .None }
+            if cmd == .Confirm { p.pending = p.confirm.take() }
+        } else {
+            let config = p.latest.config
+            if cmd == .Next && p.first + PAGE_SIZE < p.view.results.rows.len() { p.first += PAGE_SIZE }
+            if cmd == .Previous && p.first >= PAGE_SIZE { p.first -= PAGE_SIZE }
+            if cmd == .Search && !p.draft.trim().is_empty() && !config.roots.is_empty() {
+                reset_index_results(mut p)
+                p.query = p.draft.trim().clone()
+                p.due = 0
+                p.error = ""
+            }
+            if p.writer && p.latest.status != 0 {
+                match cmd {
+                    .Prepare => {
+                        p.preparing = s.pane.path.replace("\\", "/")
+                        p.pending = .Some(.Prepare { path: p.preparing.clone() })
+                    }
+                    .Pause => if !config.paused { p.pending = .Some(.Pause { value: true }) }
+                    .Resume => if config.paused { p.pending = .Some(.Pause { value: false }) }
+                    .Remove { id } => {
+                        for root in config.roots {
+                            if root.id == id { p.confirm = .Some(.Remove { id: .Some(id) }) }
+                        }
+                    }
+                    .Clear => if !config.roots.is_empty() { p.confirm = .Some(.Remove { id: .None }) }
+                    .Retry => p.pending = .Some(.Retry)
+                    _ => {}
+                }
+                if p.pending is .Some(_) || p.confirm is .Some(_) {
+                    reset_index_results(mut p)
+                    p.error = ""
+                }
+            }
+        }
+    }
+    if p.pending is .Some(.Pause { value: true }) || p.pending is .Some(.Remove { .. }) { p.interrupt = true }
+    s.index_panel = move p
+}
+
+fn index_ticket(p: IndexPanel, pane: Pane) -> IndexRequest {
+    IndexRequest { config: p.latest.config.revision, generation: p.latest.config.revision,
+        pane: pane.id, revision: pane.revision, query: p.query_id }
+}
+
+fn receive_index(mut p: IndexPanel, pane: Pane, move reply: IndexReply, now: u64) {
+    p.busy = false
+    if p.pending is .None { p.interrupt = false }
+    if !p.open { return }
+    p.last = now
+    p.due = now + 500
+    let changed = p.latest.config.revision != reply.latest.config.revision
+    p.latest = move reply.latest
+    p.states = move reply.states
+    p.writer = reply.writer
+    if changed || p.latest.status == 0 {
+        p.interrupt = false
+        reset_index_results(mut p)
+        p.confirm = .None
+        p.pending = .None
+        p.preparing = ""
+    }
+    if reply.code != 1 {
+        p.view = IndexWindow {}
+        p.error = match reply.code {
+            3 => "Indexed locations changed. Check the list and retry."
+            4 => "Cleanup or publication incomplete. Retry after closing other readers."
+            _ => if !p.preparing.is_empty() { "Choose a separate local NTFS folder outside the index cache." }
+                 else { "Index unavailable. Try again or use Search subfolders." }
+        }
+        p.preparing = ""
+        return
+    }
+    if p.restore.take() is .Some(visit) && !p.latest.config.roots.is_empty() {
+        p.draft = visit.text.clone()
+        p.query = visit.text.clone()
+        p.first = visit.first
+        p.due = 0
+    }
+    if move reply.proof is .Some(proof) && !p.preparing.is_empty() {
+        p.confirm = .Some(.Add { path: p.preparing.clone(), proof: move proof })
+        p.preparing = ""
+    }
+    if move reply.matches is .Some(rows) && p.view.request is .Some(ticket) {
+        let current = index_ticket(p, pane)
+        if accept_index_read(mut p.view, current, .Some(current.config), ticket, p.serial,
+                             reply.started, now, .Some(move rows)) {
+            p.unavailable = reply.unavailable
+            p.shown = p.serial
+            let count = p.view.results.rows.len()
+            if p.first >= count { p.first = if count == 0 { 0 } else { (count - 1) / PAGE_SIZE * PAGE_SIZE } }
+        }
+    }
+}
+
+fn poll_index(mut p: IndexPanel, pane: Pane, jobs: std.sync.Channel<IndexCommand>,
+              replies: std.sync.Channel<IndexReply>, now: u64) -> bool {
+    let redraw = false
+    if replies.try_recv() is .Ok(reply) {
+        receive_index(mut p, pane, move reply, now)
+        redraw = p.open
+    }
+    if !p.open { return false }
+    // Hide paths if a busy worker misses the revision deadline. A later
+    // response must supply a fresh configuration before controls return.
+    if p.latest.status != 0 && (now < p.last || now - p.last >= 1000) {
+        if !p.query.is_empty() {
+            p.restore = .Some(IndexVisit { text: p.query.clone(), first: p.first })
+        }
+        p.latest = ConfigRead {}
+        p.states = []
+        p.pending = .None
+        p.interrupt = false
+        p.confirm = .None
+        p.preparing = ""
+        p.view = IndexWindow {}
+        p.due = 0
+        redraw = true
+    }
+    if p.view.checked is .Some(_) {
+        let current = index_ticket(p, pane)
+        if !index_visible(mut p.view, current, now) { redraw = true }
+    }
+    if p.busy || (p.pending is .None && now < p.due) { return redraw }
+    let action = if p.pending.take() is .Some(command) { move command }
+        else if !p.query.is_empty() && p.latest.status == 1 { IndexAction.Search { text: p.query.clone() } }
+        else { IndexAction.Inspect }
+    if action is .Search { .. } {
+        p.serial += 1
+        let current = index_ticket(p, pane)
+        // The worker rereads the revision before searching and on return.
+        // Dispatch must never prolong an existing on-screen result.
+        let prior = p.view.polled
+        let _ = start_index_read(mut p.view, current, .Some(current.config), p.serial, now)
+        if p.view.checked is .Some(_) { p.view.polled = prior }
+    }
+    let job = IndexCommand { action: move action, revision: p.latest.config.revision, options: pane.options }
+    p.busy = jobs.try_send(move job) is .Ok(_)
+    if !p.busy { p.interrupt = false; p.error = "Index worker is busy. Retry."; p.due = now + 1000; return true }
+    redraw
+}

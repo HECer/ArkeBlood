@@ -21,9 +21,17 @@ fn read_view(move request: ReadRequest, current: std.sync.Atomic<u64>) -> ReadRe
     if request.action is .LoadPreview { .. } || request.action is .ListPage { .. } ||
         current.load(.Acquire) != request.generation { return read_folder(move request, current) }
     let stamp = folder_stamp(request.path)
+    if request.origin is .Some(_) && (stamp.is_empty() || !verify_index_origin(request)) {
+        return ReadResult { request: move request, entries: .None }
+    }
     let reply = read_folder(move request, current)
     if reply.entries is .Some(_) && !stamp.is_empty() && stamp == folder_stamp(reply.request.path) {
         reply.stamp = move stamp
+    }
+    if reply.request.origin is .Some(_) && (reply.stamp.is_empty() || reply.request.reveal_missing ||
+        !verify_index_origin(reply.request)) {
+        reply.entries = .None
+        reply.missing = false
     }
     move reply
 }

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -10,10 +10,12 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath +
             '" -Suite ' + $Suite + ' -Log "' + $output + '"'
-        # All includes the profile checks and seven private navigation sessions.
+        # All includes the profile checks and nine private navigation sessions.
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
             'TransferBaseline' { 7200000 }
+            'IndexMillion' { 7200000 }
+            'IndexBaseline' { 7200000 }
             'SearchBaseline' { 7200000 }
             'Clean' { 3600000 }
             'SettingsOverlap' { 3600000 }
@@ -145,7 +147,7 @@ try {
         }
         return
     }
-    if ($Suite -in 'RustBaseline','TransferBaseline','SearchBaseline') {
+    if ($Suite -in 'RustBaseline','TransferBaseline','SearchBaseline','IndexBaseline') {
         # Optional historical comparison only. Never rebuild or replace
         # an existing reference executable behind the user's back.
         $binary = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/arke.exe'
@@ -154,6 +156,12 @@ try {
         }
         if ($Suite -eq 'SearchBaseline') {
             $binary = Join-Path (Split-Path $binary) 'recursive.exe'
+        }
+        if ($Suite -eq 'IndexBaseline') {
+            $binary = Join-Path (Split-Path $binary) 'saved_index.exe'
+            if ([IO.DriveInfo]::new([IO.Path]::GetTempPath().Substring(0,3)).AvailableFreeSpace -lt 6GB) {
+                throw 'Insufficient space for temporary reference build'
+            }
         }
         if (Test-Path -LiteralPath $binary) { throw 'Baseline already exists' }
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeReference-').FullName
@@ -167,7 +175,52 @@ try {
                 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
                 $env:CARGO_BUILD_JOBS = '2'
                 Invoke-Checked rustc -Vv
-                if ($Suite -eq 'SearchBaseline') {
+                if ($Suite -eq 'IndexBaseline') {
+                    $bin = [IO.Directory]::CreateDirectory("$work/source/crates/core/src/bin")
+                    @'
+// Benchmark host compiled only inside the archived reference checkout.
+use arke_core::{fs::RealFs, index::{Index, BuildProgress, Search}, index_query::{Clock, NameMatch, Query}};
+use std::{fs::File, io::{BufWriter, Write}, path::PathBuf, sync::atomic::AtomicBool, time::Instant};
+
+fn main() {
+    let dir = PathBuf::from(std::env::args_os().nth(1).unwrap());
+    assert!(dir.file_name().unwrap().to_string_lossy().starts_with("ArkeIndexBench-"));
+    let root = dir.join("files");
+    assert_eq!(root.canonicalize().unwrap().parent().unwrap(), dir.canonicalize().unwrap());
+    let saved = dir.join("reference.idx");
+    let start = Instant::now();
+    let progress = BuildProgress::default();
+    let index = Index::build(&RealFs, std::slice::from_ref(&root), 1,
+        &AtomicBool::new(false), &progress, &|| {}, true);
+    assert!(progress.failed_roots.lock().is_empty());
+    let mut out = BufWriter::new(File::create_new(&saved).unwrap());
+    index.write_to(&mut out).unwrap();
+    out.flush().unwrap();
+    out.get_ref().sync_all().unwrap();
+    drop(out);
+    drop(index);
+    println!("build {}", start.elapsed().as_nanos());
+    let start = Instant::now();
+    let index = Index::open(&saved).unwrap();
+    println!("open {}", start.elapsed().as_nanos());
+    let mut matched = None;
+    for text in ["needle", "needle07"] {
+        let start = Instant::now();
+        let mut query = Query::parse(text, Clock::default());
+        query.names = NameMatch::Exact;
+        let result = index.search(&Search { query: &query, limit: 5000, show_hidden: false,
+            threads: 1, within: matched.as_deref(), collect_matched: true, cancel: None });
+        println!("{} {}", text, start.elapsed().as_nanos());
+        assert!(!result.cancelled);
+        matched = result.matched;
+        for hit in result.hits {
+            println!("{} {}", text, hit.path.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/"));
+        }
+    }
+}
+'@ | Set-Content -LiteralPath (Join-Path $bin.FullName 'saved_index.rs') -Encoding utf8NoBOM
+                    Invoke-Checked cargo build --locked --release --package arke-core --bin saved_index
+                } elseif ($Suite -eq 'SearchBaseline') {
                     $bin = [IO.Directory]::CreateDirectory("$work/source/crates/core/src/bin")
                     @'
 //! Temporary comparison host for the historical recursive search service.
@@ -310,6 +363,12 @@ fn main() {
         Invoke-Checked python test_extract.py
         Invoke-Checked python -B test_extract_faults.py
     }
+    if ($Suite -in 'IndexBench','IndexMillion') {
+        $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
+        Invoke-Checked blood build arke.index_bench.main --release -o index_bench.exe
+        Invoke-Checked python -B bench_index.py $Suite
+        return
+    }
     if ($Suite -eq 'SearchCompare') {
         $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
         if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
@@ -383,6 +442,7 @@ fn main() {
     if ($Suite -in 'Settings','Release','All') {
         Invoke-Checked blood build --release -o explorer.exe
         & "$PSScriptRoot/test_settings.ps1" -IsolatedDesktop $IsolatedDesktop -Log $Log
+        & "$PSScriptRoot/test_desktop.ps1" -IndexOnly *>> $Log
     }
     if ($Suite -in 'Release','All') {
         & "$PSScriptRoot/test_desktop.ps1" -Locale de-AT *>> $Log
@@ -393,6 +453,7 @@ fn main() {
     if ($Suite -in 'Delayed','All') {
         Invoke-Checked blood build arke.delayed.main -o delayed.exe
         & "$PSScriptRoot/test_desktop.ps1" -ShutdownOnly *>> $Log
+        & "$PSScriptRoot/test_desktop.ps1" -IndexOnly -Delayed *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -WorkspaceOnly -Delayed *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -Delayed *>> $Log
     }

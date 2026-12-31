@@ -1,6 +1,7 @@
 namespace arke
 
 enum IndexAction {
+    Prepare { path: str },
     Inspect, Add { path: str, proof: IndexProbe }, Pause { value: bool },
     Remove { id: Option<u64> }, Retry, Search { text: str },
 }
@@ -12,6 +13,7 @@ struct IndexCommand {
 }
 
 struct IndexReply {
+    proof: Option<IndexProbe> = .None,
     latest: ConfigRead = ConfigRead {},
     writer: bool = false,
     code: u8 = 0,
@@ -43,12 +45,29 @@ fn index_search_all(mut reply: IndexReply, store: IndexCache, latest: ConfigRead
     reply.code = 1
 }
 
+fn can_enroll(base: str, latest: ConfigRead, path: str) -> Option<IndexProbe> needs { RenameWin } {
+    if latest.status == 0 || !index_source_allowed(path) ||
+        latest.config.roots.len() + latest.config.retired.len() >= 16 { return .None }
+    // Recursive watches cover the whole tree. Avoid watching our own writes.
+    let profile = std.text.lower(base.replace("\\", "/"))
+    let key = std.text.lower(path)
+    if profile == key || profile.starts_with("${key}/") { return .None }
+    let proof = probe_index(path, "", ListingOptions { show_hidden: true }) ?? return .None
+    if !proof.folder { return .None }
+    let candidate = IndexedRoot { id: 0, path: path.clone(), volume: proof.stamp[0],
+                                  low: proof.stamp[1], high: proof.stamp[2] }
+    for existing in latest.config.roots {
+        if roots_overlap(existing, candidate) { return .None }
+    }
+    .Some(move proof)
+}
+
 fn index_command(mut store: IndexCache, mut repairs: IndexRepairs, base: str, job: IndexCommand,
                  stop: std.sync.Atomic<bool>) -> IndexReply needs { RenameWin } {
     let reply = IndexReply { started: RenameWin.tick_ms() }
     if store.status != 1 {
         let _ = close_index_cache(mut store)
-        store = open_index_cache(base, job.action is .Add { .. }, true)
+        store = open_index_cache(base, job.revision == 0 && job.action is .Add { .. }, true)
     }
     let latest = read_index_config(store)
     if latest.status == 0 { stop_repairs(mut repairs); return reply }
@@ -56,11 +75,18 @@ fn index_command(mut store: IndexCache, mut repairs: IndexRepairs, base: str, jo
         reply.code = 1
     } else if latest.config.revision != job.revision {
         reply.code = 3
+    } else if job.action is .Prepare { path } && store.status != 2 {
+        reply.proof = can_enroll(base, latest, path)
+        if reply.proof is .Some(_) { reply.code = 1 }
     } else if job.action is .Search { text } {
         index_search_all(mut reply, store, latest, text, job.options, stop)
     } else if store.status == 1 {
         match job.action {
-            .Add { path, proof } => reply.code = enroll_index_root(store, latest, path, proof)
+            .Add { path, proof } => {
+                if can_enroll(base, latest, path) is .Some(_) {
+                    reply.code = enroll_index_root(store, latest, path, proof)
+                }
+            }
             .Remove { id } => {
                 reply.code = retire_index_roots(store, latest, id)
                 if reply.code == 1 {
@@ -98,19 +124,23 @@ fn index_worker(base: str, jobs: std.sync.Channel<IndexCommand>, replies: std.sy
     defer stop_repairs(mut repairs)
     let latest = read_index_config(store)
     let opts = ListingOptions {}
+    let initialized = false
     let next_config: u64 = 0
     loop {
         match jobs.recv_timeout(100000000) {
             .Err(.Closed) => return
             .Err(.Timeout) => {}
             .Ok(job) => {
+                initialized = true
                 opts = job.options
                 let reply = index_command(mut store, mut repairs, base, job, stop)
                 latest = reply.latest.clone()
                 if replies.send(move reply) is .Err(_) { return }
             }
         }
-        if stop.load(.Acquire) { return }
+        // A pending Pause or Remove interrupts a scan without killing the
+        // worker. Only channel closure ends this service.
+        if stop.load(.Acquire) || !initialized { continue }
         let now = RenameWin.tick_ms()
         if now >= next_config {
             if store.status == 1 || store.status == 2 { latest = read_index_config(store) }

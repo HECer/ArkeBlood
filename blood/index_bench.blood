@@ -1,0 +1,51 @@
+namespace arke
+
+// Synthetic, opt-in comparison entry point. Never use the desktop profile.
+pub fn arke.index_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 1 { return 2 }
+    let base = args[0]
+    let name = std.path.file_name_in(std.path.host_flavor(), base) ?? ""
+    if !name.starts_with("ArkeIndexBench-") { return 3 }
+    provide { RenameWin } {
+        let path = base.replace("\\", "/")
+        let folder = "${path}/files"
+        let store = open_index_cache(base, true, true)
+        defer { let _ = close_index_cache(mut store) }
+        let before = read_index_config(store)
+        if store.status != 1 || before.status != 2 { return 4 }
+        let proof = can_enroll(base, before, folder) ?? return 5
+        if enroll_index_root(store, before, folder, proof) != 1 { return 6 }
+        let config = read_index_config(store)
+        if config.status != 1 || config.config.roots.len() != 1 { return 7 }
+        let root = config.config.roots[0]
+        let revision = config.config.revision
+        let opts = ListingOptions { dot_hidden: true }
+        let stop = std.sync.Atomic.new<bool>(false)
+        defer { let _ = std.sync.Atomic.into_inner(move stop) }
+        let start = std.sys.Clock.now()
+        let watch_id = watch_index_root(root)
+        defer RenameWin.index_unwatch(watch_id)
+        let file = stage_snapshot(store, revision, root, opts, watch_id, stop)
+        if !finish_snapshot(store, revision, root, file, watch_id, stop) { return 8 }
+        let built = std.sys.Clock.now()
+        std.sys.Stdio.write_out("build ${built-start}\n")?
+        if !close_index_cache(mut store) { return 9 }
+        let opening = std.sys.Clock.now()
+        store = open_index_cache(base, false, false)
+        let saved = read_index_config(store)
+        if saved.status != 1 || saved.config.roots.len() != 1 { return 10 }
+        let opened = std.sys.Clock.now()
+        std.sys.Stdio.write_out("open ${opened-opening}\n")?
+        for text in ["needle", "needle07"] {
+            let time = std.sys.Clock.now()
+            let hits = query_snapshot(store, saved.config.revision, saved.config.roots[0], opts,
+                                      parse_clauses(text, true), stop) ?? return 11
+            let end = std.sys.Clock.now()
+            if hits.capped { return 12 }
+            std.sys.Stdio.write_out("$text ${end-time}\n")?
+            for row in hits.rows { std.sys.Stdio.write_out("$text ${row.item.name}\n")? }
+        }
+        return 0
+    }
+}

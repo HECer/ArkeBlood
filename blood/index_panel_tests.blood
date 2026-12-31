@@ -1,0 +1,36 @@
+namespace arke
+
+test "indexed locations require confirmation and cancel holds no path proof" {
+    let s = browser("C:/books")
+    s.pane.ready = true
+    s.pane.search_open = true
+    s.pane.loading = false
+    handle(mut s, .Index { cmd: .Open })
+    assert s.index_panel.open && s.index_panel.pending is .Some(.Inspect)
+    s.index_panel.pending = .None
+    s.index_panel.latest = ConfigRead { status: 2 }
+    s.index_panel.writer = true
+    handle(mut s, .Index { cmd: .Prepare })
+    assert s.index_panel.pending is .Some(.Prepare { .. })
+    s.index_panel.pending = .None
+    let proof = IndexProbe { folder: true, stamp: Vec.filled<u64>(8, 1) }
+    let reply = IndexReply { code: 1, writer: true, latest: ConfigRead { status: 2 }, proof: .Some(move proof) }
+    receive_index(mut s.index_panel, s.pane, move reply, 10)
+    assert s.index_panel.confirm is .Some(.Add { .. }) && s.index_panel.pending is .None
+    handle(mut s, .Index { cmd: .Cancel })
+    handle(mut s, .Index { cmd: .Confirm })
+    assert s.index_panel.confirm is .None && s.index_panel.pending is .None
+}
+
+test "a stalled worker hides locations and results before the next reply" {
+    let jobs = std.sync.Channel.new<IndexCommand>(1)
+    let replies = std.sync.Channel.new<IndexReply>(1)
+    defer std.sync.Channel.release(move jobs)
+    defer std.sync.Channel.release(move replies)
+    let s = browser("C:/books")
+    let conf = IndexConfig { revision: 1, roots: [fixture_root(1, "C:/books")] }
+    let p = IndexPanel { open: true, busy: true, last: 10, latest: ConfigRead { status: 1, config: move conf } }
+    assert !poll_index(mut p, s.pane, jobs, replies, 1009)
+    assert poll_index(mut p, s.pane, jobs, replies, 1010)
+    assert p.latest.config.roots.is_empty() && p.view.results.rows.is_empty()
+}
