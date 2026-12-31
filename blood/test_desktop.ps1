@@ -196,9 +196,23 @@ public static class ArkeInput {
         if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
         [ArkeInput]::Key($window, 13)
         Wait-Control $child
-        Invoke-Control Back
+        Invoke-Control Tabs
+        Wait-Control 'Back history'
+        Invoke-Control 'Back history'
+        Wait-Control "1  $root"
+        Send-BrowserKey 27
+        Wait-Control $child
+        Invoke-Control Tabs
+        Wait-Control 'Back history'
+        Invoke-Control 'Back history'
+        Wait-Control "1  $root"
+        Invoke-Control "1  $root"
         Wait-Control $root
-        Invoke-Control Forward
+        Invoke-Control Tabs
+        Wait-Control 'Forward history'
+        Invoke-Control 'Forward history'
+        Wait-Control "1  $child"
+        Invoke-Control "1  $child"
         Wait-Control $child
         Invoke-Control Search
         Wait-Control 'Search names'

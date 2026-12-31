@@ -45,7 +45,9 @@ fn open_side(mut s: Browser, path: str) {
     if s.split { return }
     s.serial += 1
     s.other = Pane { id: s.serial, right: true, path: path.clone(), options: s.pane.options }
-    s.other_location = 0
+    // Both sides must have distinct initial visits for history jumps.
+    s.sequence += 1
+    s.other_location = s.sequence
     s.split = true
     s.divider = 50
     exchange_panes(mut s)

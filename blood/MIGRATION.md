@@ -25,6 +25,14 @@ delayed builds. [Direct tab input](BENCHMARKS.md#direct-tab-input-with-20-tabs)
 measures access to distinct listings. Screen reader checks, exact frame
 latency and equivalent historical Rust tab timings remain open.
 
+The Tabs menu lists up to 15 destinations per direction. A jump reads
+the requested folder before moving visits between stacks. Native tests
+cover the historical twelve-step cross-tab sequence, pinned navigation,
+duplicate leaf names, discarded visits, cancellation and split isolation.
+Release and delayed desktop runs exercise Escape and both directions with
+a Unicode path. The Rust toolbar context menu, tooltip behavior and
+navigation group placement are still outstanding.
+
 Up selects the folder just left and opens its page in the parent listing.
 The pinned origin stays in place. Selection uses the listed directory name
 and kind, so a file at that name is ignored. A replacement directory with
@@ -57,7 +65,7 @@ They require no Rust compiler. A shallow checkout can still build the app.
 
 The twelve application crates contain 6,015 test declarations. The tools
 contain another 60 and vendored dependencies contain 821. Execution counts
-vary with macros, platform gates and ignored tests. The seven links
+vary with macros, platform gates and ignored tests. The fourteen links
 describe overlapping assertions in the tab tests. They do not establish
 complete coverage of those Rust scenarios.
 

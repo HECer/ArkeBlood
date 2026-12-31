@@ -2,6 +2,8 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    ShowHistory { forward: bool }, HideHistory,
+    Jump { pane: u64, tab: u64, visit: u64, forward: bool },
     FolderTab { id: u64, revision: u64, index: u64, background: bool },
     CloseRequest, Stay, StopClose, Acknowledge,
     AskOther { moving: bool, revision: u64, target: u64 }, ConfirmOther { keep: bool, revision: u64, target: u64 },
@@ -21,6 +23,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    history_menu: Option<bool> = .None,
     tabs: Tabs = Tabs {},
     tab_menu: bool = false,
     chooser: bool = false,
@@ -238,6 +241,8 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
     if move result.entries is .Some(entries) {
         if result.request.action is .Cross { id, forward } {
             if !commit_boundary(mut s, id, forward) { s.pane.status = ""; return }
+        } else if result.request.action is .Jump { pane, visit, forward, .. } {
+            if pane != s.pane.id || !commit_jump(mut s, visit, forward) { s.pane.status = ""; return }
         } else if result.request.action == .Back {
             s.pane.forward.push(location(s))
             let last = s.pane.history.pop() ?? Location { path: "", query: SearchSpec {}, first: 0 }
@@ -263,7 +268,7 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.pane.query = move result.request.query
         s.pane.notice = move result.notice
         match result.request.action {
-            .Back | .Forward | .Visit | .Recover | .Up | .Choose { .. } | .EndSearch => {
+            .Back | .Forward | .Jump { .. } | .Visit | .Recover | .Up | .Choose { .. } | .EndSearch => {
                 s.pane.editing_path = false
                 s.pane.draft = s.pane.query.text.clone()
                 s.pane.search_open = !s.pane.draft.is_empty()
@@ -375,6 +380,22 @@ fn handle(mut s: Browser, action: Action) {
             choose_folder(mut s, target)
         }
         if action != .Changed { return }
+    }
+    if action is .Jump { pane, tab, visit, forward } {
+        s.history_menu = .None
+        jump_history(mut s, pane, tab, visit, forward)
+        return
+    }
+    if s.history_menu is .Some(_) {
+        if action == .HideHistory { s.history_menu = .None }
+        if action != .Changed { return }
+    }
+    if action is .ShowHistory { forward } {
+        if !s.transfer.busy && !s.pane.editing_path && history_count(s, forward) > 0 {
+            s.tab_menu = false
+            s.history_menu = .Some(forward)
+        }
+        return
     }
     if action == .Chooser && !s.transfer.busy {
         s.chooser = true
@@ -528,7 +549,7 @@ fn handle(mut s: Browser, action: Action) {
         }
         .Forward => {
             if history_tab(mut s, true) { return }
-            if !s.pane.forward.is_empty() {
+            if !s.tabs.items[s.tabs.active].pinned && !s.pane.forward.is_empty() {
                 let last = s.pane.forward[s.pane.forward.len()-1].path.clone()
                 navigate(mut s, last, action)
             }
@@ -539,7 +560,7 @@ fn handle(mut s: Browser, action: Action) {
                 navigate(mut s, path, .EndSearch)
             } else if history_tab(mut s, false) {
                 return
-            } else if !s.pane.history.is_empty() {
+            } else if !s.tabs.items[s.tabs.active].pinned && !s.pane.history.is_empty() {
                 let last = s.pane.history[s.pane.history.len() - 1].path.clone()
                 navigate(mut s, last, action)
             }
@@ -601,6 +622,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             return
         }
         if s.chooser { draw_chooser(s, mut v); return }
+        if s.history_menu is .Some(forward) { draw_history(s, forward, mut v); return }
         draw_tabs(s, mut v)
         v.key(.Char { ch: 108 }, ui.Mods { cmd: true }, .EditPath)
         v.key(.Char { ch: 100 }, ui.Mods { opt: true }, .EditPath)

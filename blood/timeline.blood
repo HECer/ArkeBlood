@@ -26,25 +26,33 @@ fn switched(mut t: Tabs, from: u64) {
     t.ahead.clear()
 }
 
-fn history_tab(mut s: Browser, forward: bool) -> bool {
-    if s.tabs.local_only { return false }
+fn history_target(s: Browser, forward: bool) -> u64 {
+    let none = s.tabs.items.len()
+    if s.tabs.local_only { return none }
     let at = s.tabs.active
     let current = s.tabs.items[at]
     let edge = if forward {
-        if s.tabs.ahead.is_empty() { return false }
+        if s.tabs.ahead.is_empty() { return none }
         s.tabs.ahead[s.tabs.ahead.len()-1].clone()
     } else {
-        if s.tabs.back.is_empty() { return false }
+        if s.tabs.back.is_empty() { return none }
         s.tabs.back[s.tabs.back.len()-1].clone()
     }
     let id = if forward { edge.target } else { edge.source }
     let index = tab_index(s.tabs, id)
-    if index == s.tabs.items.len() { return false }
+    if index == none { return none }
     if forward {
         if edge.source != current.id || edge.source_location != current.location ||
-            edge.target_location != s.tabs.items[index].location { return false }
+            edge.target_location != s.tabs.items[index].location { return none }
     } else if edge.target != current.id || edge.target_location != current.location ||
-        edge.source_location != s.tabs.items[index].location { return false }
+        edge.source_location != s.tabs.items[index].location { return none }
+    index
+}
+
+fn history_tab(mut s: Browser, forward: bool) -> bool {
+    let index = history_target(s, forward)
+    if index == s.tabs.items.len() { return false }
+    let id = s.tabs.items[index].id
     let target = s.tabs.items[index].pane
     advance_read(mut s)
     s.pane.loading = true
@@ -59,7 +67,7 @@ fn history_tab(mut s: Browser, forward: bool) -> bool {
 
 fn commit_boundary(mut s: Browser, id: u64, forward: bool) -> bool {
     let at = tab_index(s.tabs, id)
-    if at == s.tabs.items.len() { return false }
+    if at == s.tabs.items.len() || at != history_target(s, forward) { return false }
     if forward {
         let edge = try { s.tabs.ahead.pop()? } catch { std.NotFound {} => return false }
         s.tabs.back.push(move edge)

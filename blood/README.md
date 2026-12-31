@@ -31,6 +31,11 @@ local path to switch to a matching pane or open a new tab. Use
 folder, choose a numbered row to return to that particular tab and pane.
 Recent folders are matched by path. Back and Forward follow tab switches
 by default. Use the history control under **Tabs** to change the scope.
+Choose **Tabs → Back history** or **Forward history** to jump directly
+to one of the nearest 15 destinations. A pending tab switch appears first,
+followed by visits in this pane. Escape closes the list. A failed jump
+leaves both directions unchanged. Pinned tabs allow switches to other tabs
+and keep their own folder locked.
 
 **Ctrl+Enter** opens up to eight selected folders in listing order and
 activates the first one. Files in a mixed selection are skipped. The other

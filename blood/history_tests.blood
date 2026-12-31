@@ -1,0 +1,180 @@
+namespace arke
+
+fn finish_history_read(mut s: Browser) needs { std.sys.Fs } {
+    let reply = read_pending(mut s)
+    finish_read(mut s, move reply)
+}
+
+fn history_visit(mut s: Browser, path: str) needs { std.sys.Fs } {
+    navigate(mut s, path, .Visit)
+    finish_history_read(mut s)
+    assert s.pane.path == path
+}
+
+fn history_row(s: Browser, offset: u64, forward: bool) -> Action {
+    let stack = if forward { s.pane.forward } else { s.pane.history }
+    .Jump { pane: s.pane.id, tab: 0, visit: stack[stack.len()-1-offset].id, forward: forward }
+}
+
+test "history jumps preserve skipped visits in both directions" {
+    provide { std.sys.MemFs } {
+        for name in ["a","b","c","d","e"] { std.sys.Fs.make_dir_all("/$name")? }
+        let s = browser("/a")
+        finish_history_read(mut s)
+        for path in ["/b","/c","/d","/e"] { history_visit(mut s, path) }
+        handle(mut s, .ShowHistory { forward: false })
+        let row = history_row(s, 2, false)
+        handle(mut s, row)
+        assert s.pane.history.len() == 4 && s.pane.forward.is_empty()
+        finish_history_read(mut s)
+        assert s.pane.path == "/b" && s.pane.history.len() == 1
+        assert s.pane.forward.len() == 3 && s.pane.forward[2].path == "/c"
+        assert s.history_menu is .None
+        handle(mut s, .Back)
+        finish_history_read(mut s)
+        assert s.pane.path == "/a"
+        for path in ["/b","/c"] {
+            handle(mut s, .Forward)
+            finish_history_read(mut s)
+            assert s.pane.path == path
+        }
+        let last = history_row(s, 1, true)
+        handle(mut s, last)
+        finish_history_read(mut s)
+        assert s.pane.path == "/e" && s.pane.history.len() == 4 && s.pane.forward.is_empty()
+    }
+}
+
+test "history menu excludes empty directions and caps each list at fifteen" {
+    provide { std.sys.MemFs } {
+        for i in 0..20 { std.sys.Fs.make_dir_all("/d$i")? }
+        let s = browser("/d0")
+        finish_history_read(mut s)
+        handle(mut s, .ShowHistory { forward: false })
+        assert s.history_menu is .None
+        for i in 1..20 { history_visit(mut s, "/d$i") }
+        assert history_count(s, false) == 15 && history_count(s, true) == 0
+        let last = history_row(s, 14, false)
+        handle(mut s, last)
+        finish_history_read(mut s)
+        assert s.pane.path == "/d4" && history_count(s, true) == 15
+    }
+}
+
+test "history rows follow visit IDs across navigation and ignore discarded branches" {
+    provide { std.sys.MemFs } {
+        for path in ["/one/src","/two/src","/b","/c","/e"] { std.sys.Fs.make_dir_all(path)? }
+        let s = browser("/one/src")
+        finish_history_read(mut s)
+        for path in ["/two/src","/b","/c"] { history_visit(mut s, path) }
+        let row = history_row(s, 1, false)
+        history_visit(mut s, "/e")
+        handle(mut s, row)
+        finish_history_read(mut s)
+        assert s.pane.path == "/two/src" && s.pane.forward.len() == 3
+        let discarded = history_row(s, 2, true)
+        history_visit(mut s, "/b")
+        handle(mut s, discarded)
+        assert !s.pane.loading && s.pane.path == "/b"
+    }
+}
+
+test "pinned tabs keep local history locked but allow cross-tab returns" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/sub")?
+        std.sys.Fs.make_dir_all("/other")?
+        let s = browser("/other")
+        finish_history_read(mut s)
+        history_visit(mut s, "/library")
+        tab_command(mut s, .TogglePin)
+        history_visit(mut s, "/library/sub")
+        assert s.tabs.items.len() == 2 && s.tabs.items[0].pinned
+        let first = s.tabs.items[0]
+        handle(mut s, .Jump { pane: s.pane.id, tab: first.id, visit: first.location, forward: false })
+        finish_history_read(mut s)
+        assert s.tabs.active == 0 && s.pane.path == "/library"
+        assert history_count(s, false) == 0 && history_count(s, true) == 1
+        handle(mut s, .Back)
+        assert !s.pane.loading && s.tabs.items.len() == 2 && s.pane.path == "/library"
+        handle(mut s, .Forward)
+        finish_history_read(mut s)
+        assert s.pane.path == "/library/sub"
+    }
+}
+
+test "split history ignores another pane's rows and cancelled jumps" {
+    provide { std.sys.MemFs } {
+        for path in ["/a","/b","/c","/d"] { std.sys.Fs.make_dir_all(path)? }
+        let s = browser("/a")
+        finish_history_read(mut s)
+        history_visit(mut s, "/b")
+        let left = s.pane.id
+        let row = history_row(s, 0, false)
+        open_side(mut s, "/c")
+        focus_side(mut s, s.other.id)
+        finish_history_read(mut s)
+        history_visit(mut s, "/d")
+        handle(mut s, row)
+        assert !s.pane.loading && s.pane.path == "/d"
+        focus_side(mut s, left)
+        handle(mut s, row)
+        let late = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move late)
+        assert s.pane.path == "/b" && s.pane.forward.is_empty()
+        handle(mut s, row)
+        finish_history_read(mut s)
+        assert s.pane.path == "/a" && s.other.path == "/d" && s.other.history.len() == 1
+    }
+}
+
+test "failed history jump leaves the timeline alone" {
+    provide { std.sys.MemFs } {
+        for path in ["/a","/b","/c"] { std.sys.Fs.make_dir_all(path)? }
+        let s = browser("/a")
+        finish_history_read(mut s)
+        history_visit(mut s, "/b")
+        history_visit(mut s, "/c")
+        let row = history_row(s, 1, false)
+        std.sys.Fs.remove_tree("/a")?
+        handle(mut s, row)
+        finish_history_read(mut s)
+        assert s.pane.path == "/c" && s.pane.history.len() == 2 && s.pane.forward.is_empty()
+        handle(mut s, .Back)
+        finish_history_read(mut s)
+        assert s.pane.path == "/b"
+    }
+}
+
+test "history jumps and tab switches round trip across twelve steps" {
+    provide { std.sys.MemFs } {
+        for path in ["/a","/b","/c","/d","/e","/f"] { std.sys.Fs.make_dir_all(path)? }
+        let s = browser("/a")
+        finish_history_read(mut s)
+        history_visit(mut s, "/b")
+        new_tab(mut s, "/c", false)
+        finish_history_read(mut s)
+        history_visit(mut s, "/d")
+        history_visit(mut s, "/e")
+        activate_tab(mut s, 0)
+        finish_history_read(mut s)
+        history_visit(mut s, "/f")
+        activate_tab(mut s, 1)
+        finish_history_read(mut s)
+        assert history_count(s, false) == 3 && history_target(s, false) == 0
+        let row = history_row(s, 1, false)
+        handle(mut s, row)
+        finish_history_read(mut s)
+        assert s.pane.path == "/c"
+        for path in ["/f","/b","/c","/b","/a"] {
+            handle(mut s, .Back)
+            finish_history_read(mut s)
+            assert s.pane.path == path
+        }
+        for path in ["/b","/c","/b","/f","/c","/d","/e"] {
+            handle(mut s, .Forward)
+            finish_history_read(mut s)
+            assert s.pane.path == path
+        }
+    }
+}

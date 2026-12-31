@@ -19,6 +19,20 @@ LINKS = {
         "reopen_duplicate_and_close_other_tabs": "tab groups preserve pinned order, reopen position and never reuse ids",
     },
     "crates/app/src/tests/tabs.rs": {
+        "history_menu_jumps_back_and_keeps_forward_consistent":
+            "history jumps preserve skipped visits in both directions",
+        "history_menu_is_empty_without_history_and_capped":
+            "history menu excludes empty directions and caps each list at fifteen",
+        "a_history_menu_row_goes_to_its_folder_after_the_history_moved":
+            "history rows follow visit IDs across navigation and ignore discarded branches",
+        "a_history_jump_that_fails_leaves_the_timeline_alone":
+            "failed history jump leaves the timeline alone",
+        "history_jumps_and_the_timeline_round_trip_across_tabs":
+            "history jumps and tab switches round trip across twelve steps",
+        "a_pinned_tab_opens_other_folders_in_a_new_tab":
+            "pinned tabs keep local history locked but allow cross-tab returns",
+        "a_history_jump_on_the_other_side_of_a_split":
+            "split history ignores another pane's rows and cancelled jumps",
         "up_from_a_pinned_tab_selects_where_it_came_from":
             "Up from a pinned tab selects the source folder and preserves the pin",
         "pinned_tabs_stay_first_and_survive_bulk_closes":

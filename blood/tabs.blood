@@ -263,6 +263,10 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
             if !t.closed.is_empty() { v.button("reopen", "Reopen", .Tab { cmd: .Reopen }) }
         }
         v.row("tabExtra", ui.Box { gap: 5.0 }) { mut v =>
+            if !s.transfer.busy && !s.pane.editing_path {
+                if history_count(s, false) > 0 { v.button("backList", "Back history", .ShowHistory { forward: false }) }
+                if history_count(s, true) > 0 { v.button("forwardList", "Forward history", .ShowHistory { forward: true }) }
+            }
             v.button("scope", if t.local_only { "History in this tab" } else { "History across tabs" }, .Tab { cmd: .Scope })
             if s.transfer.selected.len() > 0 { v.button("openFolders", "Open selected folders", .PickFolders) }
         }
