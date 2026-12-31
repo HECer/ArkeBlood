@@ -1,0 +1,28 @@
+namespace arke
+
+test "a dropped index event expires after one day including during pressure" {
+    let task = RootRepair { status: .Current, last_good: 100 }
+    repair_event(mut task, 0, REPAIR_DAY + 99)
+    assert !repair_ready(mut task, REPAIR_DAY + 99, false)
+    repair_event(mut task, 0, REPAIR_DAY + 100)
+    assert task.status == .Waiting
+    assert !repair_ready(mut task, REPAIR_DAY + 100, true)
+    assert task.status == .Deferred
+    assert !repair_ready(mut task, REPAIR_DAY + 5099, false)
+    assert repair_ready(mut task, REPAIR_DAY + 5100, false)
+}
+
+test "index bursts coalesce and lost events trigger immediate reconciliation" {
+    let task = RootRepair { status: .Current }
+    for i in 0..250 { repair_event(mut task, 1, i) }
+    assert !repair_ready(mut task, 249, false)
+    assert repair_ready(mut task, 250, false)
+    task.status = .Current
+    repair_event(mut task, 2, 300)
+    assert repair_ready(mut task, 300, false)
+    repair_failure(mut task, 300)
+    assert !repair_ready(mut task, 799, false)
+    assert repair_ready(mut task, 800, false)
+    for i in 0..32 { repair_failure(mut task, i) }
+    assert task.retry == 30000 && task.due == 30031
+}

@@ -1,0 +1,124 @@
+namespace arke
+
+const REPAIR_DAY: u64 = 86400000
+
+@derive(Copy, Eq)
+enum RepairStatus { Waiting, Current, Backoff, Deferred }
+
+struct RootRepair {
+    watch_id: u64 = 0,
+    status: RepairStatus = .Waiting,
+    due: u64 = 0,
+    last_good: u64 = 0,
+    retry: u64 = 500,
+}
+
+struct IndexRepairs {
+    revision: u64 = 0,
+    options: ListingOptions = ListingOptions {},
+    tasks: Vec<RootRepair> = [],
+    next: u64 = 0,
+}
+
+fn stop_repairs(mut state: IndexRepairs) needs { RenameWin } {
+    for task in state.tasks { RenameWin.index_unwatch(task.watch_id) }
+    state = IndexRepairs {}
+}
+
+fn sync_repairs(mut state: IndexRepairs, store: IndexCache, latest: ConfigRead,
+                opts: ListingOptions) needs { RenameWin } {
+    if store.status != 1 || latest.status != 1 || latest.config.paused {
+        stop_repairs(mut state)
+        return
+    }
+    if state.revision == latest.config.revision && state.options.show_hidden == opts.show_hidden &&
+        state.options.dot_hidden == opts.dot_hidden { return }
+    stop_repairs(mut state)
+    state.revision = latest.config.revision
+    state.options = opts
+    for _i in 0..latest.config.roots.len() { state.tasks.push(RootRepair {}) }
+}
+
+// Time is monotonic. A lost event cannot leave a root fresh indefinitely.
+// A burst schedules one repair and cannot postpone it forever.
+fn repair_event(mut task: RootRepair, event: i32, now: u64) {
+    if task.status == .Current {
+        if event != 0 || now < task.last_good || now - task.last_good >= REPAIR_DAY {
+            task.status = .Waiting
+            task.due = if event == 1 { now + 250 } else { now }
+        }
+    }
+}
+
+fn repair_failure(mut task: RootRepair, now: u64) {
+    task.status = .Backoff
+    task.due = now + task.retry
+    if task.retry < 30000 {
+        task.retry *= 2
+        if task.retry > 30000 { task.retry = 30000 }
+    }
+}
+
+fn repair_ready(mut task: RootRepair, now: u64, pressure: bool) -> bool {
+    if task.status == .Current || now < task.due { return false }
+    if pressure {
+        task.status = .Deferred
+        task.due = now + 5000
+        return false
+    }
+    true
+}
+
+// Called between commands. Leave the other roots attached during a walk.
+// At most one scan per pass. New events or overflow invalidate the pending
+// publication, and a failed watch is closed before retrying attachment.
+fn repair_pass(mut state: IndexRepairs, store: IndexCache, latest: ConfigRead, opts: ListingOptions,
+               stop: std.sync.Atomic<bool>, now: u64, pressure: bool) -> bool needs { RenameWin } {
+    sync_repairs(mut state, store, latest, opts)
+    let count = state.tasks.len()
+    let changed = false
+    for i in 0..count {
+        let handle = state.tasks[i].watch_id
+        let event: i32 = if handle == 0 { 0 } else { RenameWin.index_poll(handle) }
+        let prior = state.tasks[i].status
+        if event < 0 {
+            RenameWin.index_unwatch(handle)
+            state.tasks[i].watch_id = 0
+            repair_failure(mut state.tasks[i], now)
+        } else { repair_event(mut state.tasks[i], event, now) }
+        if state.tasks[i].status != prior { changed = true }
+    }
+    for offset in 0..count {
+        if stop.load(.Acquire) { break }
+        let i = (state.next + offset) % count
+        let prior = state.tasks[i].status
+        if !repair_ready(mut state.tasks[i], now, pressure) {
+            if state.tasks[i].status != prior { changed = true }
+            continue
+        }
+        state.next = (i + 1) % count
+        let root = latest.config.roots[i]
+        if state.tasks[i].watch_id == 0 { state.tasks[i].watch_id = watch_index_root(root) }
+        let handle = state.tasks[i].watch_id
+        let file = stage_snapshot(store, latest.config.revision, root, opts, handle, stop)
+        let done = finish_snapshot(store, latest.config.revision, root, file, handle, stop)
+        let ended = RenameWin.tick_ms()
+        if done {
+            state.tasks[i].last_good = ended
+            state.tasks[i].status = .Current
+            state.tasks[i].retry = 500
+            let event = RenameWin.index_poll(handle)
+            if event < 0 {
+                RenameWin.index_unwatch(handle)
+                state.tasks[i].watch_id = 0
+                repair_failure(mut state.tasks[i], ended)
+            } else { repair_event(mut state.tasks[i], event, ended) }
+        } else {
+            RenameWin.index_unwatch(handle)
+            state.tasks[i].watch_id = 0
+            repair_failure(mut state.tasks[i], ended)
+        }
+        return true
+    }
+    changed
+}

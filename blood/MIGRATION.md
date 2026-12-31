@@ -173,16 +173,24 @@ snapshot and retry. A separate disposable package injects failures.
 The fixture attaches a recursive directory watch before staging a new
 generation. It changes a nested file after enumeration and verifies the
 pending event prevents publication. A normal scan publishes successfully.
-Ongoing watches after publication and restart repair remain worker tasks.
+The [worker](index_worker.blood) keeps watches open across queries and
+repairs one folder at a time. It checks for changes every 100 ms while
+idle, coalesces events for 250 ms, retries failures with delays from
+500 ms to 30 seconds and schedules a daily full repair. It also repairs
+on restart and resume. The [live fixture](index_service_fixture.blood)
+checks automatic refresh, pause, a stale revision and resume. Injected
+clock tests exercise missed events, bursts, overflow and deferral under
+pressure. The worker currently uses a full walk for each repair.
 
 Each of the 16 slots allows 60 MiB published and 60 MiB staged to leave
 space under the 2 GiB budget. A full slot keeps its previous generation.
 Truncated staging headers require inspection. A denied or replaced
 matching entry currently invalidates its root query. No desktop query
 uses the cache yet. No user folders were scanned for the tests.
-Remaining work includes automatic watch and repair, exclusions and
-overlap checks against the live filesystem, periodic revalidation,
-workers, indexed locations UI, scale tests and additional predicates.
+Remaining work includes exclusions and overlap checks against the live
+filesystem, independent polling during long worker jobs, periodic display
+revalidation, the indexed locations UI, scale tests and additional
+predicates.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
 ## Baseline checks for cutover

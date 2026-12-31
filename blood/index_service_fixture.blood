@@ -1,0 +1,63 @@
+namespace arke
+
+fn fixture_command(jobs: std.sync.Channel<IndexCommand>, replies: std.sync.Channel<IndexReply>, move action: IndexAction, revision: u64) -> IndexReply needs { std.sys.Clock } {
+    let job = IndexCommand { action: move action, revision: revision, options: ListingOptions { dot_hidden: true } }
+    if jobs.try_send(move job) is .Err(_) { return IndexReply {} }
+    match replies.recv_timeout(10000000000) {
+        .Ok(reply) => reply.clone()
+        _ => IndexReply {}
+    }
+}
+
+fn await_index_count(jobs: std.sync.Channel<IndexCommand>, replies: std.sync.Channel<IndexReply>, revision: u64, count: u64) -> bool needs { std.sys.Clock } {
+    for _i in 0..50 {
+        let reply = fixture_command(jobs, replies, .Search { text: "ext:txt" }, revision)
+        if reply.code != 1 { return false }
+        if reply.unavailable == 0 && reply.matches is .Some(batch) && batch.rows.len() == count &&
+            reply.states.len() == 1 && reply.states[0] == .Current { return true }
+        let _ = replies.recv_timeout(100000000)
+    }
+    false
+}
+
+fn service_scenario(jobs: std.sync.Channel<IndexCommand>, replies: std.sync.Channel<IndexReply>, pause: bool) -> u8 needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let first = fixture_command(jobs, replies, .Inspect, 0)
+    if first.code != 1 || !first.writer || first.latest.config.revision != 1 { return 121 }
+    if !await_index_count(jobs, replies, 1, if pause { 2 } else { 1 }) { return 122 }
+    if pause {
+        let paused = fixture_command(jobs, replies, .Pause { value: true }, 1)
+        if paused.code != 1 || !paused.states.is_empty() || !paused.latest.config.paused { return 123 }
+    }
+    std.sys.Stdio.write_out("ready\n")?
+    let signal = std.sys.Stdio.read_all_bytes(8)?
+    if (signal.to_str() ?? "") != "go\n" { return 124 }
+    if !pause { return if await_index_count(jobs, replies, 1, 2) { 1 } else { 125 } }
+    let old = fixture_command(jobs, replies, .Search { text: "ext:txt" }, 1)
+    if old.code != 3 || old.matches is .Some(_) { return 126 }
+    let saved = fixture_command(jobs, replies, .Search { text: "ext:txt" }, 2)
+    if saved.code != 1 || !saved.states.is_empty() { return 127 }
+    let rows = saved.matches ?? return 128
+    if rows.rows.len() != 2 { return 129 }
+    let resumed = fixture_command(jobs, replies, .Pause { value: false }, 2)
+    if resumed.code != 1 || resumed.latest.config.paused { return 130 }
+    if await_index_count(jobs, replies, 3, 3) { 1 } else { 131 }
+}
+
+fn test_index_service(base: str, pause: bool) -> u8 needs { RenameWin, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let jobs = std.sync.Channel.new<IndexCommand>(1)
+    let replies = std.sync.Channel.new<IndexReply>(1)
+    let stop = std.sync.Atomic.new<bool>(false)
+    let code: u8 = 0
+    scope {
+        let task = fork { index_worker(base, jobs, replies, stop) }
+        code = try { service_scenario(jobs, replies, pause)? } catch { std.sys.IoError { .. } => 132 }
+        stop.store(true, .Release)
+        jobs.close()
+        replies.close()
+        std.tasks.Task.join_ok(move task)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move replies)
+    let _ = std.sync.Atomic.into_inner(move stop)
+    code
+}

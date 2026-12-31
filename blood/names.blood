@@ -52,6 +52,7 @@ shareable extern service RenameWin {
     fn index_watch(@ptr path: [u16], expected: [u64]) -> u64 = "arke_index_watch"
     fn index_poll(watch_id: u64) -> i32 = "arke_index_poll"
     fn index_unwatch(watch_id: u64) = "arke_index_unwatch"
+    fn index_pressure() -> i32 = "arke_index_pressure"
     fn tick_ms() -> u64 = "GetTickCount64"
     fn snapshot_open(handles: [u64], id: u64, writing: i32) -> u64 = "arke_snapshot_open"
     fn snapshot_read(file: u64, mut data: [u8]) -> i32 = "arke_snapshot_read"

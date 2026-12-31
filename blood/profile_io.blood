@@ -43,12 +43,17 @@ fn save_profile(base: str, prior: ProfileSnapshot, prefs: Defaults) -> ProfileSn
 
 // Only the test host accepts an explicit fixture. The desktop never gets
 // a settings path from command line arguments.
-pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() != 2 { return 100 }
     let base = args[0]
     let name = std.path.file_name_in(std.path.host_flavor(), base) ?? ""
     if !name.starts_with("ArkePreferences-") { return 101 }
+    if args[1] == "service-watch" || args[1] == "service-pause" {
+        provide { RenameWin, std.tasks.PoolTasks } {
+            return test_index_service(base, args[1] == "service-pause")
+        }
+    }
     provide { RenameWin } {
         if args[1].starts_with("cache-") {
             let writer = args[1] != "cache-read" && args[1] != "cache-doc-read" &&

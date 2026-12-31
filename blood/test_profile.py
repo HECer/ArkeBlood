@@ -139,6 +139,19 @@ def check_snapshot(root, books, folder, exe):
     print("Paged index restart, live size, identity and damaged snapshot checks passed")
 
 
+def check_index_service(root, exe):
+    profile = root / "ArkePreferences-worker"
+    nested = profile / "Books" / "nested"
+    nested.mkdir(parents=True)
+    (nested / "a.txt").write_bytes(b"a")
+    run(exe, profile, "cache-create", 1)
+    run(exe, profile, "cache-doc-add", 1)
+    race(exe, profile, lambda: (nested / "b.txt").write_bytes(b"b"), "service-watch", 1)
+    race(exe, profile, lambda: (nested / "c.txt").write_bytes(b"c"), "service-pause", 1)
+    assert sorted(p.name for p in nested.iterdir()) == ["a.txt", "b.txt", "c.txt"]
+    print("Index worker automatic repair, pause, stale revision and resume passed")
+
+
 def check_index_store(root, exe):
     folder = root / "ArkeBloodIndex-v1"
     run(exe, root, "cache-read", 3)
@@ -409,4 +422,5 @@ if __name__ == "__main__":
         check(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
         check_index_probe(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
         check_index_store(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
+        check_index_service(raw.resolve(strict=True), Path(__file__).with_name("profile_test.exe"))
     print("Isolated NTFS profile checks passed")

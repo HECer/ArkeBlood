@@ -809,6 +809,17 @@ int32_t arke_index_end(uint64_t value) {
     return ok;
 }
 
+int32_t arke_index_pressure(void) {
+    MEMORYSTATUSEX memory={0};
+    SYSTEM_POWER_STATUS power;
+    memory.dwLength=sizeof(memory);
+    if (!GlobalMemoryStatusEx(&memory) || memory.dwMemoryLoad>=90 ||
+        memory.ullAvailPhys<256ULL*1024*1024) return 1;
+    if (GetSystemPowerStatus(&power) && power.ACLineStatus==0 &&
+        (power.SystemStatusFlag || (power.BatteryFlag!=255 && (power.BatteryFlag&6)))) return 1;
+    return 0;
+}
+
 // The first implementation treats any event as a full repair. Attach to
 // the verified directory before walking it. Never retain event names.
 typedef struct {
