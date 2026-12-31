@@ -1,5 +1,5 @@
 # Invoked by test_background.ps1 on the private desktop.
-param([string]$IsolatedDesktop, [string]$Log, [string]$Work)
+param([string]$IsolatedDesktop, [string]$Log, [string]$Work, [switch]$Selection)
 $ErrorActionPreference = 'Stop'
 if (![ArkeTestDesktop]::OnDesktop($IsolatedDesktop)) { throw 'Expected private desktop' }
 Add-Type -AssemblyName UIAutomationClient
@@ -12,6 +12,10 @@ public static class WorkspaceMouse {
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr w, ref Point p);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern IntPtr SendMessage(IntPtr w, uint msg, IntPtr buttons, IntPtr point);
+    public static void Key(IntPtr w, int vk) {
+        SendMessage(w,0x100,(IntPtr)vk,(IntPtr)1);
+        SendMessage(w,0x101,(IntPtr)vk,new IntPtr(unchecked((int)0xC0000001)));
+    }
     public static void Click(IntPtr w, int x, int y) {
         var p = new Point { x=x, y=y };
         if (!ScreenToClient(w, ref p)) throw new Exception("Test window disappeared");
@@ -51,6 +55,61 @@ function Get-WorkspacePoint($node) {
     return [pscustomobject]@{ X=$rect.Left + $rect.Width / 2; Y=$rect.Top + $rect.Height / 2 }
 }
 
+function Measure-ListInput([string]$variant, [int]$round) {
+    $inPage = @()
+    $crossing = @()
+    $paging = @()
+    # Resolve input and expected output before starting each timer.
+    if ($variant -eq 'current') {
+        foreach ($i in 0..119) {
+            $down = $i -lt 100 -or $i % 2 -eq 0
+            $key = if ($down) { 40 } else { 38 }
+            $index = if ($i -lt 100) { $i } elseif ($down) { 100 } else { 99 }
+            $expected = 'Deselect {0:00000}.txt' -f $index
+            if ($window -ne [ArkeTestDesktop]::BrowserWindow($app.Id)) { throw 'Test window changed' }
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            [WorkspaceMouse]::Key($window, $key)
+            $null = Wait-WorkspaceControl $expected
+            $elapsed = $timer.Elapsed.TotalMilliseconds
+            if ($i -lt 100) { $inPage += $elapsed } else { $crossing += $elapsed }
+        }
+    }
+    foreach ($i in 0..19) {
+        $name = if ($i % 2) { 'Previous' } else { 'Next' }
+        $expected = if ($i % 2) { 'Select 00000.txt' } else { 'Select 00100.txt' }
+        $point = Get-WorkspacePoint (Wait-WorkspaceControl $name)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        [WorkspaceMouse]::Click($window, $point.X, $point.Y)
+        $null = Wait-WorkspaceControl $expected
+        $paging += $timer.Elapsed.TotalMilliseconds
+    }
+    $app.Refresh()
+    $peak = $app.PeakWorkingSet64 / 1MB
+    if (![ArkeTestDesktop]::CloseBrowser($app.Id, $window) -or !$app.WaitForExit(15000) -or $app.ExitCode) {
+        throw 'Listing did not exit cleanly'
+    }
+    Add-Content -LiteralPath $Log -Value "$variant round $round peak MiB $peak"
+    return [pscustomobject]@{ variant=$variant; peak=$peak; inPage=$inPage; crossing=$crossing; paging=$paging }
+}
+
+function Write-ListSummary($rows) {
+    foreach ($variant in 'before','current') {
+        $group = @($rows | Where-Object variant -eq $variant)
+        if ($group.Count -ne 6) { throw 'Incomplete benchmark' }
+        foreach ($metric in 'peak','inPage','crossing','paging') {
+            $data = @($group | ForEach-Object { $_.$metric } | Sort-Object)
+            $count = $data.Count
+            if (!$count -and $variant -eq 'before' -and $metric -in 'inPage','crossing') { continue }
+            $expected = switch ($metric) { peak {6} inPage {600} default {120} }
+            if ($count -ne $expected) { throw "Incomplete $variant $metric sample" }
+            $mid = $count / 2
+            $median = ($data[$mid-1] + $data[$mid]) / 2
+            $p95 = $data[[Math]::Ceiling($count * 0.95)-1]
+            Add-Content -LiteralPath $Log -Value "$variant $metric n=$count median=$median p95=$p95 max=$($data[-1])"
+        }
+    }
+}
+
 function Measure-Workspace([string]$variant, [int]$round) {
     $split = $variant -eq 'split'
     $exe = if ($variant -eq 'before') { $previous } else { $current }
@@ -67,6 +126,11 @@ function Measure-Workspace([string]$variant, [int]$round) {
             }
             Start-Sleep -Milliseconds 10
         } while ($true)
+        if ($Selection) {
+            $null = Wait-WorkspaceControl 'Select 00000.txt'
+            Start-Sleep -Milliseconds 500
+            return Measure-ListInput $variant $round
+        }
         $null = Wait-WorkspaceControl 'Select 000.txt'
         $startup = $start.Elapsed.TotalMilliseconds
         for ($i = 2; $i -le 20; $i++) {
@@ -74,7 +138,8 @@ function Measure-Workspace([string]$variant, [int]$round) {
             $null = Wait-WorkspaceControl "● $i books"
         }
         $null = Wait-WorkspaceControl 'Select 000.txt'
-        Invoke-WorkspaceControl 'target  /'
+        if ($variant -eq 'before') { Invoke-WorkspaceControl 'target  /' }
+        else { Invoke-WorkspaceControl 'Open target' }
         $null = Wait-WorkspaceControl '● 20 target'
         $null = Wait-WorkspaceControl 'Select result000.txt'
         if ($split) {
@@ -117,6 +182,21 @@ function Measure-Workspace([string]$variant, [int]$round) {
 $previous = Join-Path $Work 'source/before.exe'
 $current = Join-Path $Work 'source/current.exe'
 $folder = Join-Path $Work 'books'
+if ($Selection) {
+    [void][IO.Directory]::CreateDirectory($folder)
+    for ($n = 0; $n -lt 100000; $n++) {
+        [IO.File]::WriteAllText((Join-Path $folder ('{0:00000}.txt' -f $n)), '')
+    }
+    $variants = @('before','current')
+    $rows = foreach ($round in 0..6) {
+        foreach ($index in 0..1) {
+            $row = Measure-Workspace $variants[($round + $index) % 2] $round
+            if ($round -gt 0) { $row }
+        }
+    }
+    Write-ListSummary $rows
+    return
+}
 [void][IO.Directory]::CreateDirectory($folder)
 $destination = Join-Path $folder 'target'
 [void][IO.Directory]::CreateDirectory($destination)

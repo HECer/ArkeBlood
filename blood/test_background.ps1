@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -16,6 +16,7 @@ if (!$IsolatedDesktop) {
             'TransferBaseline' { 7200000 }
             'SearchBaseline' { 7200000 }
             'Clean' { 3600000 }
+            'SelectionBench' { 3600000 }
             'WorkspaceBench' { 3600000 }
             'All' { 3000000 }
             default { 1200000 }
@@ -53,16 +54,17 @@ try {
         Invoke-Checked python inventory.py
         return
     }
-    if ($Suite -in 'WorkspaceBench','WorkspaceStartup','ListingBench','FirstFrame') {
+    if ($Suite -in 'SelectionBench','WorkspaceBench','WorkspaceStartup','ListingBench','FirstFrame') {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
             $baseline = if ($Suite -eq 'ListingBench') { 'db2d0c1af76c6cdb6b49631a7d4bc8afb9b92d29' } else { 'f5d6fc863c5610c88a6df3915943c7ff28eddbd5' }
             if ($Suite -eq 'FirstFrame') { $baseline = 'd8557a558e28de28aec77c4b92cda922afacdf76' }
+            if ($Suite -eq 'SelectionBench') { $baseline = '6bd82fd6fb5ff09e91241fcc0031b155b6594f04' }
             Invoke-Checked git archive --format=zip -o $zip $baseline -- .
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
             Invoke-Checked blood --frozen check
-            $entry = if ($Suite -eq 'WorkspaceBench') { 'arke.gui.main' } else { 'arke.startup_bench.main' }
+            $entry = if ($Suite -in 'WorkspaceBench','SelectionBench') { 'arke.gui.main' } else { 'arke.startup_bench.main' }
             Invoke-Checked blood build $entry --release -o "$work/source/current.exe"
             if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
                 throw 'Workspace builds must use the same locked packages'
@@ -83,7 +85,7 @@ try {
                 $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
                 Invoke-Checked python bench_startup.py --workspace "$work/source"
             } else {
-                & "$PSScriptRoot/bench_workspace.ps1" -Work $work -IsolatedDesktop $IsolatedDesktop -Log $Log
+                & "$PSScriptRoot/bench_workspace.ps1" -Selection:($Suite -eq 'SelectionBench') -Work $work -IsolatedDesktop $IsolatedDesktop -Log $Log
             }
         } finally {
             $dir = Get-Item -LiteralPath $work

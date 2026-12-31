@@ -55,7 +55,8 @@ sequences from two Rust list parity cases through a blank click. Rectangle
 and touch selection are still open. Recursive selections stay read-only.
 The release window test crosses a page boundary with End and Up, then
 checks the selected row bounds, returns from preview and clears selection.
-Screen reader behavior and measurements on large lists still need verification.
+The [100,000-file benchmark](BENCHMARKS.md#selection-in-a-100000-file-directory)
+measures accessible row changes and peak memory. Screen reader checks remain open.
 
 Folder paging now checks the originating pane and view revision and
 retires row actions on every page commit. Native tests reject delayed

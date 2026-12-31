@@ -352,8 +352,8 @@ fn change_page(mut s: Browser, first: u64, action: Action) {
 }
 
 fn handle(mut s: Browser, action: Action) {
-    if action is .ListInput { event, .. } && event.kind == .Focus {
-        if action is .ListInput { pane, revision, .. } && pane == s.pane.id && revision == s.pane.revision {
+    if action is .ListInput { pane, revision, event } && event.kind == .Focus {
+        if pane == s.pane.id && revision == s.pane.revision {
             s.pane.viewport = event.rect.h
         }
         return
@@ -1055,7 +1055,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 if !preview && !state.preview.path.is_empty() {
                     cmds.focus(ui.Id.root().child("root").child("viewer"))
                 }
-                if msg == .FocusList || (preview && state.preview.path.is_empty()) ||
+                if msg == .FocusList || (msg == .Refresh && !state.pane.ready && !state.pane.editing_path) ||
+                    (preview && state.preview.path.is_empty()) ||
                     (msg is .RowInput { event, .. } && event.kind is .Up { button: .Left }) {
                     cmds.focus(list_id(state))
                 }

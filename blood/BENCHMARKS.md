@@ -1,5 +1,32 @@
 # Windows startup, memory and listing
 
+## Selection in a 100,000-file directory
+
+On December 31, 2026, `./test_background.ps1 -Suite SelectionBench`
+compared Windows x64 Blood 0.0.26 release builds on the same PC described
+below. The driver created empty files named 00000.txt through 99999.txt,
+used a private desktop and WARP, discarded a warm-up pair and alternated
+build order over six more pairs. Each process loaded the folder, waited
+500 ms after the first accessible row and exited after the interactions.
+
+| Action | Samples per supported build | Earlier Blood `6bd82fd6`, median / p95 | Blood `a7f024f8`, median / p95 |
+| --- | ---: | ---: | ---: |
+| Down through the first page | 600 | unavailable | 16.98 / 34.18 ms |
+| Alternate Down and Up between rows 100 and 101 | 120 | unavailable | 38.20 / 60.53 ms |
+| Alternate Next and Previous clicks | 120 | 61.56 / 107.55 ms | 59.30 / 104.24 ms |
+| Process peak working set | 6 | 137.66 / 138.93 MiB | 135.79 / 136.32 MiB |
+
+Timings include window input and polling Windows UI Automation for the
+expected accessible row. They exclude finding the click target and do
+not measure exact presentation time. The longest in-page sample was
+148.92 ms. The pooled p95 stayed under the 100 ms investigation threshold.
+The earlier build supports only the paging buttons, so only those clicks
+are matched. Peak memory includes the extra keyboard work on the new
+build. The PC was in use and small differences can reflect normal variation.
+Rust comparisons for other workloads follow separately.
+
+## Startup and listing
+
 December 30, 2026 on an AMD Ryzen 9 5950X, Windows x64 build 26300.
 The PC was in use. These are medians from one paired batch of six measured
 fresh processes per build after a warmup. The order rotated through all
