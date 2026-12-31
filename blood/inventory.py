@@ -11,6 +11,12 @@ MARKER = r"^[[:space:]]*#\[([[:alnum:]_]+::)*test(\]|\()"
 FUNCTION = r"^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+"
 # Links identify shared assertions. No case is automatically certified as ported.
 LINKS = {
+    "crates/core/src/index_service/merge_policy.rs": {
+        "the_amount_grows_with_the_index": "merge threshold scales with snapshot size",
+        "nothing_happens_below_the_amount": "merge waits until above the floor",
+        "a_merge_waits_for_its_share_of_time": "merge duty cycle survives bursts",
+        "a_merge_waits_for_idle_until_twice_the_amount": "busy merges require more than twice the threshold",
+    },
     "crates/lang/src/lib.rs": {
         "codes_and_names_are_unique_and_english_is_there":
             "language identifiers and native labels are unique and round trip",

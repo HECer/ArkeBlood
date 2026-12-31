@@ -1,0 +1,98 @@
+namespace arke
+
+// Only feed this reducer matches that passed the live access and identity
+// checks. A result is a display candidate and cannot authorize an operation.
+struct IndexHit { root: str, item: Item }
+
+// The cache uses slash-separated UTF-8 paths and uppercase drive letters.
+// Lexical validation precedes independent filesystem identity checks.
+fn index_relative(path: str) -> bool {
+    if path.is_empty() || path.len() > 98301 || path.starts_with("/") ||
+        path.ends_with("/") || path.contains("//") { return false }
+    for part in path.split("/") {
+        if !extract_name(part) { return false }
+    }
+    true
+}
+
+fn index_root(path: str) -> bool {
+    path.len() > 3 && path.byte(0) >= 65 && path.byte(0) <= 90 &&
+        path.byte(1) == 58 && path.byte(2) == 47 && index_relative(path[3..path.len()])
+}
+
+struct IndexMatches {
+    rows: Vec<IndexHit> = [],
+    keys: Set<str> = Set.new<str>(),
+    bytes: u64 = 0,
+    capped: bool = false,
+}
+
+fn byte_order(a: str, b: str) -> Ordering {
+    let count = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..count {
+        if a.byte(i) < b.byte(i) { return .Less }
+        if a.byte(i) > b.byte(i) { return .Greater }
+    }
+    compare_size(a.len(), b.len())
+}
+
+fn compare_hit(a: IndexHit, b: IndexHit) -> Ordering {
+    let by_item = by_folder(a.item, b.item)
+    if by_item != .Equal { return by_item }
+    let root = byte_order(a.root, b.root)
+    if root != .Equal { return root }
+    byte_order(a.item.name, b.item.name)
+}
+
+fn hit_key(hit: IndexHit) -> str { "${hit.root}\0${hit.item.name}" }
+
+fn hit_bytes(hit: IndexHit) -> u64 {
+    // Includes both strings retained by the membership set.
+    2 * (hit.root.len() + hit.item.name.len()) + hit.item.key.len() + 1
+}
+
+// Max heap. Once full, a candidate worse than the root can never become
+// eligible again. Deduplication therefore needs only the retained keys.
+// False means the worker must discard the query and report a limit error.
+fn keep_match(mut matches: IndexMatches, move hit: IndexHit) -> bool {
+    if !selectable(hit.item) || !index_root(hit.root) || !index_relative(hit.item.name) { return false }
+    let key = hit_key(hit)
+    if matches.keys.contains(key) { return true }
+    let count = matches.rows.len()
+    let full = count == SEARCH_LIMIT
+    if full && compare_hit(hit, matches.rows[0]) == .Greater {
+        matches.capped = true
+        return true
+    }
+    let removed = if full { hit_bytes(matches.rows[0]) } else { 0 }
+    let bytes = matches.bytes - removed + hit_bytes(hit)
+    if bytes > 32 * 1024 * 1024 { return false }
+    matches.bytes = bytes
+    if !full {
+        let _ = matches.keys.insert(move key)
+        matches.rows.push(move hit)
+        let at = count
+        while at > 0 {
+            let parent = (at - 1) / 2
+            if compare_hit(matches.rows[at], matches.rows[parent]) != .Greater { break }
+            matches.rows.swap(at, parent)
+            at = parent
+        }
+        return true
+    }
+    matches.capped = true
+    let _ = matches.keys.remove(hit_key(matches.rows[0]))
+    let _ = matches.keys.insert(move key)
+    matches.rows[0] = move hit
+    let at: u64 = 0
+    while at * 2 + 1 < count {
+        let child = at * 2 + 1
+        if child + 1 < count && compare_hit(matches.rows[child+1], matches.rows[child]) == .Greater {
+            child += 1
+        }
+        if compare_hit(matches.rows[child], matches.rows[at]) != .Greater { break }
+        matches.rows.swap(at, child)
+        at = child
+    }
+    true
+}

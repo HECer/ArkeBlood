@@ -1,0 +1,70 @@
+namespace arke
+
+fn test_hit(root: str, name: str, folder: bool) -> IndexHit {
+    IndexHit { root: root.clone(), item: listing_item(name.clone(), if folder { .Dir } else { .File }, false) }
+}
+
+fn merged_fixture(reverse: bool) -> IndexMatches {
+    let matches = IndexMatches {}
+    for side in 0..2 {
+        let path = if (side == 0) == reverse { "D:/z" } else { "C:/a" }
+        for i in 0..5200 {
+            let n = 5199 - i
+            assert keep_match(mut matches, test_hit(path, "docs/file$n", false))
+        }
+        assert keep_match(mut matches, test_hit(path, "資料", true))
+    }
+    matches.rows.sort_by(compare_hit)
+    matches
+}
+
+test "global capped matches have identical pages in opposite root completion orders" {
+    let left = merged_fixture(false)
+    let right = merged_fixture(true)
+    assert left.capped && right.capped
+    assert left.rows.len() == SEARCH_LIMIT && right.rows.len() == SEARCH_LIMIT
+    for i in 0..SEARCH_LIMIT {
+        let a = left.rows[i]
+        let b = right.rows[i]
+        assert a.item.name == b.item.name && a.root == b.root
+        if i % 2 == 0 { assert a.root == "C:/a" } else { assert a.root == "D:/z" }
+        if i < 2 { assert a.item.name == "資料" }
+        else { assert a.item.name == "docs/file${i / 2 - 1}" }
+    }
+}
+
+test "duplicates at the exact global result cap do not imply truncation" {
+    let matches = IndexMatches {}
+    for i in 0..SEARCH_LIMIT {
+        assert keep_match(mut matches, test_hit("D:/docs", "row$i", false))
+    }
+    assert !matches.capped
+    assert keep_match(mut matches, test_hit("D:/docs", "row0", false))
+    assert !matches.capped
+    assert keep_match(mut matches, test_hit("C:/docs", "row0", false))
+    assert matches.capped && matches.rows.len() == SEARCH_LIMIT
+    assert matches.keys.len() == SEARCH_LIMIT
+    matches.rows.sort_by(compare_hit)
+    assert matches.rows[0].root == "C:/docs" && matches.rows[1].root == "D:/docs"
+    assert matches.rows[SEARCH_LIMIT-1].item.name == "row4998"
+}
+
+test "a repeated path changing kind cannot cause a false overflow" {
+    let matches = IndexMatches {}
+    for i in 0..SEARCH_LIMIT {
+        assert keep_match(mut matches, test_hit("D:/docs", "row$i", true))
+    }
+    assert keep_match(mut matches, test_hit("D:/docs", "row0", false))
+    assert !matches.capped && matches.keys.len() == SEARCH_LIMIT
+}
+
+test "invalid index paths never enter the result set" {
+    let matches = IndexMatches {}
+    for root in ["", "c:/docs", "C:/", "//server/share", "D:/a/../b", "C:docs", "C:/aux", "C資料"] {
+        assert !keep_match(mut matches, test_hit(root, "row", false))
+    }
+    for path in ["", "/a", "a/", "a//b", "a/../b", "a/./b", "a\\b", "a:b", "a\0b", "com¹"] {
+        assert !keep_match(mut matches, test_hit("C:/docs", path, false))
+    }
+    assert matches.rows.is_empty() && matches.keys.len() == 0 && matches.bytes == 0
+}

@@ -1,0 +1,22 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+@derive(std.Eq)
+enum MergeDecision { BelowThreshold, Wait, Run }
+
+fn merge_threshold(snapshot_bytes: u64) -> u64 {
+    let count = snapshot_bytes / 16 / 256
+    if count > 1024 { count } else { 1024 }
+}
+
+// A first merge has zero previous duration. Use monotonic time and divide
+// elapsed time to avoid overflowing the previous duration times 100.
+fn merge_decision(snapshot_bytes: u64, changes: u64, idle: bool,
+                  elapsed_ms: u64, previous_ms: u64) -> MergeDecision {
+    let threshold = merge_threshold(snapshot_bytes)
+    if changes <= threshold { return .BelowThreshold }
+    if elapsed_ms / 100 < previous_ms { return .Wait }
+    if idle || changes > threshold * 2 { .Run } else { .Wait }
+}

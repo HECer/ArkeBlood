@@ -32,6 +32,10 @@ The third_party, tools and web rows are separate from application crates.
 Each row links related assertions. Keyboard dispatch, UI layout and platform
 effects still need independent checks. Missing links mean unreviewed.
 
+- [the_amount_grows_with_the_index](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L126) → [merge threshold scales with snapshot size](index_policy_tests.blood)
+- [nothing_happens_below_the_amount](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L136) → [merge waits until above the floor](index_policy_tests.blood)
+- [a_merge_waits_for_its_share_of_time](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L144) → [merge duty cycle survives bursts](index_policy_tests.blood)
+- [a_merge_waits_for_idle_until_twice_the_amount](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/core/src/index_service/merge_policy.rs#L165) → [busy merges require more than twice the threshold](index_policy_tests.blood)
 - [codes_and_names_are_unique_and_english_is_there](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/lang/src/lib.rs#L336) → [language identifiers and native labels are unique and round trip](language_tests.blood)
 - [a_language_is_found_by_its_code_and_its_setting](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/lang/src/lib.rs#L364) → [language identifiers and native labels are unique and round trip](language_tests.blood)
 - [only_the_scripts_without_letters_to_underline_write_keys_after_the_text](https://github.com/HECer/ArkeBlood/blob/00edfa5389300ec144a1b2aa86dfda242087c554/crates/lang/src/lib.rs#L430) → [language identifiers and native labels are unique and round trip](language_tests.blood)

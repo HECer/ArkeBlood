@@ -1,0 +1,30 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+namespace arke
+
+test "merge threshold scales with snapshot size" {
+    let big: u64 = 350 * 1024 * 1024
+    assert merge_threshold(0) == 1024
+    assert merge_threshold(big) == 89600
+    assert merge_threshold(big) > merge_threshold(big / 4)
+    assert merge_decision(big, 179200, false, 0, 0) == .Wait
+    assert merge_decision(big, 179201, false, 0, 0) == .Run
+}
+
+test "merge waits until above the floor" {
+    assert merge_decision(0, 1024, true, 0, 0) == .BelowThreshold
+    assert merge_decision(0, 1025, true, 0, 0) == .Run
+}
+
+test "merge duty cycle survives bursts" {
+    assert merge_decision(0, 10240, true, 499000, 5000) == .Wait
+    assert merge_decision(0, 10240, false, 499999, 5000) == .Wait
+    assert merge_decision(0, 10240, true, 500000, 5000) == .Run
+}
+
+test "busy merges require more than twice the threshold" {
+    assert merge_decision(0, 1025, false, 0, 0) == .Wait
+    assert merge_decision(0, 2048, false, 0, 0) == .Wait
+    assert merge_decision(0, 2049, false, 0, 0) == .Run
+}

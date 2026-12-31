@@ -116,7 +116,12 @@ cooperative cancellation. Power loss and physical disk exhaustion remain
 untested.
 The existing clipboard commands use their earlier transfer implementation.
 
-Persistent indexing and additional search predicates remain open.
+The [global result reducer](index_results.blood) has native tests for
+opposite worker completion orders, duplicate paths, invalid components
+and the 5,000-result cap. The [maintenance policy](index_policy.blood)
+ports the Rust size, idle and time thresholds. Neither component serves
+desktop queries yet. Persistent storage, live access verification, workers,
+indexed locations UI and additional search predicates remain open.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
 ## Baseline checks for cutover
