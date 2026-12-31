@@ -43,6 +43,9 @@ passed 5,687 Windows Rust tests (93 skipped), a separate 14-test selection
 and 3,492 portable Linux tests (1,270 skipped). These exercise the existing
 Rust code. They do not establish feature parity in Blood.
 
-The current tests do not force short device writes, disk exhaustion,
-case-sensitive NTFS volumes, power loss, every possible Stop timing or
-shutdown midway through an OS write. The UI runs use software rendering.
+The follow-up suite in `blood/test_extract_faults.py` injects short writes,
+disk-full errors, write and marking failures, Stop between chunks, failed
+discard and folder close errors into a disposable host. Real disk exhaustion,
+case-sensitive NTFS volumes, power loss, every possible Stop timing and
+shutdown midway through an OS write remain unverified. The UI runs use
+software rendering.

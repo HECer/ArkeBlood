@@ -13,23 +13,22 @@ def inject(path, anchor, replacement):
     path.write_text(text.replace(anchor, replacement), encoding="utf-8")
 
 
-def build(work):
+def copy_package(work):
     package = Path(__file__).resolve().parent
     for pattern in ("*.blood", "*.c", "package.lock"):
         for source in package.glob(pattern):
             if source.is_symlink() or not source.is_file():
                 raise RuntimeError(source)
             shutil.copyfile(source, work / source.name)
-    # The first item is empty. Stop after the next file's first actual write.
-    anchor = "if result == 0 { return true }"
-    inject(work / "checked.blood", anchor,
-           "if result == 1 { stop.store(true, .Release) }\n        " + anchor)
     anchor = "int ok = !discard || SetFileInformationByHandle"
     inject(work / "extract_win.c", anchor,
            'if (discard && GetEnvironmentVariableW(L"ARKE_TEST_DISCARD_FAILURE", NULL, 0)) '
            '{ CloseHandle(h); return 0; }\n    ' + anchor)
+
+
+def build_host(work, entry):
     exe = work / "interrupt.exe"
-    subprocess.run(["blood", "build", "arke.checked_test.main", "--release", "-o", str(exe)],
+    subprocess.run(["blood", "build", entry, "--release", "-o", str(exe)],
                    cwd=work, check=True, timeout=300, creationflags=subprocess.CREATE_NO_WINDOW,
                    env=dict(os.environ, BLOOD_OFFLINE="1"))
     return exe
@@ -70,10 +69,16 @@ def check(work, exe, nested, fail):
         assert report == "Stopped · 1 copied · 0 skipped · 0 failed", report
 
 
-with tempfile.TemporaryDirectory(prefix="ArkeInterrupted-") as directory:
-    work = Path(directory)
-    executable = build(work)
-    for nested in (False, True):
-        for fail in (False, True):
-            check(work, executable, nested, fail)
-print("Interrupted NTFS copy and discard failure fixtures passed")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="ArkeInterrupted-") as directory:
+        work = Path(directory)
+        copy_package(work)
+        # The first item is empty. Stop after the next file's first actual write.
+        anchor = "if result == 0 { return true }"
+        inject(work / "checked.blood", anchor,
+               "if result == 1 { stop.store(true, .Release) }\n        " + anchor)
+        executable = build_host(work, "arke.checked_test.main")
+        for nested in (False, True):
+            for fail in (False, True):
+                check(work, executable, nested, fail)
+    print("Interrupted NTFS copy and discard failure fixtures passed")

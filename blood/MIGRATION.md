@@ -104,8 +104,17 @@ NTFS handle operations and Windows ordinal name checks. The integration
 suite exercises actual streams, collisions, source removal, directory
 replacement, symlink refusal when available, CRC failures, oversized files
 and partial results. The native tests also check stale confirmation,
-repeated Stop, queued navigation and late replies. Physical disk failures,
-power loss and all Windows permission combinations remain unverified.
+repeated Stop, queued navigation and late replies.
+
+The Extract suite also runs twelve fault cases in a disposable build.
+It writes real NTFS files, shortens a write, injects disk-full and other
+write errors, interrupts download marking and sets Stop between chunks.
+Each case checks both successful and failed cleanup. Two more cases
+simulate close failure for a nested folder and the output root. The
+fixtures check exact status, completed files, partial bytes, markers
+where applicable, unchanged ZIP contents and whether later files were
+skipped. Physical disk exhaustion, power loss and all Windows permission
+combinations remain unverified.
 
 ## Parent path search, December 30
 

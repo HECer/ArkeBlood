@@ -173,7 +173,11 @@ int32_t arke_zip_mark(uint64_t dir, const WCHAR *name, uint64_t file, uint64_t l
 int32_t arke_zip_write(uint64_t file, const uint8_t *data, size_t len) {
     DWORD count = 0;
     if (!len || len > 65536) return 0;
-    return WriteFile((HANDLE)(uintptr_t)file,data,(DWORD)len,&count,NULL) && count == len;
+    if (!WriteFile((HANDLE)(uintptr_t)file,data,(DWORD)len,&count,NULL)) {
+        DWORD error = GetLastError();
+        return (error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL) ? -2 : 0;
+    }
+    return count == len ? 1 : -1;
 }
 
 int32_t arke_zip_close(uint64_t value, int32_t discard) {

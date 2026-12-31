@@ -277,6 +277,7 @@ fn main() {
     if ($Suite -in 'Extract','All') {
         Invoke-Checked blood build arke.extract_test.main --release -o extract_test.exe
         Invoke-Checked python test_extract.py
+        Invoke-Checked python -B test_extract_faults.py
     }
     if ($Suite -eq 'SearchCompare') {
         $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'

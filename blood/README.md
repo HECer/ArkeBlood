@@ -93,8 +93,10 @@ For example, extracting `book.zip` creates a new sibling folder named
 The worker checks names and size limits before creating the destination.
 Every member must fit the 8 MiB limit. It verifies each file's size and
 CRC before writing. **Stop** keeps completed files and created folders.
-An error stops the operation and reports the affected file. If deleting
-an incomplete file fails, the result calls that out explicitly.
+An error stops the operation and reports the affected file or folder.
+The result distinguishes a full disk from a short write. If deleting
+an incomplete file fails, the result calls that out explicitly. Check
+that file before using the output. The count includes completed files only.
 
 Files receive a fresh Windows download warning (Internet zone 3 or the
 source's stricter restricted zone 4). Member streams and URLs are never

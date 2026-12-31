@@ -63,7 +63,10 @@ fn save_member(tree: ZipTree, node: ZipNode, parent: u64, stop: std.sync.Atomic<
     while error.is_empty() && pos < bytes.len() {
         if stop.load(.Acquire) { error = "Stopped"; break }
         let end = if bytes.len()-pos > 65536 { pos+65536 } else { bytes.len() }
-        if RenameWin.zip_write(file, bytes.view_range(pos, end)) != 1 { error = "Write failed" }
+        let result = RenameWin.zip_write(file, bytes.view_range(pos, end))
+        if result == -2 { error = "Disk full" }
+        else if result == -1 { error = "Short write" }
+        else if result != 1 { error = "Write failed" }
         pos = end
     }
     let discard: i32 = if error.is_empty() { 0 } else { 1 }
@@ -96,8 +99,16 @@ fn write_tree(tree: ZipTree, plan: ZipPlan, root: u64, stop: std.sync.Atomic<boo
         let dir = stack[top].handle
         let id = stack[top].child
         if !error.is_empty() || id == 0 {
-            let _ = RenameWin.zip_close(dir, 0)
+            let closed = RenameWin.zip_close(dir, 0)
+            let folder = stack[top].id
             stack.truncate(top)
+            // Report the first failure, including when a folder fails to
+            // close after all its files were successfully written.
+            if closed != 1 && error.is_empty() {
+                error = if folder == 0 { "Output folder close failed" } else {
+                    failed_member(tree, stack, tree.nodes[folder], "Folder close failed")
+                }
+            }
             continue
         }
         stack[top].child = plan.next[id]
@@ -142,6 +153,7 @@ fn extract_snapshot(tree: ZipTree, stop: std.sync.Atomic<bool>, completed: std.s
     }
     let error = write_tree(tree, plan, root, stop, completed)
     let count = completed.load(.Acquire)
-    if error.is_empty() { return "Extracted $count files to $dest" }
-    "$error. Kept $count files in $dest"
+    let files = if count == 1 { "1 file" } else { "$count files" }
+    if error.is_empty() { return "Extracted $files to $dest" }
+    "$error. Kept $files in $dest"
 }

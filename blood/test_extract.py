@@ -56,7 +56,7 @@ def main(root):
     archive(marked, ["raw"])
     zone = Path(str(marked) + ":Zone.Identifier")
     zone.write_bytes(b"[ZoneTransfer]\r\nZoneId=4\r\nHostUrl=https://example.test/a\r\n")
-    run(marked, "Extracted 1 files", change=marked.unlink)
+    run(marked, "Extracted 1 file to ", change=marked.unlink)
     assert (source / "marked.zip.extracted/raw:Zone.Identifier").read_bytes() == b"[ZoneTransfer]\r\nZoneId=4\r\n"
 
     for i, (names, error) in enumerate([
@@ -96,7 +96,7 @@ def main(root):
     data = bytearray(partial.read_bytes())
     data[offset + 10] ^= 1
     partial.write_bytes(data)
-    run(partial, "Decode or checksum failed at broken. Kept 1 files")
+    run(partial, "Decode or checksum failed at broken. Kept 1 file in ")
     assert (source / "partial.zip.extracted/complete").read_bytes() == bytes(range(256)) * 1025
     assert not (source / "partial.zip.extracted/broken").exists()
 
