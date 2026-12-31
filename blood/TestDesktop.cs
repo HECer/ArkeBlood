@@ -35,14 +35,21 @@ public static class ArkeTestDesktop {
     static extern int GetWindowText(IntPtr window, StringBuilder title, int capacity);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
 
+    public static string Caption(int pid, IntPtr window) {
+        GetWindowThreadProcessId(window, out int owner);
+        if (owner != pid) return "";
+        // A Windows component can occupy 255 UTF-16 units before
+        // the search prefix and application suffix are added.
+        var title = new StringBuilder(512);
+        GetWindowText(window, title, title.Capacity);
+        return title.ToString();
+    }
+
     public static IntPtr BrowserWindow(int pid) {
         var found = IntPtr.Zero;
         EnumWindows((window, _) => {
-            GetWindowThreadProcessId(window, out int owner);
-            if (owner != pid) return true;
-            var title = new StringBuilder(128);
-            GetWindowText(window, title, title.Capacity);
-            if (title.ToString() != "Arke") return true;
+            var text = Caption(pid, window);
+            if (text != "Arke" && !text.EndsWith(" - Arke", StringComparison.Ordinal)) return true;
             found = window;
             return false;
         }, IntPtr.Zero);

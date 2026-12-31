@@ -691,6 +691,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                 v.button("restorePath", "Cancel edit", .EscapePath)
             } else {
                 v.button("editPath", "Edit path", .EditPath)
+                if s.pane.query.recursive {
+                    v.text("searchPlace", tab_title(s.pane.path, true), ui.StyleId.none())
+                }
                 v.text("path", s.pane.path, ui.StyleId.none())
             }
         }
@@ -794,8 +797,14 @@ fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<Rea
     }
 }
 
+fn window_title(s: Browser) -> str {
+    if s.pane.path.is_empty() { return "Arke" }
+    let name = tab_title(s.pane.path, s.pane.query.recursive)
+    "$name - Arke"
+}
+
 fn shell(s: Browser, mut sh: ui.app.Shell<u64, Action>) {
-    sh.window(1, "Arke", 980.0, 680.0)
+    sh.window(1, window_title(s), 980.0, 680.0)
     if writing(s) || s.closing {
         sh.on_close(.CloseRequest)
         sh.on_quit(.CloseRequest)

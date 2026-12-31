@@ -1,5 +1,37 @@
 namespace arke
 
+test "window title follows committed tabs and searches without exposing the draft" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/alpha")?
+        std.sys.Fs.make_dir_all("/library/資料")?
+        let s = browser("/library/alpha")
+        settle_search(mut s)
+        assert window_title(s) == "alpha - Arke"
+        navigate(mut s, "/library/missing", .Visit)
+        assert window_title(s) == "alpha - Arke"
+        settle_search(mut s)
+        assert window_title(s) == "alpha - Arke"
+        handle(mut s, .Find)
+        handle(mut s, .QueryInput { text: "private" })
+        handle(mut s, .Filter)
+        settle_search(mut s)
+        assert window_title(s) == "alpha - Arke"
+        handle(mut s, .SearchTree)
+        assert window_title(s) == "alpha - Arke"
+        settle_search(mut s)
+        assert window_title(s) == "Search results in alpha - Arke"
+        new_tab(mut s, "/library/資料", false)
+        settle_search(mut s)
+        assert window_title(s) == "資料 - Arke"
+        activate_tab(mut s, 0)
+        settle_search(mut s)
+        assert window_title(s) == "Search results in alpha - Arke"
+        handle(mut s, .EndSearch)
+        settle_search(mut s)
+        assert window_title(s) == "alpha - Arke"
+    }
+}
+
 test "opening more than eight folders respects pinned tabs and reports the skipped count" {
     provide { std.sys.MemFs } {
         for i in 0..10 { std.sys.Fs.make_dir_all("/library/d$i")? }
@@ -113,7 +145,9 @@ test "choosing a saved split side records that side in cross-tab history" {
         handle(mut s, .Choose { index: 0 })
         let child = read_pending(mut s)
         finish_read(mut s, move child)
+        assert window_title(s) == "docs - Arke"
         exchange_panes(mut s)
+        assert window_title(s) == "library - Arke"
         new_tab(mut s, "/other", false)
         let other = read_pending(mut s)
         finish_read(mut s, move other)

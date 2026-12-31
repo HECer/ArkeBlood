@@ -184,11 +184,22 @@ public static class ArkeInput {
         }
         throw "Editor did not accept $text, got $($value.Current.Value)"
     }
+    function Wait-BrowserTitle([string]$expected) {
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            $actual = [ArkeTestDesktop]::Caption($p.Id, $window)
+            if ($actual -ceq $expected) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "Expected window title '$expected', got '$actual'"
+    }
+    $rootName = [IO.Path]::GetFileName($root)
+    Wait-BrowserTitle "$rootName - Arke"
     if ($WorkspaceOnly) {
         Invoke-Control 'Edit path'
         Set-NameField 'relative' 'Folder path'
         Invoke-Control Go
         Wait-Control 'Enter an absolute local folder path'
+        Wait-BrowserTitle "$rootName - Arke"
         Invoke-Control 'Cancel edit'
         Wait-Control $root
         Invoke-Control 'Edit path'
@@ -282,8 +293,10 @@ public static class ArkeInput {
         Invoke-Control Reopen
         Wait-Control '● ★ 1 資料'
         Wait-Control 'Select item1.txt'
+        Wait-BrowserTitle '資料 - Arke'
         Invoke-Control 'Close tab'
         Wait-Control '資料  /'
+        Wait-BrowserTitle "$rootName - Arke"
         $bounds = (Find-Control '資料  /').Current.BoundingRectangle
         if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
         [ArkeInput]::Middle($window, $bounds.Left + 8, $bounds.Top + 12)
@@ -308,12 +321,15 @@ public static class ArkeInput {
         Invoke-Control "Tab 1 other pane  $child"
         Wait-Control 'Right pane active'
         Wait-Control 'Right item1.txt'
+        Wait-BrowserTitle '資料 - Arke'
         # Traverse both panes, then leave the list stops and activate Back.
         Invoke-Control 'Focus Left pane'
         Wait-Control 'Left pane active'
+        Wait-BrowserTitle "$rootName - Arke"
         if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
         [ArkeInput]::Key($window, 9)
         Wait-Control 'Right pane active'
+        Wait-BrowserTitle '資料 - Arke'
         [ArkeInput]::Key($window, 9)
         [ArkeInput]::Key($window, 13)
         Wait-Control "● 2 $([System.IO.Path]::GetFileName($root))"
@@ -381,8 +397,12 @@ public static class ArkeInput {
     Set-NameField 'item101 type:doc size:empty' 'Search names'
     Invoke-Control Filter
     Wait-Control '0 items'
+    Wait-BrowserTitle "$rootName - Arke"
     Invoke-Control 'Search subfolders'
     Wait-Control '資料\item101.txt'
+    Wait-BrowserTitle "Search results in $rootName - Arke"
+    Wait-Control "● 1 Search results in $rootName"
+    Wait-Control "Search results in $rootName"
     # A nested change must invalidate the index. The next narrower query
     # should reuse the replacement index and see the newly added name.
     $added = Join-Path $child 'item101 copy.txt'
@@ -421,6 +441,7 @@ public static class ArkeInput {
     Wait-Control '資料\item101.txt'
     Invoke-Control 'Close search'
     Wait-Control '資料  /'
+    Wait-BrowserTitle "$rootName - Arke"
     Invoke-Control '資料  /'
     Wait-Control $child
     Wait-Control '1–100 of 101 items'

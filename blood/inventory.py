@@ -36,7 +36,15 @@ LINKS = {
             "empty chooser opens the current directory and split choice activates its target",
         "reopen_duplicate_and_close_other_tabs": "tab groups preserve pinned order, reopen position and never reuse ids",
     },
+    "crates/app/src/tests/page_filter.rs": {
+        "search_results_name_the_search_in_the_tab_and_path_bar":
+            "window title follows committed tabs and searches without exposing the draft",
+    },
     "crates/app/src/tests/tabs.rs": {
+        "window_title_follows_the_active_tab":
+            "window title follows committed tabs and searches without exposing the draft",
+        "window_title_follows_the_active_pane_and_names_pages":
+            "choosing a saved split side records that side in cross-tab history",
         "history_menu_jumps_back_and_keeps_forward_consistent":
             "history jumps preserve skipped visits in both directions",
         "history_menu_is_empty_without_history_and_capped":

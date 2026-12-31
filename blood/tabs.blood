@@ -1,5 +1,11 @@
 namespace arke
 
+// Only committed locations name a tab. Drafts can contain private text.
+fn tab_title(path: str, recursive: bool) -> str {
+    let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
+    if recursive { "Search results in $name" } else { name }
+}
+
 // Inactive tabs retain locations and selection, never listings or indexes.
 struct SavedPane {
     id: u64 = 0,
@@ -241,8 +247,8 @@ fn draw_tabs(s: Browser, mut v: ui.View<Action>) {
         for i in t.start..t.items.len() {
             if i >= t.start + 4 { break }
             let tab = t.items[i]
-            let path = if i == t.active { s.pane.path.clone() } else { tab.pane.path.clone() }
-            let name = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
+            let name = if i == t.active { tab_title(s.pane.path, s.pane.query.recursive) }
+                else { tab_title(tab.pane.path, tab.pane.query.recursive) }
             let pin = if tab.pinned { "★ " } else { "" }
             let active = if i == t.active { "● " } else { "" }
             v.button("tab${tab.id}", "$active$pin${i+1} $name", .Tab { cmd: .Select { id: tab.id } })

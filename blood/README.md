@@ -1,5 +1,10 @@
 # Arke desktop migration in Blood
 
+The window title follows the active folder when switching tabs or panes.
+Recursive searches show **Search results in** followed by the folder name.
+The title omits the search text. Filtering just the current folder keeps
+its regular title.
+
 The default entry opens a native desktop browser. Run `./explorer.exe` for the
 home folder or pass an absolute directory path. Choose a directory to enter it.
 Back, Up, Refresh and Show hidden operate on the current view. Selecting a file

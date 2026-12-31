@@ -38,6 +38,13 @@ delayed builds. [Direct tab input](BENCHMARKS.md#direct-tab-input-with-20-tabs)
 measures access to distinct listings. Screen reader checks, exact frame
 latency and equivalent historical Rust tab timings remain open.
 
+The Windows caption follows the active pane across tab changes, split
+focus and history navigation. Recursive results name the searched folder
+in the caption, tab and address row. A local filter keeps the folder title.
+The desktop tests read the native caption by process and window handle.
+Known-folder aliases, mapped drive labels, page titles and translated
+search labels remain open.
+
 Folder paging now checks the originating pane and view revision and
 retires row actions on every page commit. Native tests reject delayed
 actions after a round trip, off-page split clicks, stale preview and ZIP
@@ -95,7 +102,8 @@ They require no Rust compiler. A shallow checkout can still build the app.
 The twelve application crates contain 6,015 test declarations. The tools
 contain another 60 and vendored dependencies contain 821. Execution counts
 vary with macros, platform gates and ignored tests. The inventory links
-overlapping assertions in 14 tab, three sort, four wildcard and five query tests.
+overlapping assertions in 16 tab, one search page, three sort, four wildcard
+and five query tests.
 The query links cover filename, extension, size, kind and type behavior.
 Date and content assertions in those Rust tests still need ports.
 
