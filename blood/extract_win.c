@@ -5,6 +5,7 @@
 #include <winternl.h>
 #include <shlobj.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -627,6 +628,78 @@ done:
     if (old) CloseHandle(old);
     free(user);
     return result;
+}
+
+// One bounded enumeration buffer per open level. Only directory handles
+// are opened. File ID, size and flags come from the parent enumeration.
+typedef struct {
+    HANDLE directory;
+    DWORD offset;
+    uint64_t buffer[2048];
+} IndexCursor;
+
+#define INDEX_SKIP_ATTRIBUTES (FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_REPARSE_POINT| \
+    FILE_ATTRIBUTE_RECALL_ON_OPEN|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+
+uint64_t arke_index_dir(uint64_t parent_id, const WCHAR *name, const uint64_t *expected, size_t count) {
+    if (!name || count!=3) return 0;
+    uint64_t id[3]={0};
+    IndexCursor *outer=(IndexCursor*)(uintptr_t)parent_id;
+    HANDLE base=outer ? outer->directory : parent(name,id);
+    if (!base) return 0;
+    const WCHAR *leaf=outer ? name : wcsrchr(name,L'\\');
+    if (!outer && leaf) leaf++;
+    HANDLE h=leaf ? relative(base,leaf,DIR_ACCESS|FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                             FILE_OPEN,0x00400000,NULL) : NULL;
+    if (!outer) CloseHandle(base);
+    if (!h) return 0;
+    IndexCursor *cursor=NULL;
+    FILE_ATTRIBUTE_TAG_INFO info;
+    if (regular(h,1) && GetFileInformationByHandleEx(h,FileAttributeTagInfo,&info,sizeof(info)) &&
+        !(info.FileAttributes&INDEX_SKIP_ATTRIBUTES) && identity(h,id) &&
+        !memcmp(id,expected,sizeof(id)) && (outer || exact_path(h,name))) {
+        cursor=calloc(1,sizeof(*cursor));
+        if (cursor) cursor->directory=h;
+    }
+    if (!cursor) CloseHandle(h);
+    return (uintptr_t)cursor;
+}
+
+int32_t arke_index_end(uint64_t value) {
+    IndexCursor *cursor=(IndexCursor*)(uintptr_t)value;
+    if (!cursor) return 0;
+    int ok=CloseHandle(cursor->directory);
+    free(cursor);
+    return ok;
+}
+
+// 0 end, -1 enumeration failure, -2 excluded placeholder or link.
+int32_t arke_index_next(uint64_t value, WCHAR *leaf, size_t capacity, uint64_t *data, size_t words) {
+    IndexCursor *cursor=(IndexCursor*)(uintptr_t)value;
+    if (!cursor || capacity!=256 || words!=4) return -1;
+    for (;;) {
+        if (!cursor->offset && !GetFileInformationByHandleEx(cursor->directory,FileIdExtdDirectoryInfo,
+                                                             cursor->buffer,sizeof(cursor->buffer)))
+            return GetLastError()==ERROR_NO_MORE_FILES ? 0 : -1;
+        size_t remaining=sizeof(cursor->buffer)-cursor->offset;
+        size_t head=offsetof(FILE_ID_EXTD_DIR_INFO,FileName);
+        if (remaining<head) return -1;
+        FILE_ID_EXTD_DIR_INFO *entry=(FILE_ID_EXTD_DIR_INFO*)((BYTE*)cursor->buffer+cursor->offset);
+        DWORD bytes=entry->FileNameLength, step=entry->NextEntryOffset;
+        if (!bytes || bytes>510 || bytes%2 || head+bytes>remaining ||
+            (step && (step<head+bytes || step%8 || step>=remaining))) return -1;
+        cursor->offset=step ? cursor->offset+step : 0;
+        memcpy(leaf,entry->FileName,bytes);
+        leaf[bytes/2]=0;
+        if (wcslen(leaf)!=bytes/2) return -1;
+        if (!wcscmp(leaf,L".") || !wcscmp(leaf,L"..")) continue;
+        if (entry->FileAttributes&INDEX_SKIP_ATTRIBUTES) return -2;
+        if (entry->EndOfFile.QuadPart<0) return -1;
+        memcpy(data,&entry->FileId,16);
+        data[2]=(uint64_t)entry->EndOfFile.QuadPart;
+        data[3]=entry->FileAttributes;
+        return (int32_t)(bytes/2);
+    }
 }
 
 // Metadata only. Hold the root and every ancestor without delete sharing

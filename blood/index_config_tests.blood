@@ -20,6 +20,14 @@ test "index document is canonical and rejects damaged or incompatible metadata" 
     assert parse_index_document(raw.replace("[1,2]", "[1,1]")) is .None
 }
 
+test "persistent walks exclude cache descendants and build folders" {
+    assert !index_source_allowed("C:/Temp/ArkeBloodIndex-v1")
+    assert !index_source_allowed("C:/Temp/arkebloodINDEX-v1/snapshot")
+    assert !index_source_allowed("C:/Temp/target")
+    assert index_source_allowed("C:/Temp/targeted")
+    assert index_source_allowed("C:/Temp/ArkeBlood")
+}
+
 test "index enrollment rejects overlaps aliases and excess roots" {
     let conf = IndexConfig { revision: 17, roots: [fixture_root(1, "C:/Docs"), fixture_root(2, "C:/docs/a")] }
     assert index_document(conf) is .None

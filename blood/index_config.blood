@@ -36,7 +36,7 @@ fn index_document(config: IndexConfig) -> Option<str> {
     bytes.push_str(",\"roots\":[")
     for i in 0..config.roots.len() {
         let root = config.roots[i]
-        if root.id == 0 || root.id > config.revision || !index_root(root.path) ||
+        if root.id == 0 || root.id > config.revision || !index_source_allowed(root.path) ||
             (root.low == 0 && root.high == 0) { return .None }
         for j in 0..i {
             if config.roots[j].id == root.id || roots_overlap(config.roots[j], root) { return .None }

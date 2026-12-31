@@ -57,6 +57,23 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
             if args[1].starts_with("cache-doc-") {
                 let before = read_index_config(store)
                 let code = before.status
+                if args[1] == "cache-doc-walk" || args[1] == "cache-doc-stop" {
+                    if before.status != 1 || before.config.roots.len() != 1 { return 112 }
+                    let root = before.config.roots[0]
+                    let walk = begin_index_walk(root)
+                    defer end_index_walk(mut walk)
+                    let opts = ListingOptions { dot_hidden: true }
+                    while !walk.failed && !walk.complete {
+                        if step_index_walk(mut walk, root, opts) is .Some(row) {
+                            let proof = record_probe(root, row)
+                            let live = probe_index(root.path, row.name, opts) ?? return 113
+                            if !same_index_entry(proof, live) || (!live.folder && row.size != live.stamp[6]) { return 114 }
+                            if args[1] == "cache-doc-stop" { break }
+                            std.sys.Stdio.write_out("${row.depth} ${row.name}\n")?
+                        }
+                    }
+                    code = if walk.failed { 0 } else if walk.complete { 1 } else { 2 }
+                }
                 if args[1] == "cache-doc-init" {
                     let initial = IndexConfig { revision: 1, roots: [
                         IndexedRoot { id: 1, path: "C:/資料", volume: 4, low: 2, high: 0 }

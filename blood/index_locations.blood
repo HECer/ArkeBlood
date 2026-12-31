@@ -4,7 +4,8 @@ namespace arke
 // A path with a replacement directory needs a new confirmation.
 fn enroll_index_root(store: IndexCache, before: ConfigRead, path: str,
                      confirmed: IndexProbe) -> u8 needs { RenameWin } {
-    if !confirmed.folder || store.status != 1 || before.config.revision == 18446744073709551615 ||
+    if !confirmed.folder || !index_source_allowed(path) || store.status != 1 ||
+        before.config.revision == 18446744073709551615 ||
         before.config.roots.len() + before.config.retired.len() >= 16 { return 0 }
     let live = probe_index(path, "", ListingOptions { show_hidden: true }) ?? return 0
     if !same_index_entry(confirmed, live) { return 0 }

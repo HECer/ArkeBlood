@@ -5,6 +5,7 @@ Package {
     ffi: Ffi {
         symbols: ["MoveFileExW", "GetLastError", "arke_profile", "arke_bin_operation", "arke_zip_read",
             "arke_profile_path", "arke_ui_locale", "arke_index_probe",
+            "arke_index_dir", "arke_index_next", "arke_index_end",
             "arke_cache_open", "arke_cache_close", "arke_cache_document",
             "arke_zip_parent", "arke_zip_create", "arke_zip_mark", "arke_zip_write",
             "arke_zip_close", "arke_zip_directory", "arke_zip_unique",

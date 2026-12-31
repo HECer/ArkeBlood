@@ -150,6 +150,16 @@ Tests also cover pause, resume, hard links and damaged headers and data.
 This tests cooperating processes. Abrupt termination, orphan cleanup,
 power loss and hostile same-user edits remain unverified.
 
+The [NTFS walker](index_walk.blood) uses one 16 KiB enumeration buffer
+per open level. It holds directory handles for the active branch and
+checks the enumerated ID again before descent. Names, file IDs, sizes
+and flags come from directory metadata. It skips reparse points, offline
+and recall attributes, snapshot directories, the index cache, `.git`,
+`.blood`, `node_modules` and `target`. The current test checks 512 files
+and two folders, compares each with a fresh probe and exercises replacement
+and cancellation. It also tests a directory symlink when permitted.
+Enumeration or descent failure prevents reporting a complete walk.
+
 No desktop query uses these components yet. The fixture creates no
 persistent index in the user's profile. Snapshot publication, purge and
 retirement completion, exclusion and overlap checks against the live

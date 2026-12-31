@@ -36,6 +36,48 @@ def race(exe, root, change, mode="wait", expected=3):
                 first.kill()
 
 
+def check_walk(root, books, exe):
+    chapter = books / "部" / "chapter 1"
+    chapter.mkdir(parents=True)
+    expected = {"1 部", "2 部/chapter 1"}
+    for i in range(512):
+        relative = f"部/chapter 1/story-{i}.txt"
+        (books / relative).write_bytes(bytes(i))
+        expected.add("3 " + relative)
+    for excluded in (".private", "target", "ArkeBloodIndex-v1", "node_modules"):
+        folder = books / excluded
+        folder.mkdir()
+        (folder / "omitted.txt").write_bytes(b"fixture")
+    run(exe, root, "cache-doc-stop", 2)
+    other = root / "other-books"
+    books.rename(other)
+    books.mkdir()
+    run(exe, root, "cache-doc-walk", 0)
+    books.rmdir()
+    other.rename(books)
+    target = root / "outside-books"
+    target.mkdir()
+    (target / "unrelated.txt").write_bytes(b"fixture")
+    link = books / "shortcut"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        if error.winerror != 1314:
+            raise
+        print("Index symlink fixture skipped without symlink permission")
+    try:
+        result = subprocess.run([exe, root, "cache-doc-walk"], timeout=45, stdout=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+    finally:
+        if link.is_symlink() and link.resolve() == target:
+            link.unlink()
+    assert (target / "unrelated.txt").read_bytes() == b"fixture"
+    assert result.returncode == 1, result.returncode
+    names = result.stdout.decode("utf-8").splitlines()
+    assert len(names) == len(expected) and set(names) == expected
+    print("NTFS enumeration, directory replacement, exclusions and cancellation passed")
+
+
 def check_index_store(root, exe):
     folder = root / "ArkeBloodIndex-v1"
     run(exe, root, "cache-read", 3)
@@ -99,6 +141,7 @@ def check_index_store(root, exe):
     assert json.loads(path.read_bytes()[12:]) == after
     run(exe, root, "cache-doc-add", 1)
     run(exe, root, "cache-doc-add", 0)
+    check_walk(root, books, exe)
     run(exe, root, "cache-doc-pause", 1)
     paused = json.loads(path.read_bytes()[12:])
     assert paused["paused"] and paused["revision"] == 4 and paused["roots"][0]["id"] == 3

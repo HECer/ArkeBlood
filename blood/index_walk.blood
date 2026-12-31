@@ -1,0 +1,101 @@
+namespace arke
+
+struct IndexLevel { cursor: u64, prefix: str }
+
+struct IndexWalk {
+    stack: Vec<IndexLevel> = [],
+    name: Vec<u16> = Vec.filled<u16>(256, 0),
+    data: Vec<u64> = Vec.filled<u64>(4, 0),
+    excluded: u64 = 0,
+    complete: bool = false,
+    failed: bool = false,
+}
+
+struct IndexRecord {
+    depth: u64,
+    name: str,
+    low: u64,
+    high: u64,
+    size: u64,
+    attributes: u64,
+}
+
+fn index_excluded(name: str) -> bool {
+    let key = std.text.lower(name)
+    skip_tree(key) || key == "arkebloodindex-v1" ||
+        key == ".git" || key == "target" || key == "node_modules" || key == ".blood"
+}
+
+fn index_source_allowed(path: str) -> bool {
+    if !index_root(path) { return false }
+    let leaf = std.path.file_name_in(std.path.host_flavor(), path) ?? return false
+    if index_excluded(leaf) { return false }
+    for part in path.split("/") {
+        if std.text.lower(part) == "arkebloodindex-v1" { return false }
+    }
+    true
+}
+
+fn begin_index_walk(root: IndexedRoot) -> IndexWalk needs { RenameWin } {
+    let walk = IndexWalk {}
+    if !index_source_allowed(root.path) { walk.failed = true; return walk }
+    let id: Vec<u64> = [root.volume, root.low, root.high]
+    let handle = RenameWin.index_dir(0, pane_path(root.path), id)
+    if handle == 0 { walk.failed = true; return walk }
+    walk.stack.push(IndexLevel { cursor: handle, prefix: "" })
+    walk
+}
+
+fn end_index_walk(mut walk: IndexWalk) needs { RenameWin } {
+    while !walk.stack.is_empty() {
+        let level = walk.stack.pop() ?? return
+        if RenameWin.index_end(level.cursor) != 1 { walk.failed = true }
+    }
+}
+
+// One enumeration step per call, including excluded entries. This keeps
+// cancellation observable even in folders containing only excluded rows.
+// Only complete && !failed may publish. Close remaining levels on all exits.
+fn step_index_walk(mut walk: IndexWalk, root: IndexedRoot, options: ListingOptions) -> Option<IndexRecord>
+    needs { RenameWin } {
+    if walk.failed || walk.complete || walk.stack.is_empty() { return .None }
+    let depth = walk.stack.len()
+    let parent = walk.stack[depth-1].cursor
+    let n = RenameWin.index_next(parent, mut walk.name.items.slice_mut(0, 256), mut walk.data.items.slice_mut(0, 4))
+    if n == 0 {
+        let level = walk.stack.pop() ?? return .None
+        if RenameWin.index_end(level.cursor) != 1 { walk.failed = true }
+        walk.complete = !walk.failed && walk.stack.is_empty()
+        return .None
+    }
+    if n == -2 { walk.excluded += 1; return .None }
+    if n < 0 { walk.failed = true; return .None }
+    let leaf = std.sys.utf16_to_utf8(walk.name.slice(0, n.to_u64())) ?? { walk.failed = true; return .None }
+    let attrs = walk.data[3]
+    let folder = (attrs & 16) != 0
+    let hidden = (attrs & 2) != 0 || (options.dot_hidden && leaf.starts_with("."))
+    if (hidden && !options.show_hidden) || (folder && index_excluded(leaf)) {
+        walk.excluded += 1
+        return .None
+    }
+    if !extract_name(leaf) || (walk.data[0] == 0 && walk.data[1] == 0) || depth > 256 {
+        walk.failed = true
+        return .None
+    }
+    let prefix = walk.stack[depth-1].prefix
+    let name = if prefix.is_empty() { leaf.clone() } else { "${prefix}/$leaf" }
+    if name.len() > 98301 { walk.failed = true; return .None }
+    if folder {
+        let id: Vec<u64> = [root.volume, walk.data[0], walk.data[1]]
+        let child = RenameWin.index_dir(parent, walk.name, id)
+        if child == 0 { walk.failed = true; return .None }
+        walk.stack.push(IndexLevel { cursor: child, prefix: name.clone() })
+    }
+    .Some(IndexRecord { depth: depth, name: move name, low: walk.data[0], high: walk.data[1],
+                        size: walk.data[2], attributes: attrs })
+}
+
+fn record_probe(root: IndexedRoot, entry: IndexRecord) -> IndexProbe {
+    IndexProbe { folder: (entry.attributes & 16) != 0,
+        stamp: [root.volume, root.low, root.high, root.volume, entry.low, entry.high, entry.size, entry.attributes] }
+}
