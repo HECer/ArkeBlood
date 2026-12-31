@@ -15,8 +15,10 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
 The [historical search comparison](BENCHMARKS.md#windows-recursive-search)
-measures fresh scans and repeated queries against Rust. Two Unicode
-path queries still give different result counts. Search ranking,
+measures fresh scans and repeated queries against Rust. Blood returns
+the expected paths for 34 non-ASCII queries missed by the historical
+recursive matcher. [Regression checks](BENCHMARKS.md#unicode-path-and-filter-regression-checks)
+cover path membership and Unicode filter separators. Search ranking,
 persistent indexing and UI search latency remain open.
 
 The [workspace tests](../docs/designs/blood-workspace.md) now traverse

@@ -626,6 +626,56 @@ on all hosts. The cause remains unverified. Only workloads with identical
 result membership are timed. The comparison checks the Blood probes
 against all expected paths and reports the historical discrepancy separately.
 
+### Unicode path and filter regression checks
+
+The expanded `SearchCompare` checks 36 two- and three-component paths
+across six sibling folders (docs, 資料, école, 😀, δοκιμή and папка).
+Each contains note.txt, 資料.txt and école.txt. Blood returned exactly
+one expected path per query in fresh scans, reused indexes and branch
+updates. Historical Rust `00edfa53` returned the two ASCII hits and
+missed all 34 non-ASCII paths in both fresh and reused searches. Both
+engines found all seven bare `資料` matches and the three files for
+`資料\`. That narrows the failure to queries spanning a separator in
+this fixture. The precise matcher defect remains unverified. Blood keeps
+the valid hits. The Rust recursive service scores relative paths, whereas
+Blood splits at the last separator like Rust's index search.
+
+The other two controls separate the filename and extension filter with
+U+3000 or U+00A0. Both engines returned six text files and zero PDFs.
+The Blood tokenizer now follows the whitespace rule of Rust's
+`index_query::tokens` outside quotes. Native tests cover all 25 Unicode
+whitespace characters, quoted literals, U+200B and live branch repair.
+
+The release rerun below uses the same three hosts and verified workloads
+described above. The extra controls are untimed. Compare within this run
+because machine load varies. The earlier Blood host is still `d2d712fa`,
+so this comparison does not isolate tokenizer cost.
+
+<details>
+<summary>Release rerun, complete process times in milliseconds</summary>
+
+```text
+single index Rust median=44.20 47.44,43.51,53.59,42.48,41.96,44.90
+single index Before median=46.05 49.23,46.80,47.55,45.29,43.19,40.35
+single index Blood median=42.90 41.19,49.47,52.61,41.82,43.98,41.80
+names index Rust median=59.60 62.99,49.92,55.52,61.00,69.13,58.21
+names index Before median=47.34 49.12,42.65,46.06,42.59,52.55,48.62
+names index Blood median=43.08 44.14,42.02,40.84,38.48,44.22,47.38
+paths index Rust median=54.85 55.87,53.84,50.69,70.18,53.41,66.25
+paths index Before median=62.31 60.86,52.82,51.92,69.34,63.77,72.54
+paths index Blood median=43.62 43.09,43.35,43.91,43.88,41.67,59.18
+names scan Rust median=223.12 209.53,227.48,207.50,238.90,231.83,218.76
+names scan Before median=119.20 117.84,120.56,123.46,115.67,131.25,112.94
+names scan Blood median=117.55 121.81,121.29,113.07,113.81,133.68,109.86
+paths scan Rust median=217.31 216.20,218.43,209.81,248.49,210.91,255.92
+paths scan Before median=134.23 114.24,131.13,133.89,134.58,145.90,136.30
+paths scan Blood median=133.91 124.78,134.64,133.78,134.04,128.95,145.66
+```
+
+</details>
+
+### Original recursive search samples
+
 ```text
 single index Rust median=31.94 31.52,31.69,31.16,32.19,33.63,33.76
 single index Before median=32.34 34.49,31.21,31.92,30.15,32.76,33.86

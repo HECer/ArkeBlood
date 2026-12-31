@@ -48,9 +48,41 @@ def compare(hosts, root, label, cases, mode):
               ",".join(f"{n:.2f}" for n in values), flush=True)
 
 
+def unicode_paths(rust, blood):
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        cases = {}
+        folders = [Path("projects-00") / leaf
+                   for leaf in ("docs", "資料", "école", "😀", "δοκιμή", "папка")]
+        names = ("note.txt", "資料.txt", "école.txt")
+        for folder in folders:
+            (root / folder).mkdir(parents=True)
+            for name in names:
+                item = folder / name
+                (root / item).touch()
+                for query in (str(Path(folder.name) / item.stem), str(item)):
+                    cases[query] = [str(item)]
+
+        # The historical recursive matcher misses non-ASCII terms spanning
+        # a separator. Check that behavior separately from the required hits.
+        historical = {q: hits if q.isascii() else [] for q, hits in cases.items()}
+        controls = {
+            "資料": [str(folders[1]), *(str(f / "資料.txt") for f in folders)],
+            "資料\\": [str(folders[1] / name) for name in names],
+            "note\u3000ext:txt": [str(f / "note.txt") for f in folders],
+            "note\u00a0ext:pdf": [],
+        }
+        for mode in ("scan", "index"):
+            measure(rust, root, mode, historical | controls)
+        for mode in ("scan", "index", "update"):
+            measure(blood, root, mode, cases | controls)
+        print("Unicode search passed: 36 paths and 4 controls per mode", flush=True)
+
+
 def main():
     rust, before, blood = sys.argv[1:]
     hosts = [("Rust", rust), ("Before", before), ("Blood", blood)]
+    unicode_paths(rust, blood)
     with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
         root = Path(work)
         folders = [Path("資料") / f"projects-{i:02}" for i in range(32)]

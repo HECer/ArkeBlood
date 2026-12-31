@@ -52,13 +52,20 @@ fn query_words(text: str) -> Vec<str> {
     let words = Vec.new<str>()
     let start: u64 = 0
     let quoted = false
-    for i in 0..text.len() {
-        let b = text.byte(i)
-        if b == 34 { quoted = !quoted }
-        if !quoted && (b == 32 || (b >= 9 && b <= 13)) {
+    let i: u64 = 0
+    while i < text.len() {
+        let ch = std.text.decode_char(text, i)
+        let c = ch.c
+        if c == 34 { quoted = !quoted }
+        // Unicode White_Space, matching char::is_whitespace in index_query::tokens.
+        let space = c == 32 || (c >= 9 && c <= 13) || c == 133 || c == 160 ||
+            c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 ||
+            c == 8239 || c == 8287 || c == 12288
+        if !quoted && space {
             if start < i { words.push(text[start..i].clone()) }
-            start = i + 1
+            start = i + ch.len
         }
+        i += ch.len
     }
     if start < text.len() { words.push(text[start..text.len()].clone()) }
     words

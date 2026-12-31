@@ -1,5 +1,52 @@
 namespace arke
 
+test "Unicode whitespace separates filters but stays literal in quoted path terms" {
+    let spaces: Vec<u32> = [9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195,
+        8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288]
+    for code in spaces {
+        let space = ""
+        std.text.push_char(mut space, std.text.Char(code))
+        let query = clauses("${space}資料/note${space}${space}ext:txt${space}")
+        assert query.folders.len() == 1 && query.names.len() == 1 && query.extensions.len() == 1
+        assert accepts(query, "note.txt", .File, false) && !accepts(query, "note.pdf", .File, false)
+        let quoted = clauses("\"a${space}b\"")
+        assert accepts(quoted, "a${space}b", .File, false) && !accepts(quoted, "ab", .File, false)
+    }
+    let joined = "a"
+    std.text.push_char(mut joined, std.text.Char(8203)) // Zero width space is not White_Space.
+    joined.push("b")
+    assert query_words(joined).len() == 1
+}
+
+test "Unicode path terms select the same siblings after index reuse and repair" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/projects/資料")?
+        std.sys.Fs.make_dir_all("/library/projects/docs")?
+        std.sys.write_text("/library/projects/資料/note.txt", "")?
+        std.sys.write_text("/library/projects/docs/note.txt", "")?
+        std.sys.write_text("/library/projects/docs/資料.txt", "")?
+        let s = browser("/library")
+        settle_search(mut s)
+        handle(mut s, .QueryInput { text: "projects\\資料\\note" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        let parent = child_path("projects", "資料")
+        assert s.pane.entries.len() == 1 && s.pane.entries[0].name == child_path(parent, "note.txt")
+        s.pane.watch_ready = true
+        handle(mut s, .QueryInput { text: "docs/資料" })
+        handle(mut s, .SearchTree)
+        settle_search(mut s)
+        assert s.pane.notice == "Indexed results" && s.pane.entries.len() == 1
+        assert s.pane.entries[0].name == child_path(child_path("projects", "docs"), "資料.txt")
+        std.sys.write_text("/library/projects/docs/資料2.txt", "")?
+        s.pane.branches = ["projects"]
+        handle(mut s, .Changed)
+        settle_search(mut s)
+        assert s.pane.notice == "Index updated" && s.pane.entries.len() == 2
+        assert s.pane.entries[1].key == "資料2.txt"
+    }
+}
+
 test "folder terms match the full parent in both scans and a reused index" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/library/Pictures/古")?
