@@ -51,8 +51,44 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
     if !name.starts_with("ArkePreferences-") { return 101 }
     provide { RenameWin } {
         if args[1].starts_with("cache-") {
-            let store = open_index_cache(base, args[1] == "cache-create", args[1] != "cache-read")
+            let writer = args[1] != "cache-read" && args[1] != "cache-doc-read" && args[1] != "cache-doc-monitor"
+            let store = open_index_cache(base, args[1] == "cache-create", writer)
             let status = store.status.to_u8()
+            if args[1].starts_with("cache-doc-") {
+                let before = read_index_config(store)
+                let code = before.status
+                if args[1] == "cache-doc-init" {
+                    let initial = IndexConfig { revision: 1, roots: [
+                        IndexedRoot { id: 1, path: "C:/資料", volume: 4, low: 2, high: 0 }
+                    ] }
+                    code = publish_index_config(store, ConfigRead { status: 2 }, initial)
+                }
+                if args[1] == "cache-doc-remove" { code = retire_index_roots(store, before, .Some(1)) }
+                if args[1] == "cache-doc-clear" { code = retire_index_roots(store, before, .None) }
+                if args[1] == "cache-doc-pause" { code = pause_index(store, before, true) }
+                if args[1] == "cache-doc-resume" { code = pause_index(store, before, false) }
+                if args[1] == "cache-doc-monitor" && before.status == 1 {
+                    std.sys.Stdio.write_out("ready\n")?
+                    let signal = std.sys.Stdio.read_all_bytes(8)?
+                    if (signal.to_str() ?? "") != "go\n" { return 102 }
+                    let after = read_index_config(store)
+                    if after.status == 1 && after.config.revision > before.config.revision &&
+                        after.config.roots.is_empty() && !before.config.roots.is_empty() { code = 3 }
+                }
+                if args[1] == "cache-doc-add" || args[1] == "cache-doc-confirm" {
+                    let path = base.replace("\\", "/")
+                    let folder = "${path}/Books"
+                    let proof = probe_index(folder, "", ListingOptions {}) ?? return 111
+                    if args[1] == "cache-doc-confirm" {
+                        std.sys.Stdio.write_out("ready\n")?
+                        let signal = std.sys.Stdio.read_all_bytes(8)?
+                        if (signal.to_str() ?? "") != "go\n" { return 102 }
+                    }
+                    code = enroll_index_root(store, before, folder, proof)
+                }
+                if !close_index_cache(mut store) { return 110 }
+                return code
+            }
             if args[1] == "cache-wait" && status == 1 {
                 std.sys.Stdio.write_out("ready\n")?
                 let signal = std.sys.Stdio.read_all_bytes(8)?

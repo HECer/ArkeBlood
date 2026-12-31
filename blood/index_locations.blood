@@ -1,0 +1,41 @@
+namespace arke
+
+// Called only after the user confirms this exact path and identity.
+// A path with a replacement directory needs a new confirmation.
+fn enroll_index_root(store: IndexCache, before: ConfigRead, path: str,
+                     confirmed: IndexProbe) -> u8 needs { RenameWin } {
+    if !confirmed.folder || store.status != 1 || before.config.revision == 18446744073709551615 ||
+        before.config.roots.len() + before.config.retired.len() >= 16 { return 0 }
+    let live = probe_index(path, "", ListingOptions { show_hidden: true }) ?? return 0
+    if !same_index_entry(confirmed, live) { return 0 }
+    let next = before.config.clone()
+    next.revision += 1
+    next.roots.push(IndexedRoot {
+        id: next.revision, path: path.clone(), volume: live.stamp[0],
+        low: live.stamp[1], high: live.stamp[2],
+    })
+    publish_index_config(store, before, next)
+}
+
+fn pause_index(store: IndexCache, before: ConfigRead, pause: bool) -> u8 needs { RenameWin } {
+    if before.status != 1 || before.config.paused == pause ||
+        before.config.revision == 18446744073709551615 { return 0 }
+    let next = before.config.clone()
+    next.revision += 1
+    next.paused = pause
+    publish_index_config(store, before, next)
+}
+
+// Retire the location before acknowledging removal. The returned status
+// describes configuration publication only. Cleanup is tracked separately.
+fn retire_index_roots(store: IndexCache, before: ConfigRead, id: Option<u64>) -> u8 needs { RenameWin } {
+    if before.status != 1 || before.config.revision == 18446744073709551615 { return 0 }
+    let next = IndexConfig { revision: before.config.revision + 1, paused: before.config.paused,
+                             retired: before.config.retired.clone() }
+    for root in before.config.roots {
+        if id is .Some(keep) && keep != root.id { next.roots.push(root.clone()) }
+        else { next.retired.push(root.id) }
+    }
+    if before.config.roots.len() == next.roots.len() { return 0 }
+    publish_index_config(store, before, next)
+}

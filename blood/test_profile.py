@@ -2,8 +2,10 @@
 from pathlib import Path
 import json
 import os
+import struct
 import subprocess
 import tempfile
+import zlib
 from threading import Timer
 
 from test_interrupted import build_host, copy_package, inject
@@ -53,11 +55,62 @@ def check_index_store(root, exe):
     def second_window():
         run(exe, root, "cache-take", 2)
         run(exe, root, "cache-read", 2)
+        run(exe, root, "cache-doc-init", 0)
 
     race(exe, root, second_window, "cache-wait", 1)
     run(exe, root, "cache-take", 1)
     assert not list(folder.iterdir())
     print("Private NTFS index directory and writer handoff passed")
+    path = folder / "locations.v1"
+    run(exe, root, "cache-doc-read", 2)
+    run(exe, root, "cache-doc-init", 1)
+    run(exe, root, "cache-doc-init", 3)
+    run(exe, root, "cache-doc-read", 1)
+    original = path.read_bytes()
+    payload = original[12:]
+    assert struct.unpack("<III", original[:12]) == (0x31494241, len(payload), zlib.crc32(payload))
+    assert json.loads(payload)["roots"][0]["path"] == "C:/資料"
+    for data in (b"", original[:11], original[:-1], original + b"!", original[:-1] + b"!",
+                 original[:4] + b"\xff" * 4 + original[8:]):
+        path.write_bytes(data)
+        run(exe, root, "cache-doc-read", 0)
+        run(exe, root, "cache-doc-init", 0)
+        assert path.read_bytes() == data
+    path.write_bytes(original)
+    alias = folder / "alias"
+    os.link(path, alias)
+    try:
+        run(exe, root, "cache-doc-read", 0)
+    finally:
+        alias.unlink()
+    run(exe, root, "cache-doc-remove", 1)
+    run(exe, root, "cache-doc-read", 1)
+    run(exe, root, "cache-doc-init", 3)
+    after = json.loads(path.read_bytes()[12:])
+    assert after["revision"] == 2 and after["roots"] == [] and after["retired"] == [1]
+    books = root / "Books"
+    books.mkdir()
+
+    def replace_before_confirmation():
+        books.rename(root / "former-books")
+        books.mkdir()
+
+    race(exe, root, replace_before_confirmation, "cache-doc-confirm", 0)
+    assert json.loads(path.read_bytes()[12:]) == after
+    run(exe, root, "cache-doc-add", 1)
+    run(exe, root, "cache-doc-add", 0)
+    run(exe, root, "cache-doc-pause", 1)
+    paused = json.loads(path.read_bytes()[12:])
+    assert paused["paused"] and paused["revision"] == 4 and paused["roots"][0]["id"] == 3
+    assert paused["roots"][0]["path"] == books.as_posix()
+    run(exe, root, "cache-doc-resume", 1)
+    race(exe, root, lambda: run(exe, root, "cache-doc-clear", 1), "cache-doc-monitor")
+    run(exe, root, "cache-doc-read", 1)
+    cleared = json.loads(path.read_bytes()[12:])
+    assert not cleared["paused"] and cleared["revision"] == 6 and cleared["retired"] == [1, 3]
+    assert cleared["roots"] == [] and books.is_dir()
+    assert list(folder.iterdir()) == [path]
+    print("Index revision, corruption, stale write and removal checks passed")
 
 
 def check_index_probe(fixture, exe):
@@ -130,7 +183,7 @@ def faults(root, path):
         copy_package(work)
         native = work / "extract_win.c"
         # Inject only in a private host. No fault switches in shipped code.
-        anchor = "int32_t arke_profile("
+        anchor = "int32_t arke_cache_document("
         inject(native, anchor, r"""
 static int fault(WCHAR mode) {
     WCHAR value[2];
@@ -141,7 +194,20 @@ static int fault(WCHAR mode) {
         inject(native, "!FlushFileBuffers(tmp)", "fault(L'F') || !FlushFileBuffers(tmp)")
         inject(native, "status=NtSetInformationFile(tmp,", "status=fault(L'P') ? (NTSTATUS)-1 : NtSetInformationFile(tmp,")
         inject(native, "result=CloseHandle(tmp) ? 1 : 5;", "result=CloseHandle(tmp) && !fault(L'A') ? 1 : 5;")
+        inject(native, "WriteFile(stage,next,(DWORD)length,", "WriteFile(stage,next,(DWORD)length-fault(L'W'),")
+        inject(native, "!FlushFileBuffers(stage)", "fault(L'F') || !FlushFileBuffers(stage)")
+        inject(native, "status=NtSetInformationFile(stage,", "status=fault(L'P') ? (NTSTATUS)-1 : NtSetInformationFile(stage,")
         exe = build_host(work, "arke.profile_test.main")
+        cache = root / "ArkePreferences-faults"
+        cache.mkdir()
+        run(exe, cache, "cache-create", 1)
+        run(exe, cache, "cache-doc-init", 1)
+        document = cache / "ArkeBloodIndex-v1" / "locations.v1"
+        initial = document.read_bytes()
+        for mode in ("W", "F", "P"):
+            run(exe, cache, "cache-doc-remove", 0, mode)
+            assert document.read_bytes() == initial and list(document.parent.iterdir()) == [document]
+            run(exe, cache, "cache-doc-read", 1)
         original = path.read_bytes()
         for mode in ("W", "F", "P"):
             run(exe, root, "save", 0, mode)

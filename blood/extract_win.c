@@ -449,7 +449,7 @@ static int exact_path(HANDLE h, const WCHAR *path) {
 
 // The index lives beside the preferences directory. Require the exact
 // protected user-only ACL even on reopen. Never repair a pre-existing ACL.
-static int cache_private(HANDLE dir, PSID user) {
+static int cache_private(HANDLE dir, PSID user, BYTE inheritance) {
     PSECURITY_DESCRIPTOR descriptor=NULL;
     PSID owner=NULL;
     PACL acl=NULL;
@@ -462,12 +462,37 @@ static int cache_private(HANDLE dir, PSID user) {
         GetSecurityDescriptorControl(descriptor,&control,&revision) && (control&SE_DACL_PROTECTED) &&
         acl && IsValidAcl(acl) && acl->AceCount==1 && GetAce(acl,0,(void **)&ace) &&
         ace->Header.AceType==ACCESS_ALLOWED_ACE_TYPE &&
-        ace->Header.AceFlags==(OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE) &&
+        ace->Header.AceFlags==inheritance &&
         ace->Mask==FILE_ALL_ACCESS && EqualSid(&ace->SidStart,user);
     if (descriptor) LocalFree(descriptor);
     return ok;
 }
 
+static TOKEN_USER *cache_user(void) {
+    HANDLE token=NULL;
+    DWORD size=0;
+    TOKEN_USER *user=NULL;
+    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token)) return NULL;
+    GetTokenInformation(token,TokenUser,NULL,0,&size);
+    if (size && size<=65536 && (user=malloc(size)) && !GetTokenInformation(token,TokenUser,user,size,&size)) {
+        free(user);
+        user=NULL;
+    }
+    CloseHandle(token);
+    return user;
+}
+
+static int cache_descriptor(SECURITY_DESCRIPTOR *descriptor, PSID user, BYTE inheritance,
+                            PACL acl, DWORD capacity) {
+    return InitializeAcl(acl,capacity,ACL_REVISION) &&
+        AddAccessAllowedAceEx(acl,ACL_REVISION,inheritance,FILE_ALL_ACCESS,user) &&
+        InitializeSecurityDescriptor(descriptor,SECURITY_DESCRIPTOR_REVISION) &&
+        SetSecurityDescriptorOwner(descriptor,user,FALSE) &&
+        SetSecurityDescriptorDacl(descriptor,TRUE,acl,FALSE) &&
+        SetSecurityDescriptorControl(descriptor,SE_DACL_PROTECTED,SE_DACL_PROTECTED);
+}
+
+#define CACHE_INHERIT (OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)
 // 0 unavailable, 1 writer, 2 reader, 3 not configured. Only explicit
 // enrollment (mode 1) may create the directory. Mode 2 tries takeover.
 int32_t arke_cache_open(const WCHAR *base, int32_t mode, uint64_t *handles, size_t count) {
@@ -481,26 +506,15 @@ int32_t arke_cache_open(const WCHAR *base, int32_t mode, uint64_t *handles, size
     path[n]=L'\\';
     memcpy(path+n+1,leaf,sizeof(leaf));
     uint64_t ids[3];
-    HANDLE root=parent(path,ids), token=NULL, dir=NULL, lock=NULL;
+    HANDLE root=parent(path,ids), dir=NULL, lock=NULL;
     int result=0;
-    DWORD size=0;
     NTSTATUS status=0;
-    TOKEN_USER *user=NULL;
+    TOKEN_USER *user=cache_user();
     SECURITY_DESCRIPTOR descriptor;
     DWORD buffer[128];
     PACL acl=(PACL)buffer;
-    if (!root || !exact_path(root,base) ||
-        !OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token)) goto done;
-    GetTokenInformation(token,TokenUser,NULL,0,&size);
-    if (!size || size>65536 || !(user=malloc(size)) ||
-        !GetTokenInformation(token,TokenUser,user,size,&size) ||
-        !InitializeAcl(acl,sizeof(buffer),ACL_REVISION) ||
-        !AddAccessAllowedAceEx(acl,ACL_REVISION,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE,
-                               FILE_ALL_ACCESS,user->User.Sid) ||
-        !InitializeSecurityDescriptor(&descriptor,SECURITY_DESCRIPTOR_REVISION) ||
-        !SetSecurityDescriptorOwner(&descriptor,user->User.Sid,FALSE) ||
-        !SetSecurityDescriptorDacl(&descriptor,TRUE,acl,FALSE) ||
-        !SetSecurityDescriptorControl(&descriptor,SE_DACL_PROTECTED,SE_DACL_PROTECTED)) goto done;
+    if (!root || !exact_path(root,base) || !user ||
+        !cache_descriptor(&descriptor,user->User.Sid,CACHE_INHERIT,acl,sizeof(buffer))) goto done;
     dir=relative_sd(root,leaf,DIR_ACCESS|FILE_LIST_DIRECTORY|READ_CONTROL,
                     FILE_SHARE_READ|FILE_SHARE_WRITE,mode==1 ? FILE_OPEN_IF : FILE_OPEN,
                     FILE_DIRECTORY_FILE,&status,mode==1 ? &descriptor : NULL);
@@ -508,7 +522,7 @@ int32_t arke_cache_open(const WCHAR *base, int32_t mode, uint64_t *handles, size
         if (mode!=1 && (ULONG)status==0xc0000034UL) result=3;
         goto done;
     }
-    if (!regular(dir,1) || !exact_path(dir,path) || !cache_private(dir,user->User.Sid)) goto done;
+    if (!regular(dir,1) || !exact_path(dir,path) || !cache_private(dir,user->User.Sid,CACHE_INHERIT)) goto done;
     if (mode) {
         lock=relative(dir,L"writer.lock",DELETE,0,FILE_CREATE,
                       FILE_NON_DIRECTORY_FILE|FILE_DELETE_ON_CLOSE,&status);
@@ -522,7 +536,6 @@ int32_t arke_cache_open(const WCHAR *base, int32_t mode, uint64_t *handles, size
 done:
     if (dir) CloseHandle(dir);
     if (root) CloseHandle(root);
-    if (token) CloseHandle(token);
     free(user);
     free(path);
     return result;
@@ -534,6 +547,86 @@ int32_t arke_cache_close(uint64_t *handles, size_t count) {
     if (!CloseHandle((HANDLE)(uintptr_t)handles[0])) ok=0;
     handles[0]=handles[1]=0;
     return ok;
+}
+
+// Fixed little-endian v1 header. The CRC detects damaged bytes, and access
+// control and live file IDs are checked independently of this checksum.
+static uint32_t cache_crc(const uint8_t *data, size_t count) {
+    uint32_t crc=0xffffffffu;
+    for (size_t i=0;i<count;i++) {
+        crc^=data[i];
+        for (int bit=0;bit<8;bit++) crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    return ~crc;
+}
+
+#define INDEX_DOCUMENT_BYTES 2097152
+// Positive length on success. -1 unsafe or corrupt, -2 absent, -3 stale,
+// -4 publication/cleanup uncertain. Only a locked writer may publish.
+int32_t arke_cache_document(const uint64_t *handles, size_t count, uint8_t *bytes, size_t capacity,
+                            const uint8_t *expected, size_t prior, const uint8_t *next, size_t length) {
+    if (count!=2 || !handles[0] || (length && !handles[1]) || capacity!=INDEX_DOCUMENT_BYTES ||
+        length>capacity || prior>capacity) return -1;
+    HANDLE dir=(HANDLE)(uintptr_t)handles[0], old=NULL, stage=NULL;
+    TOKEN_USER *user=cache_user();
+    int32_t result=-1;
+    NTSTATUS status=0;
+    const WCHAR dest[]=L"locations.v1";
+    DWORD done=0;
+    uint32_t header[3]={0x31494241,0,0};
+    if (!user || !regular(dir,1) || !cache_private(dir,user->User.Sid,CACHE_INHERIT)) goto done;
+    old=relative(dir,dest,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+                 FILE_OPEN,FILE_NON_DIRECTORY_FILE|0x00400000,&status);
+    if (old) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!regular(old,0) || !cache_private(old,user->User.Sid,0) ||
+            !GetFileInformationByHandle(old,&info) || info.nNumberOfLinks!=1 || info.nFileSizeHigh ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_OPEN|
+             FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) ||
+            !ReadFile(old,header,sizeof(header),&done,NULL) || done!=sizeof(header) ||
+            header[0]!=0x31494241 || !header[1] || header[1]>capacity ||
+            info.nFileSizeLow!=sizeof(header)+header[1] ||
+            !ReadFile(old,bytes,header[1],&done,NULL) || done!=header[1] ||
+            cache_crc(bytes,done)!=header[2]) goto done;
+        if (!length) { result=(int32_t)done; goto done; }
+        if (prior!=done || memcmp(expected,bytes,done)) { result=-3; goto done; }
+    } else {
+        if ((ULONG)status!=0xc0000034UL) goto done;
+        if (!length) { result=-2; goto done; }
+        if (prior) { result=-3; goto done; }
+    }
+    SECURITY_DESCRIPTOR descriptor;
+    DWORD acl[128];
+    if (!cache_descriptor(&descriptor,user->User.Sid,0,(PACL)acl,sizeof(acl))) goto done;
+    WCHAR leaf[80];
+    swprintf(leaf,80,L"locations-%lu-%llu.tmp",GetCurrentProcessId(),GetTickCount64());
+    stage=relative_sd(dir,leaf,GENERIC_WRITE|FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,0,FILE_CREATE,
+                      FILE_NON_DIRECTORY_FILE,NULL,&descriptor);
+    header[1]=(uint32_t)length;
+    header[2]=cache_crc(next,length);
+    if (!stage || !regular(stage,0) || !cache_private(stage,user->User.Sid,0) ||
+        !WriteFile(stage,header,sizeof(header),&done,NULL) || done!=sizeof(header) ||
+        !WriteFile(stage,next,(DWORD)length,&done,NULL) || done!=length || !FlushFileBuffers(stage))
+        goto done;
+    FILE_RENAME_INFO *rename=calloc(1,sizeof(*rename)+sizeof(dest));
+    if (!rename) goto done;
+    rename->RootDirectory=dir;
+    rename->ReplaceIfExists=old!=NULL;
+    rename->FileNameLength=sizeof(dest)-sizeof(WCHAR);
+    memcpy(rename->FileName,dest,sizeof(dest));
+    if (old) { CloseHandle(old); old=NULL; }
+    IO_STATUS_BLOCK io;
+    status=NtSetInformationFile(stage,&io,rename,(ULONG)(sizeof(*rename)+sizeof(dest)),(FILE_INFORMATION_CLASS)10);
+    free(rename);
+    if (NT_SUCCESS(status)) {
+        result=CloseHandle(stage) ? (int32_t)length : -4;
+        stage=NULL;
+    }
+done:
+    if (stage && !arke_zip_close((uintptr_t)stage,1)) result=-4;
+    if (old) CloseHandle(old);
+    free(user);
+    return result;
 }
 
 // Metadata only. Hold the root and every ancestor without delete sharing

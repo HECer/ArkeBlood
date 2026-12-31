@@ -138,10 +138,23 @@ named `ArkeBloodIndex-v1` under the profile base. Only enrollment may
 create it. It requires the user as owner and a protected, user-only access
 list. The fixture checks refusal of an existing inherited directory,
 second-process read access and writer takeover after the lock is released.
-It creates no persistent index in the user's profile. No desktop query
-uses these components yet. The manifest, snapshots, durable revisions,
-periodic revalidation, workers, indexed locations UI and additional search
-predicates remain open.
+The [configuration](index_config.blood) stores up to 16 live and retired
+enrollments in total. Revision numbers identify new roots. Removal keeps
+only the enrollment number pending cache cleanup. Revisions never roll
+over. The [writer](index_config_io.blood) checks the expected bytes and
+publishes a flushed file by handle-relative rename. A versioned header
+includes the byte count and CRC32. The fixture checks that a second
+process sees Clear, a replaced folder fails confirmation, and short
+writes, flush errors and rename failures leave the prior file readable.
+Tests also cover pause, resume, hard links and damaged headers and data.
+This tests cooperating processes. Abrupt termination, orphan cleanup,
+power loss and hostile same-user edits remain unverified.
+
+No desktop query uses these components yet. The fixture creates no
+persistent index in the user's profile. Snapshot publication, purge and
+retirement completion, exclusion and overlap checks against the live
+filesystem, periodic revalidation, workers, indexed locations UI and
+additional search predicates remain open.
 Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 
 ## Baseline checks for cutover

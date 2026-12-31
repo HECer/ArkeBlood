@@ -1,0 +1,69 @@
+namespace arke
+
+struct ConfigRead {
+    config: IndexConfig = IndexConfig {},
+    // 0 unavailable or invalid, 1 valid, 2 absent, 3 stale write, 4 uncertain.
+    status: u8 = 0,
+}
+
+fn read_index_config(store: IndexCache) -> ConfigRead needs { RenameWin } {
+    if store.status == 3 { return ConfigRead { status: 2 } }
+    if store.status != 1 && store.status != 2 { return ConfigRead {} }
+    let bytes = Vec.filled<u8>(CONFIG_LIMIT, 0)
+    let empty = std.bytes.Bytes.new()
+    let count = RenameWin.cache_document(store.handles, mut bytes.items.slice_mut(0, CONFIG_LIMIT),
+        empty.view_of(), empty.view_of())
+    if count == -2 { return ConfigRead { status: 2 } }
+    if count < 1 { return ConfigRead {} }
+    let data = bytes.view_range(0, count.to_u64())
+    if !std.bytes.is_valid_utf8(data) { return ConfigRead {} }
+    let config = parse_index_document(std.text.from_utf8_lossy(data)) ?? return ConfigRead {}
+    ConfigRead { config: move config, status: 1 }
+}
+
+// Only fresh enrollment may add a root. Changing its path or identity
+// requires retiring the old enrollment first.
+fn config_step(before: IndexConfig, after: IndexConfig) -> bool {
+    if before.revision == 18446744073709551615 || after.revision != before.revision + 1 { return false }
+    if after.roots.len() + after.retired.len() > 16 { return false }
+    for id in before.retired { if !after.retired.contains(id) { return false } }
+    for old in before.roots {
+        if after.retired.contains(old.id) { continue }
+        let kept = false
+        for root in after.roots {
+            if root.id == old.id && root.path == old.path && root.volume == old.volume &&
+                root.low == old.low && root.high == old.high { kept = true; break }
+        }
+        if !kept { return false }
+    }
+    for root in after.roots {
+        if root.id == after.revision { continue }
+        let existing = false
+        for old in before.roots { if old.id == root.id { existing = true; break } }
+        if !existing { return false }
+    }
+    for id in after.retired {
+        if before.retired.contains(id) { continue }
+        let known = false
+        for old in before.roots { if old.id == id { known = true; break } }
+        if !known { return false }
+    }
+    true
+}
+
+fn publish_index_config(store: IndexCache, before: ConfigRead, after: IndexConfig) -> u8 needs { RenameWin } {
+    if store.status != 1 || (before.status != 1 && before.status != 2) ||
+        !config_step(before.config, after) { return 0 }
+    let expected = std.bytes.Bytes.new()
+    if before.status == 1 { expected.push_str(index_document(before.config) ?? return 0) }
+    else if before.config.revision != 0 { return 0 }
+    let next = std.bytes.Bytes.new()
+    next.push_str(index_document(after) ?? return 0)
+    let bytes = Vec.filled<u8>(CONFIG_LIMIT, 0)
+    let count = RenameWin.cache_document(store.handles, mut bytes.items.slice_mut(0, CONFIG_LIMIT),
+        expected.view_of(), next.view_of())
+    if count == -3 { return 3 }
+    if count == -4 { return 4 }
+    if count > 0 && count.to_u64() == next.len() { return 1 }
+    0
+}

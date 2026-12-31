@@ -1,0 +1,109 @@
+namespace arke
+
+const CONFIG_LIMIT: u64 = 2097152
+
+// A root's enrollment revision names its storage. Never reuse that number,
+// even when the same path is added again. Pending removals retain no names.
+struct IndexedRoot {
+    id: u64,
+    path: str,
+    volume: u64,
+    low: u64,
+    high: u64,
+}
+
+struct IndexConfig {
+    revision: u64 = 0,
+    paused: bool = false,
+    roots: Vec<IndexedRoot> = [],
+    retired: Vec<u64> = [],
+}
+
+fn roots_overlap(a: IndexedRoot, b: IndexedRoot) -> bool {
+    if a.volume == b.volume && a.low == b.low && a.high == b.high { return true }
+    let left = std.text.lower(a.path)
+    let right = std.text.lower(b.path)
+    left == right || left.starts_with("${right}/") || right.starts_with("${left}/")
+}
+
+fn index_document(config: IndexConfig) -> Option<str> {
+    if config.revision == 0 || config.roots.len() + config.retired.len() > 16 { return .None }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("{\"version\":1,\"revision\":")
+    bytes.push_str(std.json.encode(config.revision))
+    bytes.push_str(",\"paused\":")
+    bytes.push_str(std.json.encode(config.paused))
+    bytes.push_str(",\"roots\":[")
+    for i in 0..config.roots.len() {
+        let root = config.roots[i]
+        if root.id == 0 || root.id > config.revision || !index_root(root.path) ||
+            (root.low == 0 && root.high == 0) { return .None }
+        for j in 0..i {
+            if config.roots[j].id == root.id || roots_overlap(config.roots[j], root) { return .None }
+        }
+        if i != 0 { bytes.push_str(",") }
+        bytes.push_str("{\"id\":")
+        bytes.push_str(std.json.encode(root.id))
+        bytes.push_str(",\"path\":")
+        bytes.push_str(std.json.encode(root.path))
+        bytes.push_str(",\"volume\":")
+        bytes.push_str(std.json.encode(root.volume))
+        bytes.push_str(",\"low\":")
+        bytes.push_str(std.json.encode(root.low))
+        bytes.push_str(",\"high\":")
+        bytes.push_str(std.json.encode(root.high))
+        bytes.push_str("}")
+    }
+    bytes.push_str("],\"retired\":[")
+    for i in 0..config.retired.len() {
+        let id = config.retired[i]
+        if id == 0 || id >= config.revision { return .None }
+        for root in config.roots { if id == root.id { return .None } }
+        for j in 0..i { if config.retired[j] == id { return .None } }
+        if i != 0 { bytes.push_str(",") }
+        bytes.push_str(std.json.encode(id))
+    }
+    bytes.push_str("]}")
+    if bytes.len() > CONFIG_LIMIT { return .None }
+    .Some(bytes.to_str() ?? return .None)
+}
+
+fn config_number(node: std.json.DocNode, key: str) -> Option<u64> {
+    let value = node.get(key) ?? return .None
+    value.as_u64()
+}
+
+fn parse_index_document(raw: str) -> Option<IndexConfig> {
+    if raw.is_empty() || raw.len() > CONFIG_LIMIT { return .None }
+    let doc = std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: 5, surrogates: .Reject }) ?? return .None
+    let node = doc.root()
+    if !node.is_object() || !(config_number(node, "version") is .Some(1)) { return .None }
+    let revision = config_number(node, "revision") ?? return .None
+    let paused = node.get("paused") ?? return .None
+    let roots = node.get("roots") ?? return .None
+    let retired = node.get("retired") ?? return .None
+    if !roots.is_array() || !retired.is_array() { return .None }
+    let config = IndexConfig { revision: revision, paused: paused.as_bool() ?? return .None }
+    let items = roots.elems()
+    while items.next(roots) is .Some(root) {
+        if config.roots.len() >= 16 || !root.is_object() { return .None }
+        let path = root.get("path") ?? return .None
+        config.roots.push(IndexedRoot {
+            id: config_number(root, "id") ?? return .None,
+            path: path.as_str() ?? return .None,
+            volume: config_number(root, "volume") ?? return .None,
+            low: config_number(root, "low") ?? return .None,
+            high: config_number(root, "high") ?? return .None,
+        })
+    }
+    let pending = retired.elems()
+    while pending.next(retired) is .Some(entry) {
+        if config.retired.len() >= 16 { return .None }
+        config.retired.push(entry.as_u64() ?? return .None)
+    }
+    // Private format. Exact canonical encoding also rejects unknown fields,
+    // duplicate keys, rounded integers and incompatible layouts.
+    let encoded = index_document(config) ?? return .None
+    if encoded != raw { return .None }
+    .Some(move config)
+}

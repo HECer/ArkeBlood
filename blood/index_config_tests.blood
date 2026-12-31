@@ -1,0 +1,51 @@
+namespace arke
+
+fn fixture_root(id: u64, name: str) -> IndexedRoot {
+    IndexedRoot { id: id, path: name.clone(), volume: 18446744073709551615, low: id, high: 0 }
+}
+
+test "index document is canonical and rejects damaged or incompatible metadata" {
+    let conf = IndexConfig { revision: 3, paused: true, roots: [fixture_root(3, "C:/資料")], retired: [1,2] }
+    let raw = index_document(conf) ?? { assert false; return }
+    let parsed = parse_index_document(raw) ?? { assert false; return }
+    assert parsed.paused && parsed.revision == 3 && parsed.retired.len() == 2
+    assert parsed.roots[0].volume == 18446744073709551615
+    for i in 0..raw.len() {
+        if raw.byte(i) < 128 { assert parse_index_document(raw[0..i]) is .None }
+    }
+    assert parse_index_document(raw.replace("\"version\":1", "\"version\":2")) is .None
+    assert parse_index_document(raw.replace("\"version\":1", "\"version\":1,\"version\":1")) is .None
+    assert parse_index_document(raw.replace("C:/資料", "C:/../other")) is .None
+    assert parse_index_document(raw.replace("[1,2]", "[3]")) is .None
+    assert parse_index_document(raw.replace("[1,2]", "[1,1]")) is .None
+}
+
+test "index enrollment rejects overlaps aliases and excess roots" {
+    let conf = IndexConfig { revision: 17, roots: [fixture_root(1, "C:/Docs"), fixture_root(2, "C:/docs/a")] }
+    assert index_document(conf) is .None
+    conf.roots[1].path = "C:/docs2"
+    assert index_document(conf) is .Some(_)
+    conf.roots[1].low = 1
+    assert index_document(conf) is .None
+    conf.roots[1].low = 2
+    for i in 3..17 { conf.roots.push(fixture_root(i, "D:/dir$i")) }
+    assert index_document(conf) is .Some(_)
+    conf.roots.push(fixture_root(17, "C:/other"))
+    assert index_document(conf) is .None
+}
+
+test "removed roots require tombstones and cannot return under old identities" {
+    let start = IndexConfig { revision: 1, roots: [fixture_root(1, "C:/Docs")] }
+    assert config_step(IndexConfig {}, start)
+    let removed = IndexConfig { revision: 2 }
+    assert !config_step(start, removed)
+    removed.retired.push(1)
+    assert config_step(start, removed)
+    let returned = IndexConfig { revision: 3, roots: [fixture_root(1, "C:/Docs")] }
+    assert !config_step(removed, returned)
+    returned.roots[0].id = 3
+    returned.retired.push(1)
+    assert config_step(removed, returned)
+    returned.revision = 4
+    assert !config_step(removed, returned)
+}
