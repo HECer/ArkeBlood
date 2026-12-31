@@ -170,6 +170,11 @@ replaces a file, corrupts pages, repairs a valid abandoned staging file,
 refuses an unrelated staging file and exercises Clear with a locked
 snapshot and retry. A separate disposable package injects failures.
 
+The fixture attaches a recursive directory watch before staging a new
+generation. It changes a nested file after enumeration and verifies the
+pending event prevents publication. A normal scan publishes successfully.
+Ongoing watches after publication and restart repair remain worker tasks.
+
 Each of the 16 slots allows 60 MiB published and 60 MiB staged to leave
 space under the 2 GiB budget. A full slot keeps its previous generation.
 Truncated staging headers require inspection. A denied or replaced

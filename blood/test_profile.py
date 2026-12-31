@@ -98,7 +98,8 @@ def check_snapshot(root, books, folder, exe):
     names = [f"部/chapter 1/story-{i}.txt" for i in range(512)]
     assert query() == names
     leaf = books / names[12]
-    leaf.write_bytes(bytes(700))
+    race(exe, root, lambda: leaf.write_bytes(bytes(700)), "cache-doc-build-race", 0)
+    assert snapshot.read_bytes() == original and not snapshot.with_suffix(".part").exists()
     assert query("cache-doc-query-size") == [names[12]]
     replacement = books / "replacement"
     replacement.write_bytes(bytes(700))

@@ -58,14 +58,22 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
             if args[1].starts_with("cache-doc-") {
                 let before = read_index_config(store)
                 let code = before.status
-                if args[1] == "cache-doc-build" || args[1].starts_with("cache-doc-query") {
+                if args[1].starts_with("cache-doc-build") || args[1].starts_with("cache-doc-query") {
                     if before.status != 1 || before.config.roots.len() != 1 { return 112 }
                     let root = before.config.roots[0]
                     let opts = ListingOptions { dot_hidden: true }
                     let stop = std.sync.Atomic.new<bool>(false)
                     defer { let _ = std.sync.Atomic.into_inner(move stop) }
-                    if args[1] == "cache-doc-build" {
-                        code = if build_snapshot(store, before.config.revision, root, opts, stop) { 1 } else { 0 }
+                    if args[1].starts_with("cache-doc-build") {
+                        let watch_id = if before.config.paused { 0 } else { watch_index_root(root) }
+                        defer RenameWin.index_unwatch(watch_id)
+                        let file = stage_snapshot(store, before.config.revision, root, opts, watch_id, stop)
+                        if file != 0 && args[1] == "cache-doc-build-race" {
+                            std.sys.Stdio.write_out("ready\n")?
+                            let signal = std.sys.Stdio.read_all_bytes(8)?
+                            if (signal.to_str() ?? "") != "go\n" { stop.store(true, .Release) }
+                        }
+                        code = if finish_snapshot(store, before.config.revision, root, file, watch_id, stop) { 1 } else { 0 }
                     } else {
                         let term = if args[1] == "cache-doc-query-size" { "ext:txt size:700" } else { "ext:txt" }
                         code = 0

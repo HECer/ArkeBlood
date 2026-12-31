@@ -83,14 +83,29 @@ fn current_enrollment(store: IndexCache, revision: u64, root: IndexedRoot, writi
     false
 }
 
-fn build_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: ListingOptions,
-                  stop: std.sync.Atomic<bool>) -> bool needs { RenameWin } {
-    if store.status != 1 || stop.load(.Acquire) || !current_enrollment(store, revision, root, true) { return false }
-    if RenameWin.snapshot_purge(store.handles, root.id, 1) != 1 { return false }
+fn watch_index_root(root: IndexedRoot) -> u64 needs { RenameWin } {
+    if !index_source_allowed(root.path) { return 0 }
+    let id: Vec<u64> = [root.volume, root.low, root.high]
+    RenameWin.index_watch(pane_path(root.path), id)
+}
+
+fn stage_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: ListingOptions,
+                  watch_id: u64, stop: std.sync.Atomic<bool>) -> u64 needs { RenameWin } {
+    if store.status != 1 || watch_id == 0 || stop.load(.Acquire) ||
+        !current_enrollment(store, revision, root, true) { return 0 }
+    if RenameWin.snapshot_purge(store.handles, root.id, 1) != 1 { return 0 }
     let file = RenameWin.snapshot_open(store.handles, root.id, 1)
+    if file == 0 { return 0 }
+    if write_snapshot(file, root, opts, stop) { return file }
+    let _ = RenameWin.zip_close(file, 1)
+    0
+}
+
+fn finish_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, file: u64,
+                   watch_id: u64, stop: std.sync.Atomic<bool>) -> bool needs { RenameWin } {
     if file == 0 { return false }
-    let done = write_snapshot(file, root, opts, stop) && current_enrollment(store, revision, root, true) &&
-        !stop.load(.Acquire) && RenameWin.snapshot_publish(store.handles, root.id, file) == 1
+    let done = current_enrollment(store, revision, root, true) && !stop.load(.Acquire) &&
+        RenameWin.index_poll(watch_id) == 0 && RenameWin.snapshot_publish(store.handles, root.id, file) == 1
     let closed = RenameWin.zip_close(file, if done { 0 } else { 1 })
     done && closed == 1
 }

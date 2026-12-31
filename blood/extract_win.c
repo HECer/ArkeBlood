@@ -12,9 +12,9 @@
 #define OPEN_LINK 0x00200000
 #define DIR_ACCESS (FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE)
 
-static HANDLE relative_sd(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
-                          ULONG share, ULONG disposition, ULONG options, NTSTATUS *result,
-                          PSECURITY_DESCRIPTOR security) {
+static HANDLE relative_mode(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
+                            ULONG share, ULONG disposition, ULONG options, NTSTATUS *result,
+                            PSECURITY_DESCRIPTOR security) {
     size_t n = wcslen(leaf);
     if (!n || n > 280 || wcspbrk(leaf, L"\\/") || !wcscmp(leaf,L".") || !wcscmp(leaf,L".."))
         return NULL;
@@ -24,10 +24,16 @@ static HANDLE relative_sd(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
     IO_STATUS_BLOCK io;
     HANDLE h = NULL;
     NTSTATUS status = NtCreateFile(&h, access | SYNCHRONIZE, &attr, &io, NULL,
-        FILE_ATTRIBUTE_NORMAL, share, disposition, options | FILE_SYNCHRONOUS_IO_NONALERT |
-        OPEN_LINK, NULL, 0);
+        FILE_ATTRIBUTE_NORMAL, share, disposition, options | OPEN_LINK, NULL, 0);
     if (result) *result = status;
     return NT_SUCCESS(status) ? h : NULL;
+}
+
+static HANDLE relative_sd(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
+                          ULONG share, ULONG disposition, ULONG options, NTSTATUS *result,
+                          PSECURITY_DESCRIPTOR security) {
+    return relative_mode(dir,leaf,access,share,disposition,
+                         options|FILE_SYNCHRONOUS_IO_NONALERT,result,security);
 }
 
 static HANDLE relative(HANDLE dir, const WCHAR *leaf, ACCESS_MASK access,
@@ -801,6 +807,77 @@ int32_t arke_index_end(uint64_t value) {
     int ok=CloseHandle(cursor->directory);
     free(cursor);
     return ok;
+}
+
+// The first implementation treats any event as a full repair. Attach to
+// the verified directory before walking it. Never retain event names.
+typedef struct {
+    HANDLE directory;
+    OVERLAPPED operation;
+    DWORD buffer[8192];
+} IndexWatch;
+
+static int index_arm(IndexWatch *watch) {
+    HANDLE event=watch->operation.hEvent;
+    ZeroMemory(&watch->operation,sizeof(watch->operation));
+    watch->operation.hEvent=event;
+    return ResetEvent(event) && ReadDirectoryChangesW(watch->directory,watch->buffer,
+        sizeof(watch->buffer),TRUE,FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|
+        FILE_NOTIFY_CHANGE_ATTRIBUTES|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE|
+        FILE_NOTIFY_CHANGE_SECURITY,NULL,&watch->operation,NULL);
+}
+
+uint64_t arke_index_watch(const WCHAR *name, const uint64_t *expected, size_t count) {
+    if (!name || count!=3) return 0;
+    uint64_t id[3]={0};
+    HANDLE base=parent(name,id);
+    if (!base) return 0;
+    const WCHAR *leaf=wcsrchr(name,L'\\');
+    // Open asynchronously relative to the verified parent. No link
+    // traversal, backup privileges or long-lived rename exclusion.
+    HANDLE dir=leaf ? relative_mode(base,leaf+1,DIR_ACCESS|FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,FILE_OPEN,0x00400000,NULL,NULL) : NULL;
+    CloseHandle(base);
+    if (!dir) return 0;
+    IndexWatch *watch=NULL;
+    FILE_ATTRIBUTE_TAG_INFO info;
+    if (regular(dir,1) && GetFileInformationByHandleEx(dir,FileAttributeTagInfo,&info,sizeof(info)) &&
+        !(info.FileAttributes&INDEX_SKIP_ATTRIBUTES) && identity(dir,id) &&
+        !memcmp(id,expected,sizeof(id)) && exact_path(dir,name))
+        watch=calloc(1,sizeof(*watch));
+    if (watch) {
+        watch->directory=dir;
+        watch->operation.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);
+        if (watch->operation.hEvent) {
+            if (index_arm(watch)) return (uintptr_t)watch;
+            CloseHandle(watch->operation.hEvent);
+        }
+        free(watch);
+    }
+    CloseHandle(dir);
+    return 0;
+}
+
+// 0 unchanged, 1 changed, 2 overflow, -1 lost watch.
+int32_t arke_index_poll(uint64_t value) {
+    IndexWatch *watch=(IndexWatch*)(uintptr_t)value;
+    if (!watch) return -1;
+    DWORD bytes=0;
+    if (!GetOverlappedResult(watch->directory,&watch->operation,&bytes,FALSE))
+        return GetLastError()==ERROR_IO_INCOMPLETE ? 0 : -1;
+    if (!index_arm(watch)) return -1;
+    return bytes ? 1 : 2;
+}
+
+void arke_index_unwatch(uint64_t value) {
+    IndexWatch *watch=(IndexWatch*)(uintptr_t)value;
+    if (!watch) return;
+    DWORD bytes=0;
+    CancelIoEx(watch->directory,&watch->operation);
+    GetOverlappedResult(watch->directory,&watch->operation,&bytes,TRUE);
+    CloseHandle(watch->operation.hEvent);
+    CloseHandle(watch->directory);
+    free(watch);
 }
 
 // 0 end, -1 enumeration failure, -2 excluded placeholder or link.
