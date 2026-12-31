@@ -6,6 +6,39 @@ pub fn arke.checked_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
     let stop = std.sync.Atomic.new<bool>(false)
     defer { let _ = std.sync.Atomic.into_inner(move stop) }
     provide { RenameWin } {
+        if args[2] == "batch" {
+            let plan = PanePlan {
+                moving: false, source: args[0].clone(), destination: args[1].clone(),
+                from_id: 1, to_id: 2, from_revision: 1, to_revision: 1,
+                source_folder: folder_stamp(args[0]), target_folder: folder_stamp(args[1]),
+                names: ["complete", "途中", "later"],
+            }
+            let inspection = TransferReport {}
+            inspect_plan(mut plan, mut inspection, stop)
+            if inspection.failed != 0 { return 6 }
+            let reports = std.sync.Channel.new<TransferReport>(4)
+            defer std.sync.Channel.release(move reports)
+            let r = TransferReport {}
+            perform_plan(plan, false, mut r, stop, reports)
+            r.done = true
+            r.stopped = stop.load(.Acquire)
+            r.panes = .Some(move plan)
+            if reports.try_send(move r) is .Err(_) { return 7 }
+            let jobs = std.sync.Channel.new<TransferBatch>(1)
+            defer std.sync.Channel.release(move jobs)
+            let s = browser(args[0])
+            s.pane.revision = 1
+            s.split = true
+            s.other = Pane { id: 2, right: true, path: args[1].clone(), revision: 1 }
+            s.transfer.busy = true
+            s.transfer.operation = .Copy
+            s.transfer.across = true
+            process_transfer(mut s, jobs, reports, stop)
+            if s.transfer.busy || s.transfer.across || !s.other.selected.contains("complete") ||
+                s.other.selected.len() != 1 || !s.other.dirty || !s.pane.dirty { return 8 }
+            std.sys.Stdio.write_out("${s.transfer.message}\n")?
+            return 0
+        }
         let .Some(proof) = capture_item(args[0], args[1]) else {
             std.sys.Stdio.write_out("Rejected\n")?
             return 0

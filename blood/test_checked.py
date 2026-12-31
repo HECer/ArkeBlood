@@ -1,4 +1,5 @@
 """Exercise the same checked NTFS operations as the pane worker."""
+import msvcrt
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,16 @@ def check(root):
     attempt(src, a / "other", "Rejected")
     attempt(src, dst, "0", stop=True)
     assert not dst.exists()
+    # Allow the first chunk through, then fail the next ReadFile on NTFS.
+    with src.open("rb") as held:
+        held.seek(262144)
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            attempt(src, dst, "0")
+            assert not dst.exists()
+        finally:
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
+    assert src.read_bytes() == data
     attempt(src, dst)
     assert dst.read_bytes() == data
     attempt(src, dst, "2")

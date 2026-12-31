@@ -49,6 +49,15 @@ offline objects and case-sensitive directories are unsupported. File copies
 preserve the download marker up to 16 KiB and reject other named file
 streams. Directory metadata, timestamps and ACL parity remain open. A
 stopped folder copy can leave completed children and partial directories.
+An output close or discard failure ends the batch and increments the
+failure count even after Stop. The status identifies the destination item.
+The Checked suite uses a real NTFS byte-range lock to fail a second read.
+It also builds a disposable package copy that sets Stop after the first
+successful data write and optionally simulates a failed file discard.
+Direct and nested cases check bytes, download markers, destination
+selection, both pane refresh flags and the resulting status. This covers
+cooperative cancellation. Power loss and physical disk exhaustion remain
+untested.
 The existing clipboard commands use their earlier transfer implementation.
 
 Persistent indexing and additional search predicates remain open.

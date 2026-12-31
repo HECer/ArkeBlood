@@ -272,6 +272,7 @@ fn main() {
     if ($Suite -in 'Checked','All') {
         Invoke-Checked blood build arke.checked_test.main --release -o checked_test.exe
         Invoke-Checked python test_checked.py
+        Invoke-Checked python test_interrupted.py
     }
     if ($Suite -in 'Extract','All') {
         Invoke-Checked blood build arke.extract_test.main --release -o extract_test.exe

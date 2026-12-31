@@ -41,9 +41,18 @@ fn release_dirs(pair: DirHandles) needs { RenameWin } {
     let _ = RenameWin.zip_close(pair.dst, 0)
 }
 
+// A close or discard error must survive cancellation. The destination
+// can still contain an incomplete file even when the worker was stopped.
+const PANE_OUTPUT_ERROR: i32 = -1
+
+fn finish_checked_file(dst: u64, ok: bool) -> i32 needs { RenameWin } {
+    if RenameWin.zip_close(dst, if ok { 0 } else { 1 }) != 1 { return PANE_OUTPUT_ERROR }
+    if ok { 1 } else { 0 }
+}
+
 // Never reopen a child by absolute path during descent. Close the current
 // partial file on cancellation and keep already completed output.
-fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Vec<u8>) -> bool needs { RenameWin } {
+fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Vec<u8>) -> i32 needs { RenameWin } {
     let stack = Vec.new<DirHandles>()
     defer {
         while stack.try_pop() is .Some(pair) { release_dirs(pair) }
@@ -56,18 +65,18 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
         let a = if stack.is_empty() { src } else { stack[stack.len()-1].src }
         let b = if stack.is_empty() { dst } else { stack[stack.len()-1].dst }
         let n = RenameWin.pane_next(a, mut leaf.items.slice_mut(0, 256))
-        if n < 0 { return false }
+        if n < 0 { return 0 }
         if n == 0 {
             if stack.try_pop() is .Some(pair) { release_dirs(pair); continue }
-            return true
+            return 1
         }
-        let part = std.sys.utf16_to_utf8(leaf.slice(0, n.to_u64())) ?? return false
-        if !extract_name(part) { return false }
-        if RenameWin.pane_child(a, leaf, mut info.items.slice_mut(0, 3)) != 1 { return false }
+        let part = std.sys.utf16_to_utf8(leaf.slice(0, n.to_u64())) ?? return 0
+        if !extract_name(part) { return 0 }
+        if RenameWin.pane_child(a, leaf, mut info.items.slice_mut(0, 3)) != 1 { return 0 }
         let directory = info[1].to_i32()
         if RenameWin.pane_create(b, leaf, directory, mut out.items.slice_mut(0, 1)) != 1 {
             let _ = RenameWin.zip_close(info[0], 0)
-            return false
+            return 0
         }
         if directory == 1 {
             stack.push(DirHandles { src: info[0], dst: out[0] })
@@ -79,13 +88,14 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
                 copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, mut buf)
             }
             let _ = RenameWin.zip_close(info[0], 0)
-            if RenameWin.zip_close(out[0], if ok { 0 } else { 1 }) != 1 || !ok { return false }
+            let result = finish_checked_file(out[0], ok)
+            if result != 1 { return result }
         }
     }
-    false
+    0
 }
 
-// 1 completed, 2 collision, 0 unavailable or stopped.
+// 1 completed, 2 collision, 0 unavailable or stopped, -1 output close failed.
 fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std.sync.Atomic<bool>) -> i32 needs { RenameWin } {
     if stop.load(.Acquire) || proof.words.len() != 13 { return 0 }
     let name = std.path.file_name_in(.Windows, src) ?? return 0
@@ -107,11 +117,11 @@ fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std
     if result != 1 { return result }
     let directory = state[9] == 1
     let buf = Vec.filled<u8>(262144, 0)
-    let ok = if directory {
-        copy_checked_dir(state[12], out[0], stop, mut buf)
-    } else {
-        copy_checked_file(state[10], state[11], state[12], out[0], std.sys.utf8_to_utf16_nul(name), leaf, stop, mut buf)
+    if directory {
+        let status = copy_checked_dir(state[12], out[0], stop, mut buf)
+        if RenameWin.zip_close(out[0], 0) != 1 { return PANE_OUTPUT_ERROR }
+        return status
     }
-    if RenameWin.zip_close(out[0], if ok || directory { 0 } else { 1 }) != 1 || !ok { return 0 }
-    1
+    let ok = copy_checked_file(state[10], state[11], state[12], out[0], std.sys.utf8_to_utf16_nul(name), leaf, stop, mut buf)
+    finish_checked_file(out[0], ok)
 }

@@ -50,8 +50,11 @@ Choose **Split** to show two folders. Use **Other pane** beside a folder
 to open it across the divider. Select items in one pane, then press
 **Alt+C** to copy or **Alt+M** to move. Check the source and destination
 in the confirmation view and choose whether to skip conflicts or keep both.
-This operation requires two different local NTFS folders. Stopping leaves
-completed output in place.
+This operation requires two different local NTFS folders. Stop keeps
+completed files and any folders already created. Arke attempts to remove
+the current incomplete file. If closing or removing output fails, the
+batch ends and the status shows which destination to check. For a folder
+copy this is the top-level destination folder.
 
 ## Browse ZIP
 

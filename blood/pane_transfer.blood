@@ -102,6 +102,11 @@ fn perform_plan(plan: PanePlan, keep: bool, mut r: TransferReport, stop: std.syn
             let target = if number == 0 { name.clone() } else { copy_name(name, number, proof.words[9] == 1) }
             let dst = child_path(plan.destination, target)
             let code = checked_attempt(proof, src, dst, plan.moving, stop)
+            if code == PANE_OUTPUT_ERROR {
+                r.failed += 1
+                r.problem = "Output cleanup failed. Check for incomplete files at $dst"
+                return
+            }
             if code == 2 && keep { number += 1; continue }
             if code == 1 {
                 r.copied += 1
