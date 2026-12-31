@@ -96,6 +96,8 @@ struct ReadRequest {
 }
 
 struct ReadResult {
+    started_ns: i64 = 0,
+    finished_ns: i64 = 0,
     stamp: Vec<u64> = [],
     missing: bool = false,
     preview: Preview = Preview {},
@@ -764,8 +766,9 @@ fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.E
     let code: u8 = 0
     scope {
         let watcher = fork { monitor(paths, changes) }
-        let a = fork { worker(requests, results, current, right) }
-        let b = fork { worker(requests, results, current, right) }
+        let measure = timing.enabled
+        let a = fork { worker(requests, results, current, right, measure) }
+        let b = fork { worker(requests, results, current, right, measure) }
         code = run_browser(browser(path), requests, results, current, right, paths, changes, mut timing)
         paths.close()
         changes.close()
@@ -778,10 +781,15 @@ fn launch_browser(mut timing: StartupTiming) -> u8 needs { std.sys.Fs, std.sys.E
     code
 }
 
-fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
+fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>, measure: bool) needs { std.sys.Fs, RenameWin, std.sys.Clock } {
     loop {
         let request = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
+        let start = if measure { std.time.wall_ns() } else { 0 }
         let reply = if request.right { read_view(move request, right) } else { read_view(move request, current) }
+        if measure {
+            reply.started_ns = start
+            reply.finished_ns = std.time.wall_ns()
+        }
         if results.send(move reply) is .Err(_) { return }
     }
 }
@@ -852,6 +860,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, zip_stop: std.sync.Atomic<bool>,
     zip_count: std.sync.Atomic<u64>, side_paths: std.sync.Channel<WatchTarget>, side_changes: std.sync.Channel<WatchBatch>,
     archive_serial: std.sync.Atomic<u64>, mut timing: StartupTiming) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+    if timing.enabled { timing.open = std.time.wall_ns() }
     let runner = ui.app.Runner.open<u64, Action>()
     defer runner.close()
     // A worker can discard a cancelled request before sorting a large directory.
@@ -861,6 +870,14 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let right_sub = Subscription {}
     let slots = ReadSlots {}
     let archive_busy = false
+    // Let the first directory read overlap native window creation. Drain
+    // ready results before Runner.next draws, without waiting for the worker.
+    current.store(s.pane.generation, .Release)
+    if timing.enabled { timing.sent = std.time.wall_ns() }
+    if !dispatch(mut s.pane, mut slots, false, requests) { return 2 }
+    shell(s, mut runner.sh)
+    runner.reconcile_windows()
+    if timing.enabled { timing.opened = std.time.wall_ns() }
     loop {
         if pages.try_recv() is .Ok(page) {
             archive_busy = false
@@ -911,6 +928,10 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             }
         }
         while results.try_recv() is .Ok(reply) {
+            if timing.enabled && reply.request.generation == s.pane.generation {
+                timing.started = reply.started_ns
+                timing.finished = reply.finished_ns
+            }
             if reply.request.right { slots.right -= 1 } else { slots.left -= 1 }
             route_read(mut s, move reply)
             runner.invalidate_all()

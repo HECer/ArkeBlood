@@ -114,6 +114,8 @@ class ResponseProbe:
         self.next_probe = time.monotonic() + 0.005
 
     def summary(self, frame, listing):
+        if frame == listing:
+            return {"messages": 0, "median_ms": None, "worst_ms": None}
         times = [ms for sent, ms in self.samples if frame <= sent < listing]
         if not times or None in times:
             raise RuntimeError(f"No usable response series for {self.pid}: {self.samples}")
@@ -186,11 +188,33 @@ def measure(exe, folder, count, report, mode, response=False):
               "peak_MiB": peak / 1048576}
     if exe != RUST:
         result["ready_ms"] = (int(data["ready_ns"]) - start) / 1e6
+        result["after_frame_ms"] = (listing - frame) / 1e6
+        if "runner_ns" in data:
+            runner, sent, began, finished, ready = (int(data[key + "_ns"]) for key in
+                ("runner", "dispatch", "worker_start", "worker_end", "ready"))
+            if not (start <= sent <= began <= finished <= ready <= listing and start <= runner <= frame):
+                raise ValueError(data)
+            result.update(dispatch_ms=(sent - start) / 1e6, queue_ms=(began - sent) / 1e6,
+                          worker_ms=(finished - began) / 1e6, handoff_ms=(ready - finished) / 1e6,
+                          display_ms=(listing - ready) / 1e6, runner_ms=(frame - runner) / 1e6,
+                          worker_after_frame_ms=(finished - frame) / 1e6)
+            if "opened_ns" in data:
+                opened = int(data["opened_ns"])
+                if not runner <= opened <= frame:
+                    raise ValueError(data)
+                result["open_ms"] = (opened - runner) / 1e6
     return result
 
 
 def main(smoke, response):
     private_desktop()
+    if smoke:
+        probe = ResponseProbe(0)
+        probe.samples = [(9, 7), (10, 2), (11, 4), (12, None)]
+        if probe.summary(10, 10) != {"messages": 0, "median_ms": None, "worst_ms": None}:
+            raise AssertionError("A first-frame listing has no response interval")
+        if probe.summary(10, 12) != {"messages": 2, "median_ms": 3, "worst_ms": 4}:
+            raise AssertionError("Only messages in the loading interval count")
     # An elevated Rust launch can delegate to the unelevated desktop shell
     # before the resident flag takes effect. Never benchmark in that case.
     if not smoke and win.windll.shell32.IsUserAnAdmin():
@@ -221,7 +245,10 @@ def main(smoke, response):
                             samples[exe].append(sample)
                 for exe, runs in samples.items():
                     for key in runs[0]:
-                        values = [sample[key] for sample in runs]
+                        values = [sample[key] for sample in runs if sample[key] is not None]
+                        if not values:
+                            print(count, exe.name, key, "unavailable, listing in first frame", flush=True)
+                            continue
                         print(count, exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values], flush=True)
 
 
@@ -265,23 +292,27 @@ def listing(source):
                     print(exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values], flush=True)
 
 
-def workspace(source):
+def workspace(source, count=128):
     private_desktop()
     programs = [source / "before.exe", source / "current.exe"]
     samples = {exe: [] for exe in programs}
-    with fixture(128) as folder:
+    with fixture(count) as folder:
         for trial in range(13):
             for exe in programs[:: -1 if trial % 2 else 1]:
-                sample = measure(exe, folder, 128, None, "startup")
+                sample = measure(exe, folder, count, None, "startup")
                 if trial:
                     samples[exe].append(sample)
     for exe, runs in samples.items():
         for key in runs[0]:
             values = [sample[key] for sample in runs]
-            print(exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values])
+            print(count, exe.name, key, f"{median(values):.2f}", [round(x, 2) for x in values], flush=True)
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--first-frame":
+        for count in (128, 100000):
+            workspace(Path(sys.argv[2]), count)
+        sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--listing":
         listing(Path(sys.argv[2]))
         sys.exit(0)

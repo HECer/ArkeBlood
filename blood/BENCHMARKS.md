@@ -148,7 +148,9 @@ The probe targets only a visible top-level window owned by the launched
 process on the private desktop. It sends WM_NULL with a one-second timeout
 at least 5 ms after the preceding reply. Only calls begun between the first
 frame and the first full listing count. A missing or timed-out series
-fails the run. The two programs timestamp frames at different points as
+fails the run for a nonempty interval. When the listing appears in the
+first frame, the probe reports zero messages and excludes that launch
+from latency statistics. The two programs timestamp frames at different points as
 described above. Message dispatch is a proxy for UI-thread availability.
 Actual input, scrolling and repaint delays remain unmeasured. Sample
 counts differ because load intervals and reply times differ. The worst
@@ -267,6 +269,88 @@ current.exe frame_ms 602.76, 383.77, 309.49, 276.73, 265.99, 272.84 | 568.73, 28
 current.exe listing_ms 726.44, 401.57, 429.08, 296.17, 382.61, 285.12 | 589.47, 295.62, 264.23, 271.46, 383.87, 184.7
 current.exe peak_MiB 128.7, 128.18, 128.71, 128.21, 128.34, 128.52 | 128.95, 128.62, 128.74, 128.39, 128.35, 126.95
 current.exe ready_ms 602.79, 383.8, 309.52, 276.75, 266, 272.86 | 568.74, 283.46, 251.57, 260.71, 271.05, 174.08
+```
+
+</details>
+
+## Drawing ready listings in the first frame
+
+In six instrumented launches of the previous startup sequence with 100,000
+entries, the worker finished before the first frame every time. The median
+read took 72.69 ms. Results waited another 332.60 ms before the UI consumed
+them. The desktop now starts the read, creates the native window and checks
+for replies before drawing. It never waits for the read. A slower read still
+uses the loading view. Check this ordering when upgrading Blood because it
+uses the pinned Runner's shell and window reconciliation step directly.
+
+Run `./test_background.ps1 -Suite FirstFrame` with full Git history.
+It builds release startup hosts from `d8557a55` and the working tree,
+checks entry counts and timestamp order, and alternates launch order on
+the private Windows desktop with WARP. Each of two sessions used a new
+fixture per size on G:, one warmup pair and 12 measured pairs. These are
+pooled medians of 24 samples per cell, rounded from the recorded values.
+
+| Entries | Blood version | First frame ms | First listing ms | Gap ms | Peak working set MiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 128 | d8557a55 | 283.39 | 317.13 | 20.22 | 123.51 |
+| 128 | Updated | 280.67 | 280.67 | 0 | 121.46 |
+| 100,000 | d8557a55 | 282.47 | 305.60 | 13.06 | 128.54 |
+| 100,000 | Updated | 290.31 | 290.31 | 0 | 126.23 |
+
+The gap is the median of individual differences. All 48 updated launches
+displayed the listing in frame one. The larger folder's first frame took
+7.84 ms longer at the median. Large-folder listing medians varied widely
+across sessions (594.40 to 546.67 ms in the first and 290.52 to 268.53 ms
+in the second). Background activity and software rendering limit conclusions
+about elapsed time. These results compare two Blood versions only.
+
+<details>
+<summary>Individual measurements in launch order, 12 per line per session</summary>
+
+```text
+Session 1
+128 before.exe frame_ms [293.69, 306.43, 314.27, 277.21, 293.16, 269.73, 287.95, 282.61, 284.17, 194.34, 293.05, 277.42]
+128 before.exe listing_ms [304.06, 316.58, 323.33, 285.73, 317.68, 389.85, 298.16, 395.81, 399.31, 215.04, 302.79, 288.45]
+128 before.exe peak_MiB [123.51, 123.67, 123.59, 123.5, 123.45, 123.36, 123.58, 123.81, 123.54, 121.75, 123.34, 123.39]
+128 before.exe after_frame_ms [10.37, 10.15, 9.06, 8.52, 24.52, 120.12, 10.21, 113.2, 115.14, 20.7, 9.73, 11.03]
+128 current.exe frame_ms [286.41, 277.33, 294.27, 284.01, 275.38, 188.66, 239.87, 202.27, 566.54, 273.41, 289.04, 589.03]
+128 current.exe listing_ms [286.41, 277.33, 294.27, 284.01, 275.38, 188.66, 239.87, 202.27, 566.54, 273.41, 289.04, 589.03]
+128 current.exe peak_MiB [121.46, 121.45, 121.09, 121.86, 121.77, 116.48, 121.62, 118.53, 121.69, 121.12, 121.09, 122.25]
+128 current.exe after_frame_ms [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+128 current.exe worker_ms [4.3, 5.71, 5.88, 4.86, 5.56, 7.02, 7.02, 5.38, 4.15, 4.94, 5.55, 5.81]
+128 current.exe handoff_ms [84.07, 98.16, 83.55, 94.74, 88.99, 87.03, 80.8, 89.56, 87.78, 84.84, 76.29, 90.05]
+100000 before.exe frame_ms [265.64, 152.07, 281.38, 591.8, 605.01, 288.68, 573.59, 607.14, 323.01, 1136.95, 601.1, 600.2]
+100000 before.exe listing_ms [383.44, 165.71, 292.28, 605.38, 618.26, 409.78, 583.41, 619.84, 437.87, 1252.11, 621.3, 610.33]
+100000 before.exe peak_MiB [128.49, 126.65, 128.44, 129.05, 129.02, 128.75, 129.03, 128.91, 128.21, 127.88, 129.09, 128.92]
+100000 before.exe after_frame_ms [117.79, 13.65, 10.91, 13.58, 13.25, 121.09, 9.82, 12.71, 114.85, 115.16, 20.2, 10.12]
+100000 current.exe frame_ms [275.85, 589.79, 280.74, 590.39, 606.46, 503.55, 300.82, 615.66, 605.41, 401.61, 307.49, 589.94]
+100000 current.exe listing_ms [275.85, 589.79, 280.74, 590.39, 606.46, 503.55, 300.82, 615.66, 605.41, 401.61, 307.49, 589.94]
+100000 current.exe peak_MiB [126.16, 126.94, 126.03, 126.83, 126.68, 126.27, 126.45, 126.42, 126.47, 126.09, 126.42, 127.11]
+100000 current.exe after_frame_ms [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+100000 current.exe worker_ms [59.24, 66.43, 74.37, 61.63, 69.53, 79.39, 75.8, 69.35, 69.05, 72.8, 55.26, 72.24]
+100000 current.exe handoff_ms [23.23, 18.04, 15.71, 37.35, 21.26, 37.13, 25.08, 24.86, 27.06, 22.79, 48.55, 21.86]
+
+Session 2
+128 before.exe frame_ms [592.15, 259.27, 306.02, 177.18, 285.35, 172.33, 276.01, 200.18, 275.7, 570.1, 270.21, 315.18]
+128 before.exe listing_ms [611.88, 367.66, 420.54, 187.44, 400.09, 195.68, 391.29, 224.19, 298.12, 581.36, 282.58, 323.99]
+128 before.exe peak_MiB [123.99, 123.92, 123.75, 120.0, 123.72, 120.78, 123.51, 120.74, 123.51, 123.8, 123.6, 123.43]
+128 before.exe after_frame_ms [19.73, 108.39, 114.52, 10.26, 114.73, 23.36, 115.29, 24.01, 22.42, 11.26, 12.36, 8.81]
+128 current.exe frame_ms [292.68, 176.23, 578.72, 230.4, 339.72, 227.13, 321.69, 540.27, 264.38, 257.66, 295.89, 273.31]
+128 current.exe listing_ms [292.68, 176.23, 578.72, 230.4, 339.72, 227.13, 321.69, 540.27, 264.38, 257.66, 295.89, 273.31]
+128 current.exe peak_MiB [121.43, 118.74, 122.5, 121.68, 121.48, 121.55, 121.21, 122.16, 121.2, 121.27, 121.7, 121.34]
+128 current.exe after_frame_ms [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+128 current.exe worker_ms [4.11, 6.05, 4.93, 6.28, 7.31, 8.56, 7.96, 7.96, 6.85, 5.28, 6.35, 6.47]
+128 current.exe handoff_ms [93.88, 77.37, 80.56, 84.32, 103.26, 78.7, 117.48, 76.76, 80.53, 84.2, 96.98, 82.29]
+100000 before.exe frame_ms [262.93, 249.25, 282.47, 280.99, 295.4, 280.17, 282.47, 261.08, 289.93, 262.76, 280.22, 260.82]
+100000 before.exe listing_ms [277.96, 261.72, 304.68, 290.17, 306.52, 288.48, 290.86, 275.38, 301.44, 375.21, 293.09, 273.11]
+100000 before.exe peak_MiB [128.61, 128.61, 128.52, 128.55, 128.27, 128.59, 128.39, 128.23, 128.48, 128.61, 128.42, 128.43]
+100000 before.exe after_frame_ms [15.02, 12.47, 22.21, 9.18, 11.12, 8.31, 8.39, 14.3, 11.51, 112.45, 12.87, 12.29]
+100000 current.exe frame_ms [580.47, 278.51, 269.57, 267.49, 246.78, 263.93, 260.69, 299.87, 274.41, 182.24, 230.28, 276.15]
+100000 current.exe listing_ms [580.47, 278.51, 269.57, 267.49, 246.78, 263.93, 260.69, 299.87, 274.41, 182.24, 230.28, 276.15]
+100000 current.exe peak_MiB [126.77, 125.73, 125.98, 126.1, 125.9, 125.79, 126.39, 126.18, 126.09, 120.95, 126.27, 125.89]
+100000 current.exe after_frame_ms [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+100000 current.exe worker_ms [57.23, 88.29, 66.57, 60.3, 66.48, 67.93, 83.73, 66.36, 92.51, 68.01, 76.74, 78.19]
+100000 current.exe handoff_ms [29.7, 28.01, 40.93, 25.74, 17.6, 21.83, 13.08, 28.78, 18.43, 20.96, 19.41, 13.07]
 ```
 
 </details>

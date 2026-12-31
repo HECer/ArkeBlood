@@ -27,12 +27,12 @@ fn held_write() -> u8 needs { ui.WindowHost, std.sys.Clock } {
 
 // The UI automation host holds the startup reply until a second request arrives.
 // No sleeps or test-only switches are needed in the release executable.
-fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
+fn delayed_start(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin, std.sys.Clock } {
     let first = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
     let second = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
     if results.send(read_view(move second, current)) is .Err(_) { return }
     if results.send(ReadResult { request: move first, entries: .None }) is .Err(_) { return }
-    worker(requests, results, current, right)
+    worker(requests, results, current, right, false)
 }
 
 pub fn arke.delayed.main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {

@@ -3,6 +3,11 @@ namespace arke
 // Only the benchmark entry point enables timing and exits after listing.
 // Bracket the UI iteration because Runner's draw callback is pure.
 struct StartupTiming {
+    open: i64 = 0,
+    opened: i64 = 0,
+    sent: i64 = 0,
+    started: i64 = 0,
+    finished: i64 = 0,
     enabled: bool = false,
     frame: i64 = 0,
     ready: i64 = 0,
@@ -46,6 +51,8 @@ pub fn arke.startup_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sy
     }
     if code != 0 { return code }
     if timing.frame == 0 || timing.listing == 0 { return 3 }
+    std.sys.Stdio.write_out("opened_ns: ${timing.opened}\n")?
+    std.sys.Stdio.write_out("runner_ns: ${timing.open}\ndispatch_ns: ${timing.sent}\nworker_start_ns: ${timing.started}\nworker_end_ns: ${timing.finished}\n")?
     std.sys.Stdio.write_out("entries: ${timing.entries}\nfirst_frame_ns: ${timing.frame}\nready_ns: ${timing.ready}\nfirst_listing_ns: ${timing.listing}\n")?
     0
 }
