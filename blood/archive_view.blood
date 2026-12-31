@@ -142,6 +142,7 @@ fn draw_archive(s: Browser, mut v: ui.View<Action>) {
             if a.stopping { v.text("stopping", "Stopping extraction", ui.StyleId.none()) }
             else { v.button("stopExtract", "Stop", .StopExtract) }
         } else {
+            v.key(.Escape, ui.Mods {}, .Dismiss)
             v.text("scope", "Extract all ${a.page.files} files (${a.page.bytes} bytes) from the displayed snapshot?", ui.StyleId.none())
             v.text("source", "Uses the displayed version even if the ZIP has changed or was deleted.", ui.StyleId.none())
             v.text("policy", "Files are marked as untrusted. Existing items are never overwritten.", ui.StyleId.none())
@@ -152,6 +153,16 @@ fn draw_archive(s: Browser, mut v: ui.View<Action>) {
             }
         }
         return
+    }
+    if s.pane.loading {
+        v.key(.Escape, ui.Mods {}, .Cancel)
+    } else {
+        v.key(.Escape, ui.Mods {}, .CloseZip)
+        v.key(.Left, ui.Mods { opt: true }, .Back)
+        v.key(.Up, ui.Mods { opt: true }, .Up)
+        v.key(.Backspace, ui.Mods {}, .Up)
+        v.key(.F { n: 5 }, ui.Mods {}, .Refresh)
+        v.key(.Char { ch: 114 }, ui.Mods { cmd: true }, .Refresh)
     }
     v.row("zipControls", ui.Box { gap: 8.0 }) { mut v =>
         v.button("zipClose", "Close ZIP", .CloseZip)

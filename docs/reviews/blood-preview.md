@@ -37,3 +37,20 @@ An earlier hardware-backed run crashed before window creation with
 exception 0xc0000006 in NvMemMapStoragex.dll during D3D12 initialization.
 The passing runs used WARP on a private Windows desktop. The underlying
 hardware startup failure remains unresolved.
+
+## December 31 boundary regressions
+
+Two new tests failed before the fix. An invalid byte followed by a
+four-byte UTF-8 character starting at byte 4096 caused automatic hex
+to omit the last three bytes. The next page skipped them because the
+character belonged to the preceding page. A split CRLF also created
+an extra blank line. The shared renderer now assigns a complete validated
+character or CRLF to its starting page before choosing text or automatic
+hex. Explicit hex still advances by exactly 4096 bytes.
+
+All 68 native tests passed. Release and delayed private desktop runs
+checked the automatic and explicit ranges on a 4099-byte file and verified
+the original bytes. They also exercised Escape from a ZIP member, the ZIP
+listing and the extraction prompt, Backspace in an empty ZIP folder and
+F5 after deleting an open archive. Native tests cover member byte ranges
+and UTF-16 line endings. Physical modifier chords remain unverified.

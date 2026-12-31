@@ -1,5 +1,48 @@
 namespace arke
 
+test "automatic hex includes split scalars even on malformed text pages" {
+    provide { std.sys.MemFs } {
+        let data = Vec.filled<u8>(4095, 65)
+        data[8] = 255
+        data.push_str("📁")
+        std.sys.Fs.write("/bad-tail", data)?
+        let first = read_preview("/bad-tail", 0, false)?
+        assert first.format == "Hex" && first.end == 4099
+        assert first.rows[256].contains("9F 93 81")
+        let raw = read_preview("/bad-tail", 0, true)?
+        assert raw.end == 4096 && raw.rows.len() == 256
+        let last = read_preview("/bad-tail", 4096, true)?
+        assert last.start == 4096 && last.rows[0].contains("9F 93 81")
+        data.push_str("end")
+        let a = member_page("entry", data, 0, false)
+        let b = member_page("entry", data, 4096, false)
+        assert a.end == b.start && b.rows[0] == "end"
+        data.push(255)
+        let bad = member_page("entry", data, 4096, false)
+        assert bad.format == "Hex" && bad.start == a.end
+        assert bad.rows[0].starts_with("00001003") && bad.rows[0].contains("65 6E 64 FF")
+    }
+}
+
+test "preview counts a CRLF split between pages as one line break" {
+    provide { std.sys.MemFs } {
+        let data = Vec.filled<u8>(4095, 97)
+        data.push_str("\r\nnext")
+        std.sys.Fs.write("/lines", data)?
+        assert read_preview("/lines", 0, false)?.end == 4097
+        let b = read_preview("/lines", 4096, false)?
+        assert b.start == 4097 && b.rows.len() == 1 && b.rows[0] == "next"
+        let wide = Vec.new<u8>()
+        for i in 0..2047 { wide.push_u16_be(65) }
+        wide.push_u16_be(13)
+        wide.push_u16_be(10)
+        wide.push_u16_be(66)
+        let head = member_page("wide", wide, 0, false)
+        let tail = member_page("wide", wide, 4096, false)
+        assert head.end == 4098 && tail.start == head.end && tail.rows[0] == "B"
+    }
+}
+
 test "stray continuation bytes and low surrogates stay visible in hex" {
     provide { std.sys.MemFs } {
         let data = Vec.new<u8>()

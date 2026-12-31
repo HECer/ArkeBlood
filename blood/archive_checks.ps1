@@ -17,7 +17,7 @@ function Test-ArchiveViewer([string]$root) {
     Wait-Control '2 ZIP items'
     Invoke-Control 'empty  /'
     Wait-Control '0 ZIP items'
-    Invoke-Control Up
+    Send-BrowserKey 8 # Backspace leaves the empty directory.
     Wait-Control 'docs  /'
     Invoke-Control 'docs  /'
     Wait-Control '102 ZIP items'
@@ -29,13 +29,13 @@ function Test-ArchiveViewer([string]$root) {
     Wait-Control 'inside'
     Invoke-Control 'Show hex'
     Wait-Control Hex
-    Invoke-Control 'Close preview'
+    Send-BrowserKey 27 # Escape closes only the member.
     Wait-Control 'View 資料.txt'
     Invoke-Control Previous
     Wait-Control 'View z1.txt'
     Invoke-Control Back
     Wait-Control '2 ZIP items'
-    Invoke-Control 'Close ZIP'
+    Send-BrowserKey 27 # Escape now closes the archive.
     Wait-Control 'Browse ZIP book.zip'
     if ((Get-FileHash -LiteralPath $path).Hash -ne $original -or
         (Test-Path -LiteralPath (Join-Path $root 'docs'))) { throw 'Archive preview modified the fixture' }
@@ -48,13 +48,13 @@ function Test-ArchiveViewer([string]$root) {
     Wait-Control 'Extract all'
     Invoke-Control 'Extract all'
     Wait-Control 'Extract snapshot'
-    Invoke-Control Cancel
+    Send-BrowserKey 27 # Dismiss extraction without closing the archive.
     Wait-Control 'Extract all'
     $out = "$path.extracted"
     if (Test-Path -LiteralPath $out) { throw 'Cancel created output' }
     [IO.File]::Delete($path)
     Wait-Control 'Snapshot may be outdated. Refresh ZIP to reload.'
-    Invoke-Control 'Refresh ZIP'
+    Send-BrowserKey 0x74 # F5 attempts to reload the missing archive.
     Wait-Control 'Cannot open ZIP. Check format, paths and size limits.'
     Wait-Control 'docs  /'
     Invoke-Control 'Extract all'

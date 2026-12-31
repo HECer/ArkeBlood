@@ -40,9 +40,10 @@ fn detect_encoding(head: Vec<u8>) -> Encoding {
     .Utf8
 }
 
-// Only skip bytes proven to complete a scalar from the preceding page.
+// Only skip bytes proven to complete a scalar or CRLF from the preceding page.
 fn crossing(left: [u8], right: [u8], encoding: Encoding) -> u64 {
     if encoding == .Utf8 {
+        if left.len() > 0 && right.len() > 0 && left[left.len()-1] == 13 && right[0] == 10 { return 1 }
         let n: u64 = 1
         while n <= 3 && n <= left.len() {
             let lead = left[left.len()-n]
@@ -63,6 +64,7 @@ fn crossing(left: [u8], right: [u8], encoding: Encoding) -> u64 {
             else { std.bytes.load_u16_be(left, left.len()-2) }
         let lo = if encoding == .Little { std.bytes.load_u16_le(right, 0) }
             else { std.bytes.load_u16_be(right, 0) }
+        if hi == 13 && lo == 10 { return 2 }
         if std.utf16.is_high_surrogate(hi) && std.utf16.is_low_surrogate(lo) { return 2 }
     }
     0
@@ -113,10 +115,10 @@ fn preview_rows(text: str) -> Vec<str> {
     rows
 }
 
-fn hex_rows(data: Vec<u8>, offset: u64) -> Vec<str> {
+fn hex_rows(data: [u8], offset: u64) -> Vec<str> {
     let rows = Vec.new<str>()
     let i: u64 = 0
-    while i < data.len() && i < PREVIEW_PAGE {
+    while i < data.len() {
         let row = std.bytes.Bytes.new()
         row.push_hex(offset + i, 8, .Upper)
         row.push_str("   ")
@@ -169,22 +171,27 @@ fn preview_at(path: str, offset: u64, hex: bool) -> Preview needs { std.sys.Fs }
     render_page(move result, data, encoding, before_page.view_of())
 }
 
+fn render_hex(move result: Preview, data: Vec<u8>) -> Preview {
+    let at = result.offset
+    result.format = "Hex"
+    result.rows = hex_rows(data.view_range(result.start-at, result.end-at), result.start)
+    move result
+}
+
 fn render_page(move result: Preview, data: Vec<u8>, encoding: Encoding, previous: [u8]) -> Preview {
     let at = result.offset
     let limit = result.end - at
     if encoding != .Binary {
         let skip = crossing(previous, data.view_of(), encoding)
         let tail = crossing(data.view_range(0, limit), data.view_range(limit, data.len()), encoding)
+        // A later page independently computes the same split. Keep this
+        // range even if malformed text elsewhere forces a hex fallback.
+        result.start += skip
+        result.end += tail
         let text = try { decode_page(data, encoding, at == 0, skip, limit+tail)? } catch {
-            std.Malformed { .. } => {
-                result.format = "Hex"
-                result.rows = hex_rows(data, at)
-                return result
-            }
+            std.Malformed { .. } => { return render_hex(move result, data) }
         }
         if !text.contains("\0") {
-            result.start += skip
-            result.end += tail
             result.format = match encoding {
                 .Little => "UTF-16 LE"
                 .Big => "UTF-16 BE"
@@ -194,9 +201,7 @@ fn render_page(move result: Preview, data: Vec<u8>, encoding: Encoding, previous
             return result
         }
     }
-    result.format = "Hex"
-    result.rows = hex_rows(data, at)
-    result
+    render_hex(move result, data)
 }
 
 fn queue_preview(mut s: Browser, path: str, offset: u64, hex: bool) {
@@ -235,6 +240,12 @@ fn preview_action(mut s: Browser, action: Action) {
 
 fn draw_preview(s: Browser, mut v: ui.View<Action>) {
     let p = s.preview
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Left, ui.Mods { opt: true }, .Back)
+    if s.bundle.path.is_empty() && !s.pane.loading {
+        v.key(.F { n: 5 }, ui.Mods {}, .Refresh)
+        v.key(.Char { ch: 114 }, ui.Mods { cmd: true }, .Refresh)
+    }
     v.row("previewControls", ui.Box { gap: 8.0 }) { mut v =>
         v.button("closePreview", "Close preview", .Back)
         if s.pane.loading {

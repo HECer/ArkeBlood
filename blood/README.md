@@ -31,6 +31,11 @@ directly. **Refresh ZIP** opens the current file at the same path. If that
 fails, the old snapshot remains available. A folder change can trigger a
 notice even if another file changed.
 
+**Backspace** or **Alt+Up** goes up one level. **F5** or **Ctrl+R**
+reloads the ZIP listing from disk. **Escape** closes the current preview,
+dismisses an extraction prompt, cancels a pending read or closes the ZIP
+listing. Use **Stop** to interrupt an extraction in progress.
+
 Choose **View** beside a stored or deflated member for paged text or hex.
 The worker checks the size and CRC when decoding. It does not extract
 members to disk. A failed preview leaves the other entries available.
@@ -75,11 +80,13 @@ zero bytes. Malformed text and files containing NULs can fall back to hex.
 
 **Previous page** and **Next page** move in 4 KiB steps. A worker reads
 the requested page with up to three adjacent bytes on each side and samples
-the first 4 KiB for encoding detection. A character crossing a page boundary
-belongs to its starting page. Hex pages remain byte-aligned. Each read
+the first 4 KiB for encoding detection. A character or CRLF crossing a page
+boundary belongs to its starting page, even if malformed text elsewhere on
+the page causes an automatic fallback to hex. **Show hex** always uses exact
+4 KiB boundaries. **Escape** closes the preview. Each read
 closes the file. Paging or reloading opens the current file at the path,
 including any replacement. A page beyond the new end returns to the start.
-If the watched folder changes, **Reload** rereads the page and clears the
+If the watched folder changes, **Reload**, **F5** or **Ctrl+R** rereads the page and clears the
 notice. Closing the preview allows the pending folder refresh to run.
 The view is read-only. Legacy code pages, formatted documents, highlighting,
 images and video are still pending.

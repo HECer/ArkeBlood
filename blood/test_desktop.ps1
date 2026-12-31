@@ -167,6 +167,10 @@ public static class ArkeInput {
         Close-TestWindow
         return
     }
+    function Send-BrowserKey([int]$key) {
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Key($window, $key)
+    }
     function Set-NameField([string]$text, [string]$label="Name") {
         Wait-Control $label
         $field = Find-Control $label
@@ -375,6 +379,23 @@ public static class ArkeInput {
     Invoke-Control 'Previous page'
     Wait-Control 'Next page'
     if ([IO.File]::ReadAllText($last) -cne ('a' * 4095 + '📁end')) { throw 'Paging changed the original file' }
+    $malformed = [Text.Encoding]::UTF8.GetBytes('a' * 4095 + '📁')
+    $malformed[8] = 255
+    [IO.File]::WriteAllBytes($last, $malformed)
+    Wait-Control 'Folder changed. Reload to check this file.'
+    Send-BrowserKey 0x74 # F5
+    Wait-Control 'Bytes 1–4099 of 4099'
+    Wait-Control 'Hex'
+    if (Find-Control 'Next page') { throw 'Automatic hex left an unreachable tail' }
+    Invoke-Control 'Show hex'
+    Wait-Control 'Bytes 1–4096 of 4099'
+    Invoke-Control 'Next page'
+    Wait-Control 'Bytes 4097–4099 of 4099'
+    Invoke-Control 'Auto detect'
+    Wait-Control 'Bytes 1–4099 of 4099'
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($last)) -cne [Convert]::ToBase64String($malformed)) {
+        throw 'Automatic hex changed file bytes'
+    }
     $replacement = Join-Path $root 'replacement.txt'
     [IO.File]::WriteAllText($replacement, 'Replaced', [Text.Encoding]::Unicode)
     [IO.File]::Move($replacement, $last, $true)
