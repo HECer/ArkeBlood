@@ -42,3 +42,24 @@ test "Modified query comparisons, open-ended spans, aliases and quoted literals"
     assert clauses("!dm:today").modified is .None
     assert clauses("dm:bad").modified is .None
 }
+
+test "Modified time aliases follow the selected language and preserve English keywords" {
+    for entry in languages() {
+        let lang = entry.id
+        let clock = SearchClock { now: 1794139200, language: lang }
+        let words = ["today", "yesterday", "thisweek", "thismonth", "thisyear"]
+        let labels = [msg_dm_today(lang), msg_dm_yesterday(lang), msg_dm_thisweek(lang),
+                      msg_dm_thismonth(lang), msg_dm_thisyear(lang)]
+        for i in 0..words.len() {
+            let expected = date_filter(words[i], clock) ?? DateRange {}
+            for alias in labels[i].split(",") {
+                let query = if alias.contains(" ") { "dm:\"$alias\"" } else { "dm:$alias" }
+                let parsed = timed_clauses(query, true, clock)
+                let actual = parsed.modified ?? DateRange {}
+                assert parsed.names.is_empty() && actual.low == expected.low && actual.high == expected.high
+            }
+        }
+    }
+    assert timed_clauses("dm:heute", false, SearchClock {}).modified is .None
+    assert timed_clauses("dm:HEUTE", false, SearchClock { language: .German }).modified is .Some(_)
+}

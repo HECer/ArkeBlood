@@ -3,16 +3,16 @@
 // Additional terms under section 7 of the license: see NOTICE.
 namespace arke
 
-struct SearchClock { now: i64 = 0, offset: i64 = 0, failed: bool = false }
+struct SearchClock { now: i64 = 0, offset: i64 = 0, failed: bool = false, language: Language = .English }
 struct DateRange { low: i64 = std.i64.MIN, high: i64 = std.i64.MAX }
 
-fn search_clock(text: str) -> SearchClock needs { std.sys.Clock } {
+fn search_clock(text: str, lang: Language) -> SearchClock needs { std.sys.Clock } {
     if !text.contains(":") { return SearchClock {} }
     let stamp = std.sys.Clock.wall()
     let offset = try { std.sys.Clock.zone_offset(stamp)? } catch {
-        std.sys.IoError { .. } => return SearchClock { failed: true }
+        std.sys.IoError { .. } => return SearchClock { failed: true, language: lang }
     }
-    SearchClock { now: std.i64.div_floor(stamp.ns, 1000000000), offset: offset }
+    SearchClock { now: std.i64.div_floor(stamp.ns, 1000000000), offset: offset, language: lang }
 }
 
 fn date_number(value: str) -> Option<i64> {
@@ -40,7 +40,26 @@ fn date_period(year: i32, month: u8, day: u8, parts: u64, offset: i64) -> Option
     .Some(DateRange { low: start * 86400 - offset, high: end * 86400 - offset })
 }
 
-fn date_span(value: str, clock: SearchClock) -> Option<DateRange> {
+// English always works. Only strip quotes around a date argument, never
+// around an entire search token, which is a literal phrase.
+fn date_word(raw: str, lang: Language) -> str {
+    let value = if raw.len() >= 2 && raw.starts_with("\"") && raw.ends_with("\"") {
+        raw[1..raw.len()-1].clone()
+    } else { raw.clone() }
+    if lang == .English || value.is_empty() || digit(value.byte(0)) { return move value }
+    let labels = [msg_dm_today(lang), msg_dm_yesterday(lang), msg_dm_thisweek(lang),
+                  msg_dm_thismonth(lang), msg_dm_thisyear(lang)]
+    let keywords = ["today", "yesterday", "thisweek", "thismonth", "thisyear"]
+    for i in 0..labels.len() {
+        for alias in labels[i].split(",") {
+            if value == alias.trim() { return keywords[i].clone() }
+        }
+    }
+    value
+}
+
+fn date_span(raw: str, clock: SearchClock) -> Option<DateRange> {
+    let value = date_word(raw, clock.language)
     if value.is_empty() { return .None }
     let local = std.i64.div_floor(clock.now + clock.offset, 86400)
     if value == "today" || value == "yesterday" || value == "thisweek" {

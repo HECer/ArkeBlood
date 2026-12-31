@@ -19,7 +19,7 @@ pub fn arke.search_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sy
                 prior = update_index(args[0], ListingOptions {}, changed, move previous, current, 1)
             }
         }
-        let hits = search_folder(args[0], spec, ListingOptions {}, search_clock(spec.text), current, 1, enabled, move prior)?
+        let hits = search_folder(args[0], spec, ListingOptions {}, search_clock(spec.text, .English), current, 1, enabled, move prior)?
         if hits.reused != (enabled && i > 2) || hits.skipped > 0 || hits.capped { return 3 }
         for item in hits.items {
             output.push(item.name)

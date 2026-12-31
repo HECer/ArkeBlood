@@ -193,6 +193,19 @@ public static class ArkeInput {
         if (!$p.WaitForExit(15000)) { throw "Shutdown timed out for $($p.Id)" }
         if ($p.ExitCode -ne 0) { throw "Explorer exit code $($p.ExitCode)" }
     }
+    function Set-NameField([string]$text, [string]$label="Name") {
+        Wait-Control $label
+        $field = Find-Control $label
+        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $bounds = $field.Current.BoundingRectangle
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Type($window, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
+        for ($i = 0; $i -lt 50; $i++) {
+            if ($value.Current.Value -ceq $text) { return }
+            Start-Sleep -Milliseconds 50
+        }
+        throw "Editor did not accept $text, got $($value.Current.Value)"
+    }
     if ($Locale) {
         $labels = if ($Locale -eq 'de-AT') {
             'Zurück','Nach oben','Öffnen 資料','Suche','1 Element','Registerkarten','Registerkarte duplizieren','Auswahl umkehren','Neue Registerkarte hier'
@@ -206,6 +219,17 @@ public static class ArkeInput {
         Invoke-Control $labels[2]
         Wait-Control $child
         Invoke-Control $labels[1]
+        Wait-Control $labels[4]
+        Invoke-Control $labels[3]
+        Set-NameField 'dm:1990' 'Search names'
+        Invoke-Control Filter
+        $empty = if ($Locale -eq 'de-AT') { '0 Elemente' } else { '0 個項目' }
+        Wait-Control $empty
+        $range = if ($Locale -eq 'de-AT') { 'dm:gestern..heute' } else { 'dm:昨天..今天' }
+        Set-NameField $range 'Search names'
+        Invoke-Control Filter
+        Wait-Control '資料  /'
+        Invoke-Control 'Close search'
         Wait-Control $labels[4]
         if ($Portable) {
             Invoke-Control 'Einstellungen'
@@ -231,19 +255,6 @@ public static class ArkeInput {
     function Send-BrowserKey([int]$key) {
         if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
         [ArkeInput]::Key($window, $key)
-    }
-    function Set-NameField([string]$text, [string]$label="Name") {
-        Wait-Control $label
-        $field = Find-Control $label
-        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $bounds = $field.Current.BoundingRectangle
-        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
-        [ArkeInput]::Type($window, $bounds.Left + 8, $bounds.Top + 12, $value.Current.Value.Length, $text)
-        for ($i = 0; $i -lt 50; $i++) {
-            if ($value.Current.Value -ceq $text) { return }
-            Start-Sleep -Milliseconds 50
-        }
-        throw "Editor did not accept $text, got $($value.Current.Value)"
     }
     function Wait-BrowserTitle([string]$expected) {
         for ($attempt = 0; $attempt -lt 60; $attempt++) {

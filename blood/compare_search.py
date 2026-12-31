@@ -1,6 +1,7 @@
 """Compare exact recursive searches against the frozen Rust desktop backend."""
 from pathlib import Path
 from itertools import permutations
+import os
 from statistics import median
 import subprocess
 import sys
@@ -40,7 +41,7 @@ def compare(hosts, root, label, cases, mode):
     samples = {name: [] for name, _ in hosts}
     for _, exe in hosts:
         measure(exe, root, mode, cases)
-    for order in permutations(hosts):
+    for order in list(permutations(hosts)) * (3 if len(hosts) == 2 else 1):
         for name, exe in order:
             samples[name].append(measure(exe, root, mode, cases))
     for name, values in samples.items():
@@ -117,7 +118,32 @@ def filter_order(rust, blood):
         print("Filter order passed:", len(cases), "shared queries per mode", flush=True)
 
 
+def compare_dates(rust, blood):
+    hosts = [("Rust", rust), ("Blood", blood)]
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        years = {year: [] for year in range(2000, 2004)}
+        for i in range(32):
+            folder = root / "資料" / f"projects-{i:02}"
+            folder.mkdir(parents=True)
+            for j in range(128):
+                path = folder / f"note-{j:03}.txt"
+                path.touch()
+                # July dates stay in the same year at every local offset.
+                stamp = 962409600 + (j % 4) * 365 * 86400
+                os.utime(path, (stamp, stamp))
+                years[2000 + j % 4].append(str(path.relative_to(root)))
+        dates = {f"ext:txt dm:{y}": paths for y, paths in years.items()}
+        narrowed = {f"note-{y-2000:03}.txt dm:{y}": paths[::32] for y, paths in years.items()}
+        for mode in ("scan", "index"):
+            compare(hosts, root, "dates", dates, mode)
+            compare(hosts, root, "name+date", narrowed, mode)
+
+
 def main():
+    if sys.argv[1] == "--dates":
+        compare_dates(*sys.argv[2:])
+        return
     rust, before, blood = sys.argv[1:]
     hosts = [("Rust", rust), ("Before", before), ("Blood", blood)]
     unicode_paths(rust, blood)

@@ -238,7 +238,10 @@ size, type and name filters. The last valid date filter wins.
 
 Enter a year from 1970 through 9999, a month or a day. Dash, dot and slash
 separators work. English shortcuts include `today`, `yesterday`, `thisweek`
-(Monday start), `thismonth` and `thisyear`. A duration like `dm:7d`, `dm:24h`
+(Monday start), `thismonth` and `thisyear`. Shortcuts in the current UI
+language also work. For example, try `dm:heute` or `dm:"diese Woche"`
+in German and `dm:這週` in Traditional Chinese.
+A duration like `dm:7d`, `dm:24h`
 or `dm:2w` includes everything from that moment onwards, including future
 timestamps. Resubmit to refresh the clock. Calendar periods use the current
 local UTC offset even across daylight saving changes. The details column

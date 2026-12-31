@@ -1,7 +1,7 @@
 """Build typed Blood messages from editable UTF-8 data, with no network or Rust.
 
-The initial labels come from crates/app/locales at 00edfa53. Source IDs
-are retained so historical translations can be checked against Git.
+The initial labels come from crates/app/locales at 00edfa53. Date aliases
+use query.dm.* in crates/core/locales/core.yml plus German translations.
 """
 import argparse
 import json

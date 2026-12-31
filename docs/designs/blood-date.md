@@ -6,8 +6,10 @@ No new controls or index format. Use a single clock and current local
 UTC offset per submitted search, including all enrolled roots, as in
 the baseline. The same offset applies to past dates across daylight
 saving changes. Resubmit to refresh relative windows. Keep the UTC
-details display unchanged. Initially support English keywords only.
-Localized synonyms and date-picker UI remain follow-up work.
+details display unchanged. After the initial English implementation,
+accept current-language aliases from the editable message catalog.
+Quote multiword arguments after the prefix. Keep English keywords
+available in every language. Date-picker UI remains follow-up work.
 
 Parse a calendar year (1970 through 9999), month or day using dash,
 slash or dot. Validate leap years and day counts. Also accept today,

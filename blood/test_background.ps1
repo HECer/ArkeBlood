@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -392,6 +392,14 @@ fn main() {
         $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
         Invoke-Checked blood build arke.index_bench.main --release -o index_bench.exe
         Invoke-Checked python -B bench_index.py $Suite
+        return
+    }
+    if ($Suite -eq 'SearchDates') {
+        $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
+        if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
+        Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
+        Invoke-Checked python -B test_dates.py
+        Invoke-Checked python -B compare_search.py --dates $reference ./search_bench.exe
         return
     }
     if ($Suite -eq 'SearchCompare') {

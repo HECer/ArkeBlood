@@ -171,6 +171,7 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     let reuse = action == .SearchTree && s.pane.query.recursive && query.recursive &&
         path == s.pane.path && s.pane.watch_ready && !s.pane.dirty && !already_loading
     s.pane.queued = .Some(ReadRequest {
+        clock: SearchClock { language: s.language },
         index: if reuse || incremental { s.pane.index.take() } else { .None },
         branches: if incremental { s.pane.branches.clone() } else { [] },
         first: first, query: move query,
@@ -925,7 +926,7 @@ fn worker(requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<Rea
     loop {
         let request = try { requests.recv()? } catch { std.sync.ChannelClosed {} => return }
         let start = if measure { std.time.wall_ns() } else { 0 }
-        request.clock = search_clock(request.query.text)
+        request.clock = search_clock(request.query.text, request.clock.language)
         let reply = if request.right { read_view(move request, right) } else { read_view(move request, current) }
         if measure {
             reply.started_ns = start
@@ -1140,7 +1141,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         }
         index_stop.store(s.index_panel.interrupt, .Release)
         if (s.index_panel.open || s.index_panel.busy) &&
-            poll_index(mut s.index_panel, s.pane, index_jobs, index_results, RenameWin.tick_ms()) {
+            poll_index(mut s.index_panel, s.pane, s.language, index_jobs, index_results, RenameWin.tick_ms()) {
             runner.invalidate_all()
         }
         if s.quit { break }

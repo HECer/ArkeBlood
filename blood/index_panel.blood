@@ -150,7 +150,7 @@ fn receive_index(mut p: IndexPanel, pane: Pane, move reply: IndexReply, now: u64
     }
 }
 
-fn poll_index(mut p: IndexPanel, pane: Pane, jobs: std.sync.Channel<IndexCommand>,
+fn poll_index(mut p: IndexPanel, pane: Pane, language: Language, jobs: std.sync.Channel<IndexCommand>,
               replies: std.sync.Channel<IndexReply>, now: u64) -> bool {
     let redraw = false
     if replies.try_recv() is .Ok(reply) {
@@ -191,7 +191,7 @@ fn poll_index(mut p: IndexPanel, pane: Pane, jobs: std.sync.Channel<IndexCommand
         let _ = start_index_read(mut p.view, current, .Some(current.config), p.serial, now)
         if p.view.checked is .Some(_) { p.view.polled = prior }
     }
-    let job = IndexCommand { action: move action, revision: p.latest.config.revision, options: pane.options }
+    let job = IndexCommand { action: move action, revision: p.latest.config.revision, options: pane.options, language: language }
     p.busy = jobs.try_send(move job) is .Ok(_)
     if !p.busy { p.interrupt = false; p.error = "Index worker is busy. Retry."; p.due = now + 1000; return true }
     redraw

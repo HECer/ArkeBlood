@@ -30,7 +30,7 @@ test "a stalled worker hides locations and results before the next reply" {
     let s = browser("C:/books")
     let conf = IndexConfig { revision: 1, roots: [fixture_root(1, "C:/books")] }
     let p = IndexPanel { open: true, busy: true, last: 10, latest: ConfigRead { status: 1, config: move conf } }
-    assert !poll_index(mut p, s.pane, jobs, replies, 1009)
-    assert poll_index(mut p, s.pane, jobs, replies, 1010)
+    assert !poll_index(mut p, s.pane, s.language, jobs, replies, 1009)
+    assert poll_index(mut p, s.pane, s.language, jobs, replies, 1010)
     assert p.latest.config.roots.is_empty() && p.view.results.rows.is_empty()
 }
