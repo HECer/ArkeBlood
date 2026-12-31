@@ -1,0 +1,59 @@
+namespace arke
+
+struct PackOutput {
+    file: u64 = 0,
+    central: std.bytes.Bytes = std.bytes.Bytes.new(),
+    offset: u64 = 0,
+}
+
+fn pack_write(file: u64, data: [u8], stop: std.sync.Atomic<bool>) -> bool needs { RenameWin } {
+    let pos: u64 = 0
+    while pos < data.len() {
+        if stop.load(.Acquire) { return false }
+        let end = if data.len()-pos > 65536 { pos+65536 } else { data.len() }
+        if RenameWin.zip_write(file, data[pos..end]) != 1 { return false }
+        pos = end
+    }
+    true
+}
+
+fn pack_member(mut output: PackOutput, path: str, proof: Vec<u64>, file: u64,
+               stop: std.sync.Atomic<bool>, progress: std.sync.Atomic<u64>) -> str needs { RenameWin } {
+    let folder = proof[3] == 1
+    let size = proof[4]
+    let body = Vec.filled<u8>(size, 0)
+    if !folder {
+        let pos: u64 = 0
+        while pos < size {
+            if stop.load(.Acquire) { return "Stopped" }
+            let end = if size-pos > 65536 { pos+65536 } else { size }
+            if RenameWin.snapshot_read(file, mut body.items.slice_mut(pos, end)) != (end-pos).to_i32() {
+                return "Short read or inaccessible source"
+            }
+            pos = end
+        }
+        let tail = Vec.filled<u8>(1, 0)
+        if RenameWin.snapshot_read(file, mut tail.items.slice_mut(0, 1)) != 0 { return "Source length changed" }
+    }
+    let crc = if size == 0 { 0u32 } else { RenameWin.snapshot_crc(body.view_of()) }
+    let header = std.bytes.Bytes.new()
+    pack_headers(mut header, mut output.central, path, folder, size, crc, output.offset)
+    if !pack_write(output.file, header.view_of(), stop) { return "Cannot write ZIP header" }
+    let pos: u64 = 0
+    let done = progress.load(.Acquire)
+    while pos < size {
+        let end = if size-pos > 65536 { pos+65536 } else { size }
+        if !pack_write(output.file, body.slice(pos, end), stop) { return "Cannot write ZIP data" }
+        pos = end
+        progress.store(done+pos, .Release)
+    }
+    output.offset += header.len()+size
+    ""
+}
+
+fn pack_finish(mut output: PackOutput, size: PackSize, stop: std.sync.Atomic<bool>) -> bool needs { RenameWin } {
+    if output.offset + output.central.len() + 22 != size.encoded { return false }
+    let tail = std.bytes.Bytes.new()
+    pack_end(mut tail, size.entries, output.offset, output.central.len())
+    pack_write(output.file, output.central.view_of(), stop) && pack_write(output.file, tail.view_of(), stop)
+}

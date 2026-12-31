@@ -1,11 +1,12 @@
 namespace arke
 
 @derive(Eq)
-enum ZipOp { Open, List, Member, Release, Close, Extract }
+enum ZipOp { Open, List, Member, Release, Close, Extract, Plan, Create }
 
 struct ZipPlace { id: u64 = 0, first: u64 = 0, name: str = "" }
 
 struct ZipJob {
+    pack: Option<PackPlan> = .None,
     op: ZipOp,
     serial: u64 = 0,
     version: u64 = 0,
@@ -26,6 +27,8 @@ struct ZipPage {
 }
 
 struct ZipReply {
+    pack: Option<PackPlan> = .None,
+    created: bool = false,
     outcome: str = "",
     serial: u64,
     op: ZipOp,
@@ -128,10 +131,26 @@ fn zip_execute(mut store: ZipStore, job: ZipJob, current: std.sync.Atomic<u64>) 
 }
 
 fn archive_worker(jobs: std.sync.Channel<ZipJob>, replies: std.sync.Channel<ZipReply>, current: std.sync.Atomic<u64>,
-                  stop: std.sync.Atomic<bool>, completed: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
+                  stop: std.sync.Atomic<bool>, completed: std.sync.Atomic<u64>, progress: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
     let store = ZipStore {}
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
+        if job.op == .Plan || job.op == .Create {
+            let result = ZipReply { op: job.op.clone(), serial: job.serial }
+            if job.pack.take() is .Some(plan) {
+                if job.op == .Plan {
+                    result.error = prepare_pack(mut plan, stop, completed)
+                    if result.error.is_empty() { result.pack = .Some(move plan) }
+                } else {
+                    let done = pack_publish(mut plan, stop, completed, progress)
+                    result.created = done.created
+                    result.error = move done.message
+                    result.outcome = move plan.target
+                }
+            } else { result.error = "Missing ZIP plan" }
+            if replies.send(move result) is .Err(_) { return }
+            continue
+        }
         let reply = zip_execute(mut store, job, current)
         if job.op == .Extract {
             reply.outcome = "Archive changed. Nothing extracted."

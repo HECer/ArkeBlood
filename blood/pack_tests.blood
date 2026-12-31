@@ -1,5 +1,30 @@
 namespace arke
 
+test "ZIP confirmation rejects a different selection and blocks navigation" {
+    let s = browser("C:/books")
+    let plan = PackPlan { path: s.pane.path.clone(), parent: [1, 2, 3], roots: [RowMark { name: "novel" }] }
+    s.pane.loading = false
+    s.packing = Packing { open: true, pane: s.pane.id, revision: s.pane.revision, plan: .Some(move plan) }
+    mark_name(mut s.pane.selection, "other", false)
+    handle(mut s, .Up)
+    assert !s.pane.loading && s.packing.open
+    handle(mut s, .CreateZip)
+    assert !s.packing.open && s.bundle.queued is .None && s.transfer.message.contains("changed")
+}
+
+test "ZIP creation shutdown waits for cleanup and reports a late commit" {
+    let s = browser("C:/books")
+    s.packing = Packing { open: true, busy: true, writing: true, pane: s.pane.id, revision: s.pane.revision }
+    handle(mut s, .CloseRequest)
+    assert s.closing && !s.quit
+    handle(mut s, .StopClose)
+    assert s.packing.stopping && !s.quit
+    finish_pack(mut s, ZipReply { op: .Create, serial: s.pane.revision, created: true, outcome: "books.zip" })
+    assert !s.packing.open && s.transfer.message == "Created books.zip"
+    handle(mut s, .Acknowledge)
+    assert s.quit
+}
+
 test "ZIP names use the common stem or the parent of mixed siblings" {
     let names: Vec<RowMark> = [RowMark { name: "Trip.jpg" }]
     assert pack_stem("Report", names) == "Trip"

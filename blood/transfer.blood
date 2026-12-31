@@ -68,6 +68,7 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
                 v.button("copy", "${msg_cmd_copy(s.language)} (${s.pane.selection.names.len()})", .Copy)
                 if std.os.target() is .Windows { v.button("trash", "Recycle", .AskRecycle) }
                 v.button("cut", "${msg_cmd_cut(s.language)} (${s.pane.selection.names.len()})", .Cut)
+                if pack_eligible(s) { v.button("pack", "Create ZIP", .PlanZip) }
             }
         }
         if !t.busy && !t.bin.is_empty() { v.button("restore", "Restore recycled", .RestoreBin) }

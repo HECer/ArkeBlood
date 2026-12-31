@@ -147,6 +147,32 @@ in the parent path and ambiguous download metadata can leave the viewer
 in browse-only mode. This version cannot extract selected members, merge
 directories or write to another destination.
 
+## Create a ZIP
+
+Select local files or folders in a Windows folder and choose **Create ZIP**.
+Check the proposed path and list of selected items. **Create archive**
+includes hidden descendants of selected folders. **Cancel ZIP** leaves
+the folder untouched. **Stop ZIP** requests cancellation. A successful
+rename finishes the operation even if Stop arrives just afterward.
+
+The ZIP is unencrypted and stores the original bytes without compression.
+It preserves member names and empty directories. It omits original dates,
+permissions and streams. A Windows trust marker on the ZIP uses zone 3,
+or zone 4 if a source is restricted. Unreadable or ambiguous inputs,
+links, additional data streams and detected changes stop the job.
+
+The destination is a new sibling on fixed local NTFS. For example, a
+selection of `trip.jpg` and `trip.raw` produces `trip.zip`, or
+`trip (2).zip` if that name is taken. A conflict after confirmation
+leaves the existing file alone. Start again for a new name. Cleanup
+failure reports the temporary filename. A crash can also leave a
+`.zip.partial` file. Review any partial file before deleting it.
+
+The limits are 128 selected folders, 20,000 members, 128 path components,
+8 MiB per file, 8 MiB combined UTF-8 paths, and 64 MiB total ZIP size.
+Creating the archive clears any listing filter to select the result.
+For a dot-prefixed result, this can enable hidden files in that pane.
+
 ## File preview
 
 Choose **Preview** beside a file in a folder or search result. **Close

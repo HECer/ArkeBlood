@@ -1,5 +1,5 @@
 # Launch the driver and application on an isolated, noninteractive desktop.
-param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$IndexOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log,
+param([switch]$ShutdownOnly, [switch]$WorkspaceOnly, [switch]$BinOnly, [switch]$MovesOnly, [switch]$IndexOnly, [switch]$PackOnly, [switch]$Delayed, [string]$IsolatedDesktop, [string]$Log,
       [ValidateSet('de-AT','zh-Hant-CN')][string]$Locale)
 $ErrorActionPreference = 'Stop'
 if (-not ('ArkeTestDesktop' -as [type])) { Add-Type -Path "$PSScriptRoot/TestDesktop.cs" }
@@ -9,6 +9,7 @@ if (!$IsolatedDesktop) {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '" -Log "' + $logPath + '"'
         if ($WorkspaceOnly) { $arguments += ' -WorkspaceOnly' }
         if ($IndexOnly) { $arguments += ' -IndexOnly' }
+        if ($PackOnly) { $arguments += ' -PackOnly' }
         if ($ShutdownOnly) { $arguments += ' -ShutdownOnly' }
         if ($BinOnly) { $arguments += ' -BinOnly' }
         if ($MovesOnly) { $arguments += ' -MovesOnly' }
@@ -232,6 +233,47 @@ public static class ArkeInput {
     }
     $rootName = [IO.Path]::GetFileName($root)
     Wait-BrowserTitle "$rootName - Arke"
+    if ($PackOnly) {
+        Wait-Control 'Select 資料'
+        Invoke-Control 'Select 資料'
+        Wait-Control 'Create ZIP'
+        Invoke-Control 'Create ZIP'
+        Wait-Control 'Cancel ZIP'
+        Invoke-Control 'Cancel ZIP'
+        Wait-Control 'Deselect 資料'
+        $created = Join-Path $root '資料.zip'
+        if (Test-Path -LiteralPath $created) { throw 'Cancel created a ZIP' }
+        Invoke-Control 'Create ZIP'
+        Wait-Control 'Create archive'
+        Invoke-Control 'Create archive'
+        Wait-Control 'Deselect 資料.zip'
+        $archive = [IO.Compression.ZipFile]::OpenRead($created)
+        try {
+            if ($archive.Entries.Count -ne 102 -or !$archive.GetEntry('資料/item101.txt')) {
+                throw 'Missing nested ZIP members'
+            }
+        } finally { $archive.Dispose() }
+        Invoke-Control 'Browse ZIP 資料.zip'
+        Wait-Control '資料  /'
+        Invoke-Control '資料  /'
+        Wait-Control 'View item1.txt'
+        Invoke-Control 'Close ZIP'
+        Wait-Control 'Open 資料'
+        Invoke-Control 'Open 資料'
+        Wait-Control 'Select item1.txt'
+        Invoke-Control Search
+        Set-NameField 'ext:txt' 'Search names'
+        Invoke-Control Filter
+        Wait-Control 'Select item1.txt'
+        Invoke-Control 'Select item1.txt'
+        Wait-Control 'Create ZIP'
+        Invoke-Control 'Create ZIP'
+        Wait-Control 'Create archive'
+        Invoke-Control 'Create archive'
+        Wait-Control 'Deselect item1.zip'
+        Close-TestWindow
+        return
+    }
     if ($IndexOnly) {
         Wait-Control Search
         Invoke-Control Search

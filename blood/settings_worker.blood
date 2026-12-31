@@ -51,7 +51,7 @@ fn same_snapshot(a: ProfileSnapshot, b: ProfileSnapshot) -> bool {
 }
 
 fn settings_safe(s: Browser) -> bool {
-    !s.closing && !s.transfer.busy && !s.transfer.confirming && !s.editor.open &&
+    !s.closing && !s.packing.open && !s.transfer.busy && !s.transfer.confirming && !s.editor.open &&
         s.preview.path.is_empty() && s.bundle.path.is_empty() && !s.pane.loading &&
         (!s.split || !s.other.loading)
 }

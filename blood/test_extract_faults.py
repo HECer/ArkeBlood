@@ -41,6 +41,17 @@ static BOOL write_payload(HANDLE file, const void *data, DWORD size, DWORD *done
     anchor = "pos = end"
     inject(work / "extract.blood", anchor, anchor + """
         if node.name == "stop.bin" { stop.store(true, .Release) }""")
+    anchor = "if (!h || !safe_leaf(leaf) || !regular(h,0)"
+    inject(native, anchor, "if (zip_fault(L'P')) return 0;\n    " + anchor)
+    anchor = "if (!value || size>262144 || !ReadFile"
+    inject(native, anchor, "if (zip_fault(L'R')) return 0;\n    " + anchor)
+    anchor = "if (!safe_leaf(name)) return 0;"
+    inject(native, anchor, "if (zip_fault(L'N')) return 0;\n    " + anchor)
+    anchor = "if (level != 3 && level != 4) return 0;"
+    inject(native, anchor, "if (zip_fault(L'Z')) return 0;\n    " + anchor)
+    anchor = "progress.store(done+pos, .Release)"
+    inject(work / "pack_writer.blood", anchor, anchor + """
+        if path == "資料/stop.bin" { stop.store(true, .Release) }""")
     return build_host(work, "arke.extract_test.main")
 
 
@@ -81,9 +92,36 @@ def check(work, exe, mode, reason, keep_partial):
         assert not output.exists()
 
 
+def check_creation(work, exe, mode, keep):
+    base = work / f"ArkePack-{mode}-{keep}"
+    source = base / "資料"
+    source.mkdir(parents=True)
+    payload = bytes(range(256)) * 513
+    member = source / ("stop.bin" if mode == "C" else "data.bin")
+    member.write_bytes(payload)
+    (base / "note.txt").write_bytes(b"abc")
+    env = dict(os.environ, ARKE_TEST_ZIP_FAULT=mode)
+    env.pop("ARKE_TEST_DISCARD_FAILURE", None)
+    if keep:
+        env["ARKE_TEST_DISCARD_FAILURE"] = "1"
+    proc = subprocess.run([exe, "--pack", base], input=b"\x01", capture_output=True,
+                          timeout=30, creationflags=subprocess.CREATE_NO_WINDOW, check=True, env=env)
+    lines = proc.stdout.decode().splitlines()
+    assert lines[0] == f"Ready {base.name}.zip" and lines[1].startswith("Failed "), (mode, lines)
+    assert not list(base.glob("*.zip")) and member.read_bytes() == payload
+    stage = base / "Arke-1.zip.partial"
+    assert stage.exists() == keep and ("Cleanup failed" in lines[1]) == keep
+    if keep and mode != "Z":
+        assert b"ZoneId=3" in Path(str(stage) + ":Zone.Identifier").read_bytes()
+
+
 with tempfile.TemporaryDirectory(prefix="ArkeZipFaults-") as directory:
     work = Path(directory)
     executable = build(work)
+    for mode in "SDERPNZC":
+        for keep in (False, True):
+            check_creation(work, executable, mode, keep)
+    print("16 ZIP creation faults and cleanup checks passed")
     for mode, reason in [("S", "Short write"), ("D", "Disk full"), ("E", "Write failed"),
                          ("M", "Cannot mark download"), ("C", "Stopped"), ("F", "Folder close failed")]:
         check(work, executable, mode, reason, False)

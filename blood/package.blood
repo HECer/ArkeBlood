@@ -6,6 +6,7 @@ Package {
         symbols: ["MoveFileExW", "GetLastError", "arke_profile", "arke_bin_operation", "arke_zip_read",
             "arke_profile_path", "arke_ui_locale", "arke_index_probe",
             "arke_snapshot_purge",
+            "arke_pack_open", "arke_pack_free", "arke_pack_flush",
             "arke_snapshot_open", "arke_snapshot_read", "arke_snapshot_write", "arke_snapshot_crc", "arke_snapshot_publish",
             "arke_index_watch", "arke_index_poll", "arke_index_unwatch", "GetTickCount64", "arke_index_pressure",
             "arke_index_dir", "arke_index_next", "arke_index_end",

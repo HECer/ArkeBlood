@@ -33,7 +33,69 @@ def archive(path, names):
                        zipfile.ZIP_DEFLATED if i % 2 else zipfile.ZIP_STORED)
 
 
+def create_case(root, scenario):
+    base = root / ("ArkePack-" + scenario)
+    folder = base / "資料"
+    (folder / "empty").mkdir(parents=True)
+    note = base / "note.txt"
+    note.write_bytes(b"abc")
+    item = folder / "story.txt"
+    data = bytes(range(256)) * 256 + b"x"
+    item.write_bytes(data)
+    old = base / "Arke-1.zip.partial"
+    old.write_bytes(b"untouched")
+    first = base / (base.name + ".zip")
+    first.write_bytes(b"existing")
+    output = base / (base.name + " (2).zip")
+    zone = ":Zone.Identifier"
+    marker = b"[ZoneTransfer]\r\nZoneId=4\r\n"
+    Path(str(item) + zone).write_bytes(marker)
+    if scenario == "invalid":
+        Path(str(note) + zone).write_bytes(b"invalid")
+    if scenario in ("ads", "dir-ads"):
+        Path(str(folder if scenario == "dir-ads" else item) + ":extra").write_bytes(b"private")
+    with Popen([DRIVER, "--pack", base], stdin=PIPE, stdout=PIPE, stderr=PIPE,
+               creationflags=CREATE_NO_WINDOW) as child:
+        try:
+            line = child.stdout.readline().decode().strip()
+            if scenario in ("ads", "dir-ads", "invalid"):
+                assert line.startswith("Rejected "), (scenario, line)
+            else:
+                assert line == "Ready " + output.name, (scenario, line)
+                if scenario == "race":
+                    output.write_bytes(b"someone else")
+                if scenario == "change":
+                    item.rename(folder / "old.txt")
+                    item.write_bytes(data)
+                if scenario == "add":
+                    (folder / "new").touch()
+            out, err = child.communicate(bytes([int(scenario != "stop")]), timeout=30)
+            assert child.returncode == 0, (scenario, child.returncode, err)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    assert old.read_bytes() == b"untouched" and first.read_bytes() == b"existing"
+    assert list(base.glob("*.partial")) == [old]
+    assert item.read_bytes() == data and note.read_bytes() == b"abc"
+    if scenario == "success":
+        assert out.strip() == b"Created 4 65540", out
+        assert Path(str(output) + zone).read_bytes() == marker
+        with zipfile.ZipFile(output) as reader:
+            assert reader.testzip() is None
+            assert sorted(reader.namelist()) == ["note.txt", "資料/", "資料/empty/", "資料/story.txt"]
+            assert reader.read("資料/story.txt") == data
+            assert reader.read("note.txt") == b"abc"
+        run(output, "Extracted 2 files")
+    elif scenario == "race":
+        assert output.read_bytes() == b"someone else" and out.startswith(b"Failed ")
+    else:
+        assert not output.exists()
+
+
 def main(root):
+    for case in ("success", "stop", "invalid", "ads", "dir-ads", "race", "change", "add"):
+        create_case(root, case)
+    print("Checked ZIP creation, ZoneId, cancellation and source races passed")
     stored = root / "created.zip"
     stored.write_bytes(check_output([DRIVER, "--stored-fixture"], timeout=30,
                                     creationflags=CREATE_NO_WINDOW))

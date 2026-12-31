@@ -1,0 +1,130 @@
+namespace arke
+
+struct Packing {
+    open: bool = false,
+    busy: bool = false,
+    stopping: bool = false,
+    writing: bool = false,
+    pane: u64 = 0,
+    revision: u64 = 0,
+    done: u64 = 0,
+    bytes: u64 = 0,
+    plan: Option<PackPlan> = .None,
+}
+
+fn pack_eligible(s: Browser) -> bool {
+    std.os.target() is .Windows && s.pane.ready && !s.pane.loading && !s.pane.editing_path &&
+        !s.pane.query.recursive && !s.pane.selection.names.is_empty() && !s.transfer.busy &&
+        !s.transfer.confirming && !s.editor.open && !s.chooser && s.history_menu is .None &&
+        s.bundle.path.is_empty() && s.bundle.queued is .None && s.preview.path.is_empty() &&
+        !s.settings.open && !s.index_panel.open && !s.closing && !s.packing.open
+}
+
+fn start_pack(mut s: Browser) {
+    if !pack_eligible(s) { return }
+    if s.pane.stamp.len() != 3 || s.pane.selection.names.len() > 20000 {
+        s.transfer.message = "Select up to 20,000 items on local NTFS"
+        return
+    }
+    let roots = Vec.new<RowMark>()
+    for item in s.pane.entries {
+        if marked(s.pane.selection, item) {
+            roots.push(RowMark { name: item.name.clone(), folder: item.kind == .Dir })
+        }
+    }
+    if roots.len() != s.pane.selection.names.len() {
+        s.transfer.message = "Clear the filter and select again"
+        return
+    }
+    let plan = PackPlan { path: s.pane.path.clone(), parent: s.pane.stamp.clone(), roots: move roots }
+    s.packing = Packing { open: true, busy: true, pane: s.pane.id, revision: s.pane.revision }
+    s.transfer.message = "Planning ZIP…"
+    s.bundle.queued = .Some(ZipJob { op: .Plan, serial: s.pane.revision, pack: .Some(move plan) })
+}
+
+fn pack_action(mut s: Browser, action: Action) {
+    if action == .CancelZip {
+        if s.packing.busy { s.packing.stopping = true }
+        else { s.packing = Packing {}; s.transfer.message = "" }
+        return
+    }
+    if s.packing.busy || action != .CreateZip { return }
+    if s.packing.plan.take() is .Some(plan) {
+        if s.pane.id != s.packing.pane || s.pane.revision != s.packing.revision || s.pane.loading ||
+            s.pane.path != plan.path || s.pane.selection.names.len() != plan.roots.len() {
+            s.packing = Packing {}
+            s.transfer.message = "Selection changed. Try again"
+            return
+        }
+        for item in plan.roots {
+            if !s.pane.selection.names.contains(item.name) ||
+                s.pane.selection.folders.contains(item.name) != item.folder {
+                s.packing = Packing {}
+                s.transfer.message = "Selection changed. Try again"
+                return
+            }
+        }
+        s.packing.busy = true
+        s.packing.writing = true
+        s.packing.done = 0
+        s.transfer.message = "Creating ZIP…"
+        s.bundle.queued = .Some(ZipJob { op: .Create, serial: s.pane.revision, pack: .Some(move plan) })
+    }
+}
+
+fn finish_pack(mut s: Browser, move reply: ZipReply) {
+    let stopped = s.packing.stopping
+    let valid = s.packing.busy && s.packing.pane == s.pane.id && reply.serial == s.pane.revision
+    if reply.op == .Plan && valid && !stopped && !s.closing &&
+        reply.error.is_empty() && reply.pack is .Some(_) {
+        s.packing.busy = false
+        s.packing.plan = move reply.pack
+        return
+    }
+    s.packing = Packing {}
+    if !reply.created {
+        s.transfer.message = if !reply.error.is_empty() { move reply.error }
+            else if stopped || s.closing { "Stopped" } else { "Selection changed. Try again" }
+        return
+    }
+    s.transfer.message = if reply.error.is_empty() { "Created ${reply.outcome}" } else { move reply.error }
+    if !valid { return }
+    let path = s.pane.path.clone()
+    navigate(mut s, path, .EndSearch)
+    if s.pane.queued.take() is .Some(request) {
+        if reply.outcome.starts_with(".") && request.options.dot_hidden && !request.options.show_hidden {
+            request.options.show_hidden = true
+            request.options.hidden_override = true
+        }
+        request.reveal = move reply.outcome
+        request.reveal_kind = .File
+        s.pane.queued = .Some(move request)
+    }
+}
+
+fn draw_pack(state: Packing, mut v: ui.View<Action>) {
+    v.key(.Escape, ui.Mods {}, .CancelZip)
+    if state.busy {
+        let task = if state.stopping { "Stopping" } else if state.writing { "Creating ZIP" } else { "Checking sources" }
+        v.text("progress", "$task · ${state.done} entries · ${state.bytes} bytes written", ui.StyleId.none())
+        if !state.stopping { v.button("stop", "Stop ZIP", .CancelZip) }
+        return
+    }
+    if state.plan is .Some(plan) {
+        let target = child_path(plan.path, plan.target)
+        v.text("title", "Create $target", ui.StyleId.none())
+        v.text("reveal", if plan.target.starts_with(".") { "After creation, clear the filter and show hidden items in this pane." }
+            else { "After creation, clear the filter and select the new archive." }, ui.StyleId.none())
+        v.text("count", "${plan.size.entries-plan.folders} files · ${plan.folders} folders · ${plan.size.encoded} bytes in ZIP", ui.StyleId.none())
+        v.text("hidden", "Includes hidden descendants. Stored without compression or encryption.", ui.StyleId.none())
+        v.text("metadata", "Original timestamps, permissions and alternate streams are omitted. The ZIP is marked untrusted.", ui.StyleId.none())
+        v.text("limits", "Up to 128 selected folders · 20,000 entries · 8 MiB per file · 64 MiB total", ui.StyleId.none())
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("cancel", "Cancel ZIP", .CancelZip)
+            v.button("confirm", "Create archive", .CreateZip)
+        }
+        v.scroll("sources", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for i in 0..plan.roots.len() { v.text("item$i", plan.roots[i].name, ui.StyleId.none()) }
+        }
+    }
+}

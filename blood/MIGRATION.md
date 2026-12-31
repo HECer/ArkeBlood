@@ -10,7 +10,7 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 | Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, split folder views, independent reads and live updates, cancellation, refresh, hidden toggle, paging, cursor and range selection | Interrupting active OS reads, full rendering, tab gestures, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts and cancellation between files | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, byte progress and undo for other operations |
 | Search | Filename and parent path filters, quoted phrases, type groups, byte ranges, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index, incremental branch updates and persistent Windows search in confirmed NTFS subfolders | Drive roots, persistent deltas, ranking, pinyin, accent normalization, fuzzy path matching, date, content and tag predicates |
-| Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, archive writes, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
+| Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview, stored ZIP creation and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, compression, editing archives, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI builds, clean package CI without Rust on PATH | Localization, other supported platforms, installers, updates, repository-wide Rust removal and release CI |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
 
@@ -215,9 +215,25 @@ Run builds and tests via the isolated Windows runner in `test_background.ps1`.
 The [ZIP encoder](pack.blood) covers sibling naming and calculates
 stored member headers, sizes, offsets and directory records. The
 [round-trip checks](test_extract.py) use Python zipfile and the Blood
-extractor on the same Unicode fixture. User-selected file creation
-and publication are still in progress under the
-[ZIP creation design](../docs/designs/blood-create-zip.md).
+extractor on the same Unicode fixture. The [desktop action](pack_view.blood)
+shares the archive worker. It [plans and rechecks](pack_scan.blood)
+entries, [writes](pack_writer.blood) in bounded chunks and
+[publishes](pack_publish.blood) by handle after verification. The
+[ZIP creation design](../docs/designs/blood-create-zip.md) describes
+the safety checks. Each selected directory uses a recursive watch,
+so a job accepts at most 128 top-level directories. A change in the
+order of directory enumeration can abort publication even when all
+the same names are still present. Rechecking cannot provide a
+transactional snapshot of changing source trees.
+
+The private Windows All run passed 139 native tests, 16 ZIP creation
+fault and cleanup cases, 12 extraction faults and 11 desktop sessions.
+Both release and delayed sessions cancel an initial plan, create and
+browse a 101-file tree and reveal an archive after a filtered selection.
+The host tests separately exercise directory and file streams, restricted
+zone preservation, changed sources, an occupied final name and an existing
+partial. Physical power loss, every possible file race, interactive screen
+reader use and other platforms remain unverified.
 
 ## Baseline checks for cutover
 

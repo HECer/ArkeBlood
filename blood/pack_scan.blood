@@ -1,0 +1,127 @@
+namespace arke
+
+struct PackEntry { path: str, proof: Vec<u64> }
+
+struct PackPlan {
+    path: str,
+    parent: Vec<u64>,
+    roots: Vec<RowMark>,
+    entries: Vec<PackEntry> = [],
+    size: PackSize = PackSize {},
+    folders: u64 = 0,
+    level: u64 = 3,
+    target: str = "",
+    error: str = "",
+}
+
+struct PackDir { handle: u64, prefix: str, id: u64 }
+
+fn pack_parent(plan: PackPlan) -> u64 needs { RenameWin } {
+    if plan.parent.len() != 3 || !local_address(plan.path, .Windows) { return 0 }
+    let id = plan.parent.clone()
+    id.push(0)
+    RenameWin.zip_parent(pane_path(child_path(plan.path, "_")), id)
+}
+
+fn pack_same(entry: PackEntry, path: str, proof: Vec<u64>) -> bool {
+    if entry.path != path || entry.proof.len() != 8 || proof.len() != 8 { return false }
+    for i in 0..8 {
+        if entry.proof[i] != proof[i] { return false }
+    }
+    true
+}
+
+// Each pass gets fresh enumeration cursors. Reject any change in the
+// ordered manifest. Keep handles only for the active chain of parents.
+fn pack_scan(mut plan: PackPlan, parent: u64, planning: bool, mut output: PackOutput,
+             stop: std.sync.Atomic<bool>, count: std.sync.Atomic<u64>,
+             progress: std.sync.Atomic<u64>) -> str needs { RenameWin } {
+    if parent == 0 || plan.roots.is_empty() || plan.roots.len() > 20000 { return "Check the selected folder and item count" }
+    let stack = Vec.new<PackDir>()
+    defer { while stack.try_pop() is .Some(dir) { let _ = RenameWin.zip_close(dir.handle, 0) } }
+    let names = Vec.new<u16>()
+    let buffer = Vec.filled<u16>(256, 0)
+    let top: u64 = 0
+    let row: u64 = 0
+    while !stack.is_empty() || top < plan.roots.len() {
+        if stop.load(.Acquire) { return "Stopped" }
+        let base = parent
+        let prefix = ""
+        let leaf = ""
+        let key: u64 = 0
+        if stack.is_empty() {
+            leaf = plan.roots[top].name.clone()
+            top += 1
+        } else {
+            let at = stack.len()-1
+            base = stack[at].handle
+            let n = RenameWin.pane_next(base, mut buffer.items.slice_mut(0, 256))
+            if n < 0 { return "Cannot enumerate source folder" }
+            if n == 0 {
+                let ended = stack.pop() ?? return "Missing source handle"
+                if RenameWin.zip_close(ended.handle, 0) != 1 { return "Cannot close source folder" }
+                continue
+            }
+            leaf = std.sys.utf16_to_utf8(buffer.slice(0, n.to_u64())) ?? return "Invalid Unicode name"
+            prefix = stack[at].prefix.clone()
+            key = stack[at].id
+        }
+        if !extract_name(leaf) { return "Invalid Windows member name" }
+        let name = std.sys.utf8_to_utf16_nul(leaf)
+        let proof = Vec.filled<u64>(8, 0)
+        let handle = RenameWin.pack_open(base, name, mut proof.items.slice_mut(0, 8))
+        if handle == 0 { return "Check access, links, streams and local availability" }
+        let held = false
+        defer { if !held { let _ = RenameWin.zip_close(handle, 0) } }
+        let folder = proof[3] == 1
+        if key == 0 && plan.roots[top-1].folder != folder { return "Source type changed" }
+        let path = if folder { "$prefix$leaf/" } else { "$prefix$leaf" }
+        if planning {
+            if !pack_charge(mut plan.size, path, folder, proof[4]) { return "ZIP name, depth, count or size limit exceeded" }
+            if folder { plan.folders += 1 }
+            if proof[7] == 4 { plan.level = 4 }
+            names.push(key.to_u16())
+            names.append_move(name.clone())
+            plan.entries.push(PackEntry { path: path.clone(), proof: proof.clone() })
+        } else if row >= plan.entries.len() || !pack_same(plan.entries[row], path, proof) {
+            return "Source changed. Select again"
+        }
+        if output.file != 0 {
+            let error = pack_member(mut output, path, proof, handle, stop, progress)
+            if !error.is_empty() { return error }
+        }
+        row += 1
+        if planning || output.file != 0 { count.store(row, .Release) }
+        if folder {
+            stack.push(PackDir { handle: handle, prefix: path.clone(), id: row })
+            held = true
+        }
+    }
+    if row != plan.entries.len() { return "Source disappeared. Select again" }
+    if planning && RenameWin.zip_unique(names, row) != 1 { return "Conflicting Windows names" }
+    ""
+}
+
+fn prepare_pack(mut plan: PackPlan, stop: std.sync.Atomic<bool>, count: std.sync.Atomic<u64>) -> str needs { RenameWin } {
+    let parent = pack_parent(plan)
+    if parent == 0 { return "Select items in a local NTFS folder" }
+    defer { let _ = RenameWin.zip_close(parent, 0) }
+    let output = PackOutput {}
+    let reason = pack_scan(mut plan, parent, true, mut output, stop, count, count)
+    if !reason.is_empty() { return reason }
+    if plan.folders > 128 {
+        let selected: u64 = 0
+        for item in plan.roots { if item.folder { selected += 1 } }
+        if selected > 128 { return "Select at most 128 top-level folders" }
+    }
+    let folder = std.path.file_name_in(std.path.host_flavor(), plan.path) ?? ""
+    let stem = pack_stem(folder, plan.roots)
+    for i in 1..10000 {
+        if stop.load(.Acquire) { return "Stopped" }
+        let name = pack_candidate(stem, i)
+        let free = RenameWin.pack_free(parent, pane_path(name))
+        if free < 0 { return "Cannot check archive name" }
+        if free == 1 { plan.target = move name; return "" }
+    }
+    "All ZIP names taken. Rename an item"
+}

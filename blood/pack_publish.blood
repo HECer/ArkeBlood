@@ -1,0 +1,70 @@
+namespace arke
+
+struct PackResult { created: bool = false, message: str = "" }
+
+fn release_pack_watches(watches: Vec<u64>) needs { RenameWin } {
+    for watch in watches { RenameWin.index_unwatch(watch) }
+}
+
+fn pack_publish(mut plan: PackPlan, stop: std.sync.Atomic<bool>, count: std.sync.Atomic<u64>,
+                progress: std.sync.Atomic<u64>) -> PackResult needs { RenameWin } {
+    if !plan.error.is_empty() || !extract_name(plan.target) || plan.entries.is_empty() {
+        return PackResult { message: "Invalid ZIP plan" }
+    }
+    let parent = pack_parent(plan)
+    if parent == 0 { return PackResult { message: "Folder changed. Select again" } }
+    defer { let _ = RenameWin.zip_close(parent, 0) }
+    let watches = Vec.new<u64>()
+    defer release_pack_watches(watches)
+    for entry in plan.entries {
+        if stop.load(.Acquire) { return PackResult { message: "Stopped" } }
+        if entry.proof[3] != 1 { continue }
+        let leaf = entry.path[0..entry.path.len()-1].clone()
+        if leaf.contains("/") { continue }
+        if watches.len() >= 128 { return PackResult { message: "Select at most 128 top-level folders" } }
+        let path = pane_path(child_path(plan.path, leaf))
+        let watch = RenameWin.index_watch(path, entry.proof.slice(0, 3))
+        if watch == 0 { return PackResult { message: "Cannot watch source folder" } }
+        watches.push(watch)
+    }
+    let target = pane_path(plan.target)
+    if RenameWin.pack_free(parent, target) != 1 { return PackResult { message: "ZIP name unavailable. Plan again" } }
+    let result = Vec.filled<u64>(1, 0)
+    let stage = ""
+    for i in 1..1000 {
+        if stop.load(.Acquire) { return PackResult { message: "Stopped" } }
+        stage = "Arke-$i.zip.partial"
+        let code = RenameWin.pane_create(parent, pane_path(stage), 0, mut result.items.slice_mut(0, 1))
+        if code != 2 { break }
+    }
+    let file = result[0]
+    if file == 0 { return PackResult { message: "Cannot create temporary ZIP. Check folder permissions" } }
+    let output = PackOutput { file: file }
+    let verify = PackOutput {}
+    let temp = pane_path(stage)
+    let reason = ""
+    if RenameWin.zip_mark(parent, temp, file, plan.level) != 1 { reason = "Cannot mark ZIP as untrusted" }
+    if reason.is_empty() { reason = pack_scan(mut plan, parent, false, mut output, stop, count, progress) }
+    if reason.is_empty() && (!pack_finish(mut output, plan.size, stop) ||
+        RenameWin.pack_flush(parent, temp, file, plan.size.encoded, plan.level) != 1) {
+        reason = "Cannot finish ZIP. Check space and permissions"
+    }
+    if reason.is_empty() { reason = pack_scan(mut plan, parent, false, mut verify, stop, count, progress) }
+    for watch in watches {
+        if RenameWin.index_poll(watch) != 0 { reason = "Source folder changed. Select again" }
+    }
+    if reason.is_empty() {
+        let final_parent = pack_parent(plan)
+        if final_parent == 0 { reason = "Parent changed. Select again" }
+        else { let _ = RenameWin.zip_close(final_parent, 0) }
+    }
+    if stop.load(.Acquire) { reason = "Stopped" }
+    if reason.is_empty() && RenameWin.pane_rename(file, parent, target) != 1 {
+        reason = "Cannot publish ZIP. Check for a name conflict and retry"
+    }
+    let created = reason.is_empty()
+    if RenameWin.zip_close(file, if created { 0 } else { 1 }) != 1 {
+        reason = if created { "ZIP created but file close failed" } else { "$reason. Cleanup failed for $stage" }
+    }
+    PackResult { created: created, message: move reason }
+}

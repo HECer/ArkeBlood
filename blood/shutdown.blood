@@ -1,7 +1,7 @@
 namespace arke
 
 fn writing(s: Browser) -> bool {
-    s.settings.saving || s.editor.busy || s.bundle.extracting || (s.transfer.busy && s.transfer.operation != .Inspect)
+    s.packing.busy || s.settings.saving || s.editor.busy || s.bundle.extracting || (s.transfer.busy && s.transfer.operation != .Inspect)
 }
 
 fn close_action(mut s: Browser, action: Action) {
@@ -22,6 +22,7 @@ fn close_action(mut s: Browser, action: Action) {
         if s.settings.saving { return }
         if s.transfer.busy { s.transfer.stopping = true }
         if s.bundle.extracting { s.bundle.stopping = true }
+        if s.packing.busy { s.packing.stopping = true }
     } else if action == .Acknowledge && !writing(s) {
         s.quit = true
     }

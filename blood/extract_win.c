@@ -345,6 +345,78 @@ int32_t arke_pane_child(uint64_t dir, const WCHAR *name, uint64_t *out, size_t n
     return 1;
 }
 
+NTSYSAPI NTSTATUS NTAPI NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK, PVOID,
+    ULONG, FILE_INFORMATION_CLASS);
+
+// Read-only member proof for ZIP creation. Reopen relative to the pinned
+// parent on every pass and retain the handle while reading this member.
+uint64_t arke_pack_open(uint64_t parent_id, const WCHAR *leaf, uint64_t *proof, size_t count) {
+    if (!parent_id || count!=8) return 0;
+    HANDLE dir=(HANDLE)(uintptr_t)parent_id;
+    HANDLE h=checked_input(dir,leaf,0,proof,proof+3,proof+4);
+    if (!h) return 0;
+    FILE_BASIC_INFO info;
+    if (!GetFileInformationByHandleEx(h,FileBasicInfo,&info,sizeof(info)) ||
+        (info.FileAttributes & (0x40000 | 0x400000))) goto fail;
+    proof[5]=(uint64_t)info.ChangeTime.QuadPart;
+    proof[6]=(uint64_t)info.LastWriteTime.QuadPart;
+    proof[7]=3;
+    if (proof[3]) proof[4]=0;
+    // NTFS directories may have no streams. Use the actual returned
+    // length to distinguish this from a failed or partial enumeration.
+    uint64_t data[2048];
+    IO_STATUS_BLOCK io;
+    NTSTATUS status=NtQueryInformationFile(h,&io,data,sizeof(data),(FILE_INFORMATION_CLASS)22);
+    if (!NT_SUCCESS(status) || io.Information>sizeof(data)) goto fail;
+    size_t pos=0, remaining=io.Information;
+    while (remaining) {
+        size_t head=offsetof(FILE_STREAM_INFO,StreamName);
+        if (remaining<head) goto fail;
+        FILE_STREAM_INFO *entry=(FILE_STREAM_INFO*)((BYTE*)data+pos);
+        size_t n=entry->StreamNameLength;
+        if (n>remaining-head) goto fail;
+        if (n==44 && !_wcsnicmp(entry->StreamName,L":Zone.Identifier:$DATA",22)) {
+            int level=zone(dir,leaf,h);
+            if (!level) goto fail;
+            proof[7]=level;
+        } else if (n!=14 || wcsncmp(entry->StreamName,L"::$DATA",7)) goto fail;
+        size_t next=entry->NextEntryOffset;
+        if (!next) break;
+        if (next<head+n || next>=remaining || (next&7)) goto fail;
+        pos+=next;
+        remaining-=next;
+    }
+    return (uintptr_t)h;
+fail:
+    CloseHandle(h);
+    return 0;
+}
+
+int32_t arke_pack_free(uint64_t parent_id, const WCHAR *leaf) {
+    if (!parent_id || !safe_leaf(leaf)) return -1;
+    NTSTATUS status=0;
+    HANDLE h=relative((HANDLE)(uintptr_t)parent_id,leaf,FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,FILE_OPEN,0,&status);
+    if (h) { CloseHandle(h); return 0; }
+    if ((ULONG)status==0xc0000034UL) return 1; // STATUS_OBJECT_NAME_NOT_FOUND
+    if ((ULONG)status==0xc0000043UL) return 0; // STATUS_SHARING_VIOLATION
+    return -1;
+}
+
+int32_t arke_pack_flush(uint64_t parent_id, const WCHAR *leaf, uint64_t file, uint64_t length, uint64_t level) {
+    HANDLE h=(HANDLE)(uintptr_t)file;
+    LARGE_INTEGER actual;
+    if (!h || !safe_leaf(leaf) || !regular(h,0) || !GetFileSizeEx(h,&actual) ||
+        (uint64_t)actual.QuadPart!=length || !FlushFileBuffers(h)) return 0;
+    HANDLE stream=zone_stream((HANDLE)(uintptr_t)parent_id,leaf,h,0,NULL);
+    if (!stream) return 0;
+    const char *tag=level==4 ? "[ZoneTransfer]\r\nZoneId=4\r\n" : "[ZoneTransfer]\r\nZoneId=3\r\n";
+    char buf[64];
+    DWORD got=0;
+    int ok=ReadFile(stream,buf,sizeof(buf),&got,NULL) && got==strlen(tag) && !memcmp(buf,tag,got);
+    return CloseHandle(stream) && ok;
+}
+
 // A fresh directory handle has a private enumeration cursor.
 int32_t arke_pane_next(uint64_t dir, WCHAR *out, size_t n) {
     if (n != 256) return -1;

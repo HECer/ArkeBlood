@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -10,7 +10,7 @@ if (!$IsolatedDesktop) {
     try {
         $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath +
             '" -Suite ' + $Suite + ' -Log "' + $output + '"'
-        # All includes the profile checks and nine private navigation sessions.
+        # All includes the profile checks and eleven private navigation sessions.
         $timeout = switch ($Suite) {
             'RustBaseline' { 7200000 }
             'TransferBaseline' { 7200000 }
@@ -449,6 +449,10 @@ fn main() {
         & "$PSScriptRoot/test_settings.ps1" -IsolatedDesktop $IsolatedDesktop -Log $Log
         & "$PSScriptRoot/test_desktop.ps1" -IndexOnly *>> $Log
     }
+    if ($Suite -in 'Pack','Release','All') {
+        if ($Suite -eq 'Pack') { Invoke-Checked blood build --release -o explorer.exe }
+        & "$PSScriptRoot/test_desktop.ps1" -PackOnly *>> $Log
+    }
     if ($Suite -in 'Release','All') {
         & "$PSScriptRoot/test_desktop.ps1" -Locale de-AT *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -Locale zh-Hant-CN *>> $Log
@@ -459,6 +463,7 @@ fn main() {
         Invoke-Checked blood build arke.delayed.main -o delayed.exe
         & "$PSScriptRoot/test_desktop.ps1" -ShutdownOnly *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -IndexOnly -Delayed *>> $Log
+        & "$PSScriptRoot/test_desktop.ps1" -PackOnly -Delayed *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -WorkspaceOnly -Delayed *>> $Log
         & "$PSScriptRoot/test_desktop.ps1" -Delayed *>> $Log
     }

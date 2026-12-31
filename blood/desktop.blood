@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    PlanZip, CancelZip, CreateZip,
     Index { cmd: IndexButton },
     Settings { cmd: Setting }, SettingsFocus,
     FocusList, ListInput { pane: u64, revision: u64, event: ui.InputEvent },
@@ -29,6 +30,7 @@ enum Action {
     Poll, Changed, Cancel, Up, Back, Refresh, Hidden, Next, Previous, Choose { index: u64 } }
 
 struct Browser {
+    packing: Packing = Packing {},
     index_panel: IndexPanel = IndexPanel {},
     settings: Settings = Settings {},
     defaults: Defaults = Defaults {},
@@ -382,6 +384,8 @@ fn handle(mut s: Browser, action: Action) {
     }
     if action != .Poll && !(action is .RowInput { .. }) { s.press = .None }
     if s.closing || action == .CloseRequest { close_action(mut s, action); return }
+    if s.packing.open { pack_action(mut s, action); return }
+    if action == .PlanZip { start_pack(mut s); return }
     if action == .SettingsFocus { s.settings.return_focus = false; return }
     if s.index_panel.open {
         if action is .Index { cmd } { index_button(mut s, cmd) }
@@ -701,6 +705,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let summary = if count > PAGE_SIZE { "${s.pane.first + 1}–$end of $count items" } else { item_count(s.language, count) }
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         if s.closing { draw_close(s, mut v); return }
+        if s.packing.open { draw_pack(s.packing, mut v); return }
         if s.settings.open { draw_settings(s, mut v); return }
         if s.index_panel.open { draw_index_panel(s.index_panel, mut v); return }
         if !s.preview.path.is_empty() {
@@ -956,6 +961,8 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     let archives = std.sync.Channel.new<ZipJob>(1)
     let zip_stop = std.sync.Atomic.new<bool>(false)
     let zip_count = std.sync.Atomic.new<u64>(0)
+    let zip_bytes = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move zip_bytes) }
     defer { let _ = std.sync.Atomic.into_inner(move zip_stop) }
     defer { let _ = std.sync.Atomic.into_inner(move zip_count) }
     let pages = std.sync.Channel.new<ZipReply>(1)
@@ -988,9 +995,9 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         let editor = fork { name_worker(edits, replies) }
         let copier = fork { transfer_worker(jobs, reports, stop) }
         let side_watcher = fork { monitor(side_paths, side_changes) }
-        let reader = fork { archive_worker(archives, pages, archive_serial, zip_stop, zip_count) }
+        let reader = fork { archive_worker(archives, pages, archive_serial, zip_stop, zip_count, zip_bytes) }
         code = window_loop(move s, requests, results, current, right, paths, changes, jobs, reports, stop, edits, replies,
-            archives, pages, zip_stop, zip_count, side_paths, side_changes, archive_serial,
+            archives, pages, zip_stop, zip_count, zip_bytes, side_paths, side_changes, archive_serial,
             profile_jobs, profile_results, index_jobs, index_results, index_stop, mut timing)
         index_stop.store(true, .Release)
         index_jobs.close()
@@ -1021,7 +1028,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>,
     archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, zip_stop: std.sync.Atomic<bool>,
-    zip_count: std.sync.Atomic<u64>, side_paths: std.sync.Channel<WatchTarget>, side_changes: std.sync.Channel<WatchBatch>,
+    zip_count: std.sync.Atomic<u64>, zip_bytes: std.sync.Atomic<u64>, side_paths: std.sync.Channel<WatchTarget>, side_changes: std.sync.Channel<WatchBatch>,
     archive_serial: std.sync.Atomic<u64>, profile_jobs: std.sync.Channel<Option<ProfileWrite>>,
     profile_results: std.sync.Channel<ProfileResponse>, index_jobs: std.sync.Channel<IndexCommand>,
     index_results: std.sync.Channel<IndexReply>, index_stop: std.sync.Atomic<bool>,
@@ -1053,7 +1060,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         if s.quit { break }
         if pages.try_recv() is .Ok(page) {
             archive_busy = false
-            finish_zip(mut s, move page)
+            if page.op == .Plan || page.op == .Create { finish_pack(mut s, move page) }
+            else { finish_zip(mut s, move page) }
             runner.invalidate_all()
         }
         if s.editor.busy {
@@ -1074,7 +1082,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         }
         if changed && !s.bundle.path.is_empty() { s.bundle.stale = true; runner.invalidate_all() }
         if changed && !s.preview.path.is_empty() { s.preview_changed = true; runner.invalidate_all() }
-        if s.bundle.path.is_empty() && s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming &&
+        if !s.packing.open && s.bundle.path.is_empty() && s.preview.path.is_empty() && !s.editor.open && !s.transfer.confirming &&
             !s.closing && !(s.transfer.busy && (s.transfer.operation == .Inspect || s.transfer.across)) {
             refresh_dirty(mut s)
             if s.split && s.other.dirty && !s.other.loading {
@@ -1084,6 +1092,16 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             }
         }
         archive_serial.store(s.pane.generation, .Release)
+        if s.packing.busy && archive_busy {
+            if s.packing.stopping { zip_stop.store(true, .Release) }
+            let done = zip_count.load(.Acquire)
+            let bytes = zip_bytes.load(.Acquire)
+            if done != s.packing.done || bytes != s.packing.bytes {
+                s.packing.done = done
+                s.packing.bytes = bytes
+                runner.invalidate_all()
+            }
+        }
         if s.bundle.extracting && archive_busy {
             if s.bundle.stopping { zip_stop.store(true, .Release) }
             let done = zip_count.load(.Acquire)
@@ -1091,7 +1109,11 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         }
         if !archive_busy {
             if s.bundle.queued.take() is .Some(job) {
-                if job.op == .Extract {
+                if job.op == .Create || job.op == .Plan {
+                    zip_count.store(0, .Release)
+                    zip_bytes.store(0, .Release)
+                    zip_stop.store(s.packing.stopping, .Release)
+                } else if job.op == .Extract {
                     zip_count.store(0, .Release)
                     zip_stop.store(s.bundle.stopping, .Release)
                 }
@@ -1127,7 +1149,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         // Check worker channels without dispatching a synthetic UI message.
         // Read replies and watcher changes invalidate their views explicitly.
         runner.set_idle_wait_ms(if s.pane.loading || s.other.loading || s.settings.busy || s.settings.saving { 8 }
-            else if s.index_panel.open { 50 } else { 250 })
+            else if s.index_panel.open || s.packing.busy { 50 } else { 250 })
         // Runner.next normally waits for the next timer after presentation.
         // Return immediately at the two measurement boundaries.
         if timing.enabled && (timing.frame == 0 || s.pane.ready) {
