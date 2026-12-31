@@ -1,0 +1,85 @@
+namespace arke
+
+fn request_fixture() -> IndexRequest {
+    IndexRequest { config: 7, generation: 3, pane: 1, revision: 42, query: 5 }
+}
+
+fn reply_fixture() -> Option<IndexMatches> {
+    let matches = IndexMatches {}
+    assert keep_match(mut matches, test_hit("C:/books", "novel", false))
+    .Some(move matches)
+}
+
+fn visible_fixture() -> IndexWindow {
+    let window = IndexWindow {}
+    let req = request_fixture()
+    assert start_index_read(mut window, req, .Some(7), 12, 100)
+    assert accept_index_read(mut window, req, .Some(7), req, 12, 100, 150, reply_fixture())
+    assert index_visible(mut window, req, 150)
+    window
+}
+
+test "index access expires from observation even with continued revision polling" {
+    let req = request_fixture()
+    let window = visible_fixture()
+    for i in 1..7 {
+        assert index_poll(mut window, req, .Some(7), 150 + i * 800)
+    }
+    assert index_visible(mut window, req, 5099)
+    assert !index_visible(mut window, req, 5100)
+    assert window.results.rows.is_empty()
+    let missed = visible_fixture()
+    assert index_visible(mut missed, req, 1149)
+    assert !index_visible(mut missed, req, 1150)
+    assert missed.results.rows.is_empty()
+}
+
+test "clear or access denial erases names and suppresses late replies" {
+    let req = request_fixture()
+    let window = visible_fixture()
+    assert start_index_read(mut window, req, .Some(7), 13, 200)
+    assert !accept_index_read(mut window, req, .Some(8), req, 13, 200, 300, reply_fixture())
+    assert window.results.rows.is_empty()
+    assert !start_index_read(mut window, req, .None, 14, 350)
+    assert !start_index_read(mut window, req, .Some(8), 15, 400)
+    window = visible_fixture()
+    assert start_index_read(mut window, req, .Some(7), 16, 200)
+    assert !accept_index_read(mut window, req, .Some(7), req, 16, 200, 220, .None)
+    assert window.results.rows.is_empty()
+    assert !accept_index_read(mut window, req, .Some(7), req, 16, 200, 221, reply_fixture())
+    window = visible_fixture()
+    assert !index_poll(mut window, req, .None, 300)
+    assert window.results.rows.is_empty()
+}
+
+test "observed denial cancels newer revalidation in the same generation" {
+    let req = request_fixture()
+    let window = visible_fixture()
+    assert start_index_read(mut window, req, .Some(7), 13, 200)
+    index_denied(mut window, 7, 2)
+    assert index_visible(mut window, req, 210)
+    index_denied(mut window, 7, 3)
+    assert window.results.rows.is_empty()
+    assert !accept_index_read(mut window, req, .Some(7), req, 13, 200, 220, reply_fixture())
+}
+
+test "stale pane query and retry replies cannot replace current results" {
+    let req = request_fixture()
+    let window = visible_fixture()
+    assert start_index_read(mut window, req, .Some(7), 13, 200)
+    assert start_index_read(mut window, req, .Some(7), 14, 210)
+    assert !accept_index_read(mut window, req, .Some(7), req, 13, 200, 220, .None)
+    for i in 0..4 {
+        let old = request_fixture()
+        if i == 0 { old.query += 1 }
+        if i == 1 { old.pane += 1 }
+        if i == 2 { old.revision += 1 }
+        if i == 3 { old.generation += 1 }
+        assert !accept_index_read(mut window, req, .Some(7), old, 14, 210, 230, .None)
+        assert index_visible(mut window, req, 230)
+    }
+    assert accept_index_read(mut window, req, .Some(7), req, 14, 210, 240, reply_fixture())
+    assert !accept_index_read(mut window, req, .Some(7), req, 14, 210, 250, .None)
+    assert index_visible(mut window, req, 250)
+    assert !index_visible(mut window, req, 249)
+}

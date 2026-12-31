@@ -1,0 +1,88 @@
+namespace arke
+
+// One request per pane. The worker advances generation on any root change,
+// including removal. A query number identifies an immutable query and its
+// visibility options, even when the user types the same text twice.
+@derive(Copy, Eq)
+struct IndexRequest {
+    config: u64,
+    generation: u64,
+    pane: u64,
+    revision: u64,
+    query: u64,
+}
+
+struct IndexWindow {
+    request: Option<IndexRequest> = .None,
+    results: IndexMatches = IndexMatches {},
+    checked: Option<u64> = .None,
+    polled: u64 = 0,
+    pending: Option<u64> = .None,
+}
+
+// Check the revision read from disk before dispatch, on acceptance and
+// at least once per second while showing names. None means a read error.
+// Pausing the scanner never pauses these deadlines.
+fn index_poll(mut window: IndexWindow, current: IndexRequest, disk: Option<u64>, now: u64) -> bool {
+    if window.request is .Some(active) && active == current &&
+        disk is .Some(revision) && revision == current.config && now >= window.polled {
+        window.polled = now
+        return true
+    }
+    window = IndexWindow {}
+    false
+}
+
+fn start_index_read(mut window: IndexWindow, current: IndexRequest, disk: Option<u64>,
+                    serial: u64, now: u64) -> bool {
+    if disk is .None || (disk ?? 0) != current.config {
+        window = IndexWindow {}
+        return false
+    }
+    if !index_poll(mut window, current, disk, now) {
+        window.request = .Some(current)
+        window.polled = now
+    }
+    window.pending = .Some(serial)
+    true
+}
+
+fn index_visible(mut window: IndexWindow, current: IndexRequest, now: u64) -> bool {
+    if window.request is .None || (window.request ?? current) != current ||
+        now < window.polled || now - window.polled >= 1000 {
+        window = IndexWindow {}
+        return false
+    }
+    if window.checked is .Some(started) {
+        if now >= started && now - started < 5000 { return true }
+        window.results = IndexMatches {}
+        window.checked = .None
+    }
+    false
+}
+
+// A worker observing a denial must send this invalidation independently
+// of ordinary replies. Cancel even a newer retry in the affected generation.
+fn index_denied(mut window: IndexWindow, config: u64, generation: u64) {
+    if window.request is .Some(active) && active.config == config && active.generation == generation {
+        window = IndexWindow {}
+    }
+}
+
+// A successful check is timed from its oldest observation, never from
+// delivery. None is a failed revalidation, including an observed denial.
+// A single-use serial distinguishes retries of the same pane request.
+fn accept_index_read(mut window: IndexWindow, current: IndexRequest, disk: Option<u64>,
+                     reply: IndexRequest, serial: u64, started: u64, now: u64,
+                     move rows: Option<IndexMatches>) -> bool {
+    if !index_poll(mut window, current, disk, now) { return false }
+    if reply != current || window.pending is .None || serial != (window.pending ?? 0) { return false }
+    window.pending = .None
+    if now >= started && now - started < 5000 && (move rows is .Some(results)) {
+        window.results = move results
+        window.checked = .Some(started)
+        return true
+    }
+    window = IndexWindow {}
+    false
+}

@@ -130,6 +130,9 @@ match with current access and matching identity enters the reducer, and
 size filters read current metadata. The probe rejects
 paths deeper than 256 components below the chosen root. It does not
 authorize opening a result or guarantee continued access after it returns.
+The [result lifetime tests](index_window_tests.blood) use injected times,
+revisions and replies to exercise denial, removal, retries, one-second
+revision checks and five-second expiry from the oldest observation.
 None of these components serves desktop queries yet. Persistent storage,
 periodic revalidation, workers, indexed locations UI and additional search
 predicates remain open.
