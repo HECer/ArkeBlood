@@ -58,6 +58,47 @@ the effect of the ASCII check.
 Saved sizes were unchanged. Both queries still exceed the rollout
 threshold. The current reader rereads every block for refinement.
 
+### Snapshot checksums
+
+`-Suite IndexCompare` compares the Rust reference, Blood `507518bd`
+and the current checkout with locked dependencies. It runs each of
+the six launch orders once. This batch on G overlapped synthetic
+file creation on C. The only application change since `507518bd`
+was switching the native cache checksum from a bit loop to eight
+table lookups per eight bytes. The private profile suite independently
+compares each frame checksum with Python zlib.
+
+| 100,000 files, median / maximum | Rust | Blood bit loop | Blood table |
+|---|---:|---:|---:|
+| Build and flush | 385.571 / 591.215 | 163.351 / 177.875 | 150.243 / 161.903 |
+| Open and first query | 7.871 / 9.459 | 42.917 / 45.700 | 27.426 / 28.066 |
+| Refined query | 0.190 / 0.242 | 32.784 / 35.453 | 16.069 / 20.714 |
+| Peak working set MiB | 13.184 / 13.414 | 11.158 / 11.188 | 11.172 / 11.184 |
+
+Saved sizes were unchanged. Both query medians still miss the rollout
+threshold.
+
+### One million files
+
+The six-pair `IndexMillion` batch on C used Blood `507518bd` before
+the table change and the same Rust reference. It generated a new
+synthetic tree on C because G had limited free space. Compare within
+this batch. Storage, load and directory depth affect timings.
+
+| 1,000,000 files, median / maximum | Rust | Blood |
+|---|---:|---:|
+| Build and flush | 2259.740 / 3339.496 | 1817.194 / 3374.221 |
+| Open and first query | 43.985 / 64.462 | 603.180 / 764.335 |
+| Refined query | 0.268 / 0.509 | 307.430 / 446.453 |
+| Peak working set MiB | 77.531 / 84.969 | 11.215 / 11.219 |
+| Saved MiB | 39.133 / 39.133 | 45.818 / 45.818 |
+
+Both programs returned the expected 100 and 1 matches on all runs.
+The low Blood working set comes with repeated reads and a larger
+snapshot. A single million-file tree with short names fits the current
+60 MiB slot. This does not establish support for arbitrary drive sizes,
+large match sets, or the interactive polling deadline.
+
 ## Settings and first accessible row
 
 On December 31, 2026 the Windows x64 release harness below ran four

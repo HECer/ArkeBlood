@@ -558,12 +558,39 @@ int32_t arke_cache_close(uint64_t *handles, size_t count) {
 
 // Fixed little-endian v1 header. The CRC detects damaged bytes, and access
 // control and live file IDs are checked independently of this checksum.
-static uint32_t cache_crc(const uint8_t *data, size_t count) {
-    uint32_t crc=0xffffffffu;
-    for (size_t i=0;i<count;i++) {
-        crc^=data[i];
-        for (int bit=0;bit<8;bit++) crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+// IEEE CRC-32, shared by location documents and snapshot frames. Each
+// successive slice includes one more zero byte after the input byte.
+static INIT_ONCE crc_once=INIT_ONCE_STATIC_INIT;
+static uint32_t crc_slice[8][256];
+
+static BOOL CALLBACK init_crc(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once; (void)param; (void)context;
+    for (unsigned i=0;i<256;i++) {
+        uint32_t value=i;
+        for (int slice=0;slice<8;slice++) {
+            for (int bit=0;bit<8;bit++)
+                value=(value>>1)^((value&1)?0xedb88320u:0);
+            crc_slice[slice][i]=value;
+        }
     }
+    return TRUE;
+}
+
+static uint32_t cache_crc(const uint8_t *data, size_t count) {
+    InitOnceExecuteOnce(&crc_once,init_crc,NULL,NULL);
+    uint32_t crc=0xffffffffu;
+    while (count>=8) {
+        uint32_t first;
+        memcpy(&first,data,4); // Windows targets are little endian.
+        first^=crc;
+        crc=crc_slice[7][first&255]^crc_slice[6][(first>>8)&255]^
+            crc_slice[5][(first>>16)&255]^crc_slice[4][first>>24]^
+            crc_slice[3][data[4]]^crc_slice[2][data[5]]^
+            crc_slice[1][data[6]]^crc_slice[0][data[7]];
+        data+=8;
+        count-=8;
+    }
+    for (size_t i=0;i<count;i++) crc=crc_slice[0][(crc^data[i])&255]^(crc>>8);
     return ~crc;
 }
 

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','Profile','Settings','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -71,11 +71,12 @@ try {
         Invoke-Checked python inventory.py
         return
     }
-    if ($Suite -in 'SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','ListingBench','FirstFrame') {
+    if ($Suite -in 'IndexCompare','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','ListingBench','FirstFrame') {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
             $baseline = if ($Suite -eq 'ListingBench') { 'db2d0c1af76c6cdb6b49631a7d4bc8afb9b92d29' } else { 'f5d6fc863c5610c88a6df3915943c7ff28eddbd5' }
+            if ($Suite -eq 'IndexCompare') { $baseline = '507518bd85af0436cb4c97f158c45e76fb9679ac' }
             if ($Suite -eq 'FirstFrame') { $baseline = 'd8557a558e28de28aec77c4b92cda922afacdf76' }
             if ($Suite -eq 'SettingsOverlap') { $baseline = 'd5b2a6d60218705a758cc396cdccf0cc0b32d675' }
             if ($Suite -eq 'SettingsBench') { $baseline = '6143ec8df11e9757223840b5480d10f724e35f5b' }
@@ -84,6 +85,7 @@ try {
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/source")
             Invoke-Checked blood --frozen check
             $entry = if ($Suite -in 'WorkspaceBench','SelectionBench','SettingsBench','SettingsOverlap') { 'arke.gui.main' } else { 'arke.startup_bench.main' }
+            if ($Suite -eq 'IndexCompare') { $entry = 'arke.index_bench.main' }
             Invoke-Checked blood build $entry --release -o "$work/source/current.exe"
             if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
                 throw 'Workspace builds must use the same locked packages'
@@ -94,7 +96,10 @@ try {
                 Invoke-Checked blood --frozen check
                 Invoke-Checked blood build $entry --release -o before.exe
             } finally { Pop-Location }
-            if ($Suite -eq 'ListingBench') {
+            if ($Suite -eq 'IndexCompare') {
+                $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
+                Invoke-Checked python -B bench_index.py IndexCompare "$work/source"
+            } elseif ($Suite -eq 'ListingBench') {
                 $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
                 Invoke-Checked python bench_startup.py --listing "$work/source"
             } elseif ($Suite -eq 'FirstFrame') {

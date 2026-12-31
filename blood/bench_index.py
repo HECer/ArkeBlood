@@ -74,7 +74,7 @@ def measure(program, work, expected):
     return times
 
 
-def compare(count):
+def compare(count, programs):
     work = Path(tempfile.mkdtemp(prefix="ArkeIndexBench-")).resolve()
     root = work / "files"
     root.mkdir()
@@ -94,9 +94,13 @@ def compare(count):
             if i % 10000 == 0:
                 expected.append(f"{folder.name}/{name(i)}")
         print(count, "fixture ready", flush=True)
-        results = {REFERENCE: [], BLOOD: []}
+        results = {program: [] for program in programs}
         for trial in range(6):
-            for program in (list(results) if trial % 2 == 0 else reversed(results)):
+            shift = trial % len(programs)
+            order = programs[shift:] + programs[:shift]
+            if len(programs) == 3 and trial >= 3:
+                order.reverse()
+            for program in order:
                 times = measure(program, work, expected)
                 results[program].append(times)
                 print(trial, program.name, times, flush=True)
@@ -123,4 +127,8 @@ if __name__ == "__main__":
     private_desktop()
     if not REFERENCE.is_file():
         raise RuntimeError("Run IndexBaseline first")
-    compare({"IndexBench": 100000, "IndexMillion": 1000000}[sys.argv[1]])
+    if sys.argv[1] == "IndexCompare":
+        source = Path(sys.argv[2])
+        compare(100000, [REFERENCE, source / "before.exe", source / "current.exe"])
+    else:
+        compare({"IndexBench": 100000, "IndexMillion": 1000000}[sys.argv[1]], [REFERENCE, BLOOD])

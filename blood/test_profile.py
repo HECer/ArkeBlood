@@ -86,6 +86,13 @@ def check_snapshot(root, books, folder, exe):
     snapshot = folder / "index-0000000000000003.bin"
     original = snapshot.read_bytes()
     assert len(original) > 262144
+    offset = 0
+    while offset < len(original):
+        length, checksum = struct.unpack_from("<II", original, offset)
+        offset += 8
+        assert checksum == zlib.crc32(original[offset:offset + length])
+        offset += length
+    assert offset == len(original)
 
     def query(mode="cache-doc-query", success=True):
         result = subprocess.run([exe, root, mode], timeout=60, stdout=subprocess.PIPE,
