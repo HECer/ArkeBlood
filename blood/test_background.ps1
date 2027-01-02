@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchAccents','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Clipboard','Bin','Portable','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchAccents','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Clipboard','DuplicateBench','Bin','Portable','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -382,6 +382,9 @@ fn main() {
     if ($Suite -in 'Profile','All') {
         Invoke-Checked blood build arke.profile_test.main --release -o profile_test.exe
         Invoke-Checked python -B test_profile.py
+    }
+    if ($Suite -eq 'DuplicateBench') {
+        Invoke-Checked python -B bench_duplicate.py
     }
     if ($Suite -in 'Clipboard','All') {
         Invoke-Checked python -B test_clipboard.py

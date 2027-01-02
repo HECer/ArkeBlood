@@ -1,0 +1,83 @@
+namespace arke
+
+fn same_parent(proof: PaneProof) -> bool {
+    let w = proof.words
+    w.len() == 13 && w[0] == w[3] && w[1] == w[4] && w[2] == w[5]
+}
+
+// Rebudget the stem as the decimal suffix grows. A leading dot alone
+// belongs to the stem. Never cut half of a supplementary character.
+fn sibling_name(name: str, number: u64, directory: bool) -> str {
+    let ext = if directory { "" } else { std.path.extension(name) ?? "" }
+    let cut = if ext.is_empty() || ext.len()+1 == name.len() { name.len() } else { name.len()-ext.len()-1 }
+    let suffix = if number == 1 { " - Copy" } else { " - Copy ($number)" }
+    let tail = name[cut..name.len()]
+    let units = suffix.len()
+    for c in tail.chars() { units += if c > 65535 { 2 } else { 1 } }
+    let stem = ""
+    for c in name[0..cut].chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 255 { break }
+        std.text.push_char(mut stem, c)
+    }
+    if stem.is_empty() { return "" }
+    stem.push(suffix)
+    stem.push(tail)
+    move stem
+}
+
+// Pin the source and both parent handles for the whole suffix search.
+// Only a name collision retries. Every output uses FILE_CREATE.
+fn duplicate_item(proof: PaneProof, src: str, folder: str, sequence: u32, mut r: TransferReport,
+                  stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) -> bool needs { RenameWin } {
+    let name = std.path.file_name_in(.Windows, src) ?? return false
+    let state = proof.words.clone()
+    let dst = child_path(folder, name)
+    if RenameWin.pane_open(pane_path(src), pane_path(dst), mut state.items.slice_mut(0, 13), 4) != 1 {
+        r.failed += 1
+        r.problem = "Cannot reopen $name. Check the source and destination"
+        return true
+    }
+    defer {
+        let _ = RenameWin.zip_close(state[12], 0)
+        let _ = RenameWin.zip_close(state[11], 0)
+        let _ = RenameWin.zip_close(state[10], 0)
+    }
+    let directory = state[9] == 1
+    let out = Vec.filled<u64>(1, 0)
+    for number in 1..10001 {
+        let target = sibling_name(name, number, directory)
+        if !extract_name(target) { break }
+        let leaf = std.sys.utf8_to_utf16_nul(target)
+        if stop.load(.Acquire) { return false }
+        if sequence != 0 && RenameWin.clipboard_sequence() != sequence {
+            r.failed += 1
+            r.problem = "Clipboard changed. Paste again"
+            return false
+        }
+        let code = RenameWin.pane_create(state[11], leaf, state[9].to_i32(), mut out.items.slice_mut(0, 1))
+        if code == 2 { continue }
+        if code != 1 {
+            r.failed += 1
+            r.problem = "Cannot create $target"
+            return true
+        }
+        let status = populate_checked(state, out[0], name, leaf, stop, bytes)
+        if status == 1 {
+            r.copied += 1
+            mark_name(mut r.arrivals, target, directory)
+        } else if status == PANE_OUTPUT_ERROR {
+            r.failed += 1
+            let path = child_path(folder, target)
+            r.problem = "Output cleanup failed. Check for incomplete files at $path"
+            return false
+        } else if !stop.load(.Acquire) {
+            r.failed += 1
+            r.problem = "Check source and partial output for $target"
+        }
+        return true
+    }
+    r.failed += 1
+    r.problem = "Cannot find an available copy name for $name"
+    true
+}

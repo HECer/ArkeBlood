@@ -8,9 +8,12 @@ fn export_key(key: ui.KeyIn, mods: ui.Mods) -> bool {
 }
 
 fn queue_export(mut s: Browser, paths: bool, cut: bool, sequence: u32) {
-    if !s.pane.ready || s.pane.loading || s.pane.refreshing || s.pane.dirty ||
-        s.pane.search_open || s.pane.editing_path || s.pane.query.recursive ||
-        !s.pane.query.text.is_empty() || s.pane.motion is .Some(_) || s.transfer.busy { return }
+    if s.pane.search_open || s.pane.editing_path || s.pane.query.recursive ||
+        !s.pane.query.text.is_empty() || s.transfer.busy { return }
+    if !s.pane.ready || s.pane.loading || s.pane.refreshing || s.pane.dirty || s.pane.motion is .Some(_) {
+        s.transfer.message = "Folder refreshing. Copy again when ready"
+        return
+    }
     let count = s.pane.selection.names.len()
     s.transfer.byte_line = ""
     if count == 0 { s.transfer.message = "Select files or folders first"; return }

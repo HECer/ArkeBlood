@@ -10,9 +10,14 @@ fn pane_path(path: str) -> Vec<u16> {
 }
 
 fn capture_item(source: str, dest: str) -> Option<PaneProof> needs { RenameWin } {
+    capture_pair(source, dest, false)
+}
+
+fn capture_pair(source: str, dest: str, clipboard: bool) -> Option<PaneProof> needs { RenameWin } {
     if !local_address(source, .Windows) || !local_address(dest, .Windows) { return .None }
     let proof = Vec.filled<u64>(13, 0)
-    if RenameWin.pane_open(pane_path(source), pane_path(dest), mut proof.items.slice_mut(0, 13), 0) != 1 {
+    let op: i32 = if clipboard { 3 } else { 0 }
+    if RenameWin.pane_open(pane_path(source), pane_path(dest), mut proof.items.slice_mut(0, 13), op) != 1 {
         return .None
     }
     .Some(PaneProof { words: move proof })
@@ -122,13 +127,18 @@ fn guarded_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std
     let out = Vec.filled<u64>(1, 0)
     let result = RenameWin.pane_create(state[11], leaf, state[9].to_i32(), mut out.items.slice_mut(0, 1))
     if result != 1 { return result }
+    populate_checked(state, out[0], name, leaf, stop, bytes)
+}
+
+fn populate_checked(state: Vec<u64>, created: u64, name: str, leaf: Vec<u16>,
+                   stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) -> i32 needs { RenameWin } {
     let directory = state[9] == 1
     let buf = Vec.filled<u8>(262144, 0)
     if directory {
-        let status = copy_checked_dir(state[12], out[0], stop, bytes, mut buf)
-        if RenameWin.zip_close(out[0], 0) != 1 { return PANE_OUTPUT_ERROR }
+        let status = copy_checked_dir(state[12], created, stop, bytes, mut buf)
+        if RenameWin.zip_close(created, 0) != 1 { return PANE_OUTPUT_ERROR }
         return status
     }
-    let ok = copy_checked_file(state[10], state[11], state[12], out[0], std.sys.utf8_to_utf16_nul(name), leaf, stop, bytes, mut buf)
-    finish_checked_file(out[0], ok)
+    let ok = copy_checked_file(state[10], state[11], state[12], created, std.sys.utf8_to_utf16_nul(name), leaf, stop, bytes, mut buf)
+    finish_checked_file(created, ok)
 }

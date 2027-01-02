@@ -9,6 +9,19 @@ from test_interrupted import inject
 
 def check_transfers(work, base):
     shutil.copyfile(base / "tests/paste_host.txt", work / "paste_host.blood")
+    # These probes are compiled into the temporary test host alone.
+    inject(work / "duplicate.blood", "if code == 2 { continue }", """
+        if code == 2 {
+            if name == "stop.txt" { stop.store(true, .Release) }
+            if name == "pinned.txt" {
+                if RenameWin.move_file(pane_path(src), pane_path("${src}.moved"), 0) != 0 ||
+                    RenameWin.move_file(pane_path(folder), pane_path("${folder}.moved"), 0) != 0 {
+                    r.failed += 1
+                    return false
+                }
+            }
+            continue
+        }""")
     exe = work / "paste-test.exe"
     subprocess.run(["blood", "build", "arke.paste_test.main", "--release", "-o", str(exe)],
                    cwd=work, check=True, timeout=360, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -32,6 +45,54 @@ def check_transfers(work, base):
         assert a.exists() and not list(dst.iterdir())
     assert apply(a, b, dst, "changed").startswith("0 0 1 true Clipboard changed")
     assert not list(dst.iterdir())
+    home = root / "Home"
+    home.mkdir()
+    file = home / "data.bin"
+    file.write_bytes(b"keep")
+    tree = home / "folder.v1"
+    tree.mkdir()
+    (tree / "nested").write_bytes(b"nested")
+    collision = home / "data - Copy.bin"
+    collision.write_bytes(b"untouched")
+    assert apply(file, tree, home, "move") == "0 2 0 true"
+    assert apply(file, tree, home, "changed").startswith("0 0 1 true Clipboard changed")
+    assert len(list(home.iterdir())) == 3
+    assert apply(file, tree, root / "HOME", "skip") == "2 0 0 true"
+    assert (home / "data - Copy (2).bin").read_bytes() == file.read_bytes()
+    assert (home / "folder.v1 - Copy/nested").read_bytes() == b"nested"
+    assert collision.read_bytes() == b"untouched"
+    assert apply(tree, file, tree, "skip").startswith("rejected ")
+    assert apply(file, b, home, "skip") == "2 0 0 true"
+    assert (home / "data - Copy (3).bin").read_bytes() == file.read_bytes()
+    assert (home / "same.txt").read_bytes() == b.read_bytes()
+    incoming = root / "mixed.txt"
+    incoming.write_bytes(b"mixed")
+    result = apply(file, incoming, home, "move")
+    assert result.startswith("1 1 0 true") and "left in place" in result, result
+    assert (home / incoming.name).read_bytes() == b"mixed" and not incoming.exists()
+    assert file.read_bytes() == b"keep"
+    for stem in ("pinned", "stop", "replace"):
+        folder = root / stem
+        folder.mkdir()
+        first = folder / f"{stem}.txt"
+        second = folder / "second.txt"
+        first.write_bytes(b"first")
+        second.write_bytes(b"second")
+        (folder / "seed.txt").write_bytes(b"second")
+        result = apply(first, second, folder, "replace" if stem == "replace" else "compete")
+        if stem == "replace":
+            assert result.startswith("1 0 1 true Cannot reopen"), result
+            assert first.read_bytes() == b"second" and not (folder / "replace - Copy.txt").exists()
+            continue
+        assert (folder / f"{stem} - Copy.txt").read_bytes() == b"second"
+        assert first.read_bytes() == b"first"
+        if stem == "stop":
+            assert result == "0 0 0 true" and len(list(folder.iterdir())) == 3, result
+        else:
+            assert result == "2 0 0 true", result
+            assert (folder / "pinned - Copy (2).txt").read_bytes() == b"first"
+    assert apply(file, b, home, "changedmove").startswith("0 1 1 true Clipboard changed")
+    assert b.exists() and file.exists()
     assert apply(a, b, dst, "keep") == "2 0 0 true"
     assert (dst / a.name).read_bytes() == a.read_bytes()
     assert (dst / "same - Copy.txt").read_bytes() == b.read_bytes()
@@ -48,7 +109,7 @@ def check_transfers(work, base):
     assert (done / "folder/nested").read_bytes() == b"nested" and not other.exists() and not b.exists()
 
 
-def run(work):
+def prepare(work):
     base = Path(__file__).resolve().parent
     for pattern in ("*.blood", "*.c", "package.lock", "test_desktop.ps1",
                     "TestDesktop.cs", "move_checks.ps1"):
@@ -72,6 +133,11 @@ def run(work):
     prefix = prefix.replace("++empties;", "++empties; sets = 0;")
     bridge.write_text(prefix + bridge.read_text(encoding="utf-8"), encoding="utf-8")
 
+    return base
+
+
+def run(work):
+    base = prepare(work)
     # Send unmodified keys only to the fixture window. Native Blood tests
     # separately cover Ctrl+C, Ctrl+Insert and Ctrl+Shift+C mapping.
     anchor = "fn export_key(key: ui.KeyIn, mods: ui.Mods) -> bool {"
@@ -90,6 +156,7 @@ def run(work):
     $launchArgs = if""")
     inject(driver, "    if ($WorkspaceOnly) {\n        Send-BrowserKey 40",
            """    if ($WorkspaceOnly) {
+        Wait-Control 'Ctrl+V · Paste from Windows'
         Send-BrowserKey 40
         Wait-Control 'Deselect 資料'
         Send-BrowserKey 0x76
@@ -100,6 +167,9 @@ def run(work):
         Wait-Control 'Deselect a.txt'
         Send-BrowserKey 0x75
         Wait-Control 'Windows clipboard · Cut (1)'
+        Send-BrowserKey 0x78
+        Wait-Control 'All items are already in this folder'
+        if (!(Test-Path $src) -or (Find-Control 'Undo move')) { throw 'Cut here must do nothing' }
         Send-BrowserKey 36
         Wait-Control 'Deselect 資料'
         Send-BrowserKey 13
@@ -121,8 +191,26 @@ def run(work):
         if ((Test-Path $dst) -or [IO.File]::ReadAllText($src) -ne 'clipboard fixture') {
             throw 'Unexpected undo result'
         }
+        Wait-Control 'Ctrl+V · Paste from Windows'
+        $bounds = (Find-Control 'item1.txt').Current.BoundingRectangle
+        if ($window -ne [ArkeTestDesktop]::BrowserWindow($p.Id)) { throw 'Test window changed' }
+        [ArkeInput]::Click($window, $bounds.Left + 8, $bounds.Top + 8, 1)
+        Wait-Control 'Deselect item1.txt'
+        Send-BrowserKey 40
+        Wait-Control 'Deselect item2.txt'
+        Send-BrowserKey 36
+        Wait-Control 'Deselect item1.txt'
+        Send-BrowserKey 0x76
+        Wait-Control 'Windows clipboard · Items (1)'
+        Send-BrowserKey 0x78
+        Wait-Control 'Already here · create numbered copies even with Skip (1)'
+        Invoke-Control 'Copy and skip conflicts'
+        Wait-Control 'Deselect item1 - Copy.txt'
+        if (!(Test-Path (Join-Path $child 'item1 - Copy.txt'))) { throw 'Missing duplicate' }
         Close-TestWindow
         return""")
+    check_transfers(work, base)
+    shutil.copyfile(base / "duplicate.blood", work / "duplicate.blood")
     for args in (["blood", "build", "--release", "-o", "explorer.exe"],
                  ["pwsh", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
                   "-File", str(driver), "-WorkspaceOnly"]):
@@ -130,7 +218,6 @@ def run(work):
                                 stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
         if result.returncode:
             raise RuntimeError(result.stdout.decode("utf-8", "replace")[-3000:])
-    check_transfers(work, base)
 
 
 if __name__ == "__main__":

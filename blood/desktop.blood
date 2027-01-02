@@ -1216,7 +1216,12 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 let reviewing = state.transfer.confirming && state.transfer.plan is .Some(_)
                 // Discard a pending shortcut if a later action in this UI turn
                 // could change its selection or focus before dispatch.
-                state.transfer.export_request = .None
+                if state.transfer.export_request is .Some(_) && msg != .Poll &&
+                    !(msg is .ListInput { event, .. } && event.kind == .Focus) &&
+                    !(msg is .RowInput { event, .. } &&
+                        (event.kind == .Blur || event.kind == .Move || event.kind == .Leave)) {
+                    state.transfer.export_request = .None
+                }
                 handle(mut state, msg)
                 if !indexed && state.index_panel.open {
                     cmds.focus(ui.Id.root().child("root").child("header").child("back"))

@@ -1090,3 +1090,28 @@ The initial default listing slowdown narrowed to 0.10 ms on repeat.
 Both Blood runs had lower median first-listing latency with the controls.
 The slowest new startup took 826 ms on the shared machine, so the
 medians do not establish an improvement across the latency distribution.
+
+## Windows same-folder duplicate collisions
+
+Run `./blood/test_background.ps1 -Suite DuplicateBench` on local NTFS.
+The fixture builds two Blood release hosts with simulated clipboard calls.
+The comparison moves the verified handle acquisition and release inside
+the candidate loop in a disposable copy. The shipped path holds the same
+source and parent handles during each item's exclusive creation attempts.
+Both use the same numbering and checks. The harness verifies both outputs
+each time. Each case copies two five-byte files with the stated number
+of occupied names **per file**. Elapsed time covers the transfer after
+inspection, excluding process startup, fixture preparation and UI.
+
+Medians in milliseconds from ten alternating pairs after one warm-up pair
+on each of two runs with the machine in use.
+
+| Occupied | Reopen | Held | Reopen again | Held again |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.572 | 1.389 | 1.300 | 1.279 |
+| 10 | 16.802 | 2.937 | 7.826 | 1.533 |
+| 100 | 186.824 | 7.334 | 70.927 | 3.483 |
+
+At 100 conflicts the held-handle approach was 25.5× and 20.4× faster.
+The no-conflict ranges overlap. These measurements isolate a Blood
+implementation choice. They do not measure Rust or Explorer latency.

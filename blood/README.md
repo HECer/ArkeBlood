@@ -371,7 +371,7 @@ of UTF-16 paths. Drive letters can refer to mapped drives. Explicit UNC
 and device paths are unsupported. Recipients resolve names at paste time,
 so a renamed or replaced file may be missing or different.
 
-To paste into Blood, open a different local NTFS folder and press **Ctrl+V**
+To paste into Blood, open a local NTFS folder and press **Ctrl+V**
 or **Shift+Insert** in its file list. Wait for the folder to finish loading.
 Review the source paths and destination, especially for a move. **Cancel**
 or **Escape** leaves the files in place. Choose **Skip conflicts** to keep
@@ -380,9 +380,16 @@ names. Stop keeps completed output. After a partial move, select the
 remaining items again. A complete move clears the cut list only if the
 clipboard still contains that request.
 
+When you copy into the source folder, Blood creates a sibling such as
+`notes - Copy.txt` or `notes - Copy (2).txt` even with **Skip conflicts**.
+It shortens long stems to keep the extension and stops after 10,000 names.
+When moving, items already in the destination stay in place. If everything
+is already there, Blood shows a notice and makes no changes. The clipboard
+stays intact when any items are skipped.
+
 Windows paste accepts Unicode file lists from local NTFS folders. It
-rejects links, repeated identities, overlapping source trees, transfers
-within one folder and moves across volumes. Plain text, virtual items and
+rejects links, repeated identities, overlapping source trees and moves
+across volumes. Plain text, virtual items and
 network paths cannot be pasted as files. The toolbar's **Copy**, **Cut**
 and **Paste** continue to use an independent list in the current window.
 

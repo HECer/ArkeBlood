@@ -288,17 +288,20 @@ reject:
 }
 
 // 0 captures identities without writes, 1 and 2 recheck before copying
-// or moving. No path-based fallback if a parent has changed.
+// or moving. 3 captures clipboard items including siblings, 4 rechecks
+// a duplicate for exclusive sibling creation only. Never relax moves.
 int32_t arke_pane_open(const WCHAR *src, const WCHAR *dst, uint64_t *proof, size_t n, int32_t op) {
-    if (n != PANE_WORDS || op < 0 || op > 2) return 0;
+    if (n != PANE_WORDS || op < 0 || op > 4) return 0;
     uint64_t actual[10] = {0};
     HANDLE a = parent(src,actual), b = NULL, item = NULL;
     if (!a) return 0;
     item = checked_input(a,wcsrchr(src,L'\\')+1,op == 2,actual+6,actual+9,NULL);
     if (!item) goto fail;
     b = walk_parent(dst,actual+3,actual+6,actual[9] ? 3 : 0);
-    if (!b || !memcmp(actual,actual+3,24) || !safe_leaf(wcsrchr(dst,L'\\')+1)) goto fail;
-    if (!op) {
+    if (!b || !safe_leaf(wcsrchr(dst,L'\\')+1)) goto fail;
+    int same = !memcmp(actual,actual+3,24);
+    if ((same && op < 3) || (!same && op == 4)) goto fail;
+    if (!op || op == 3) {
         memcpy(proof,actual,sizeof(actual));
         CloseHandle(a); CloseHandle(b); CloseHandle(item);
         return 1;

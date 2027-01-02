@@ -5,6 +5,10 @@ fn draw_plan(plan: PanePlan, mut v: ui.View<Action>) {
     if plan.sequence != 0 {
         v.text("question", "$verb Windows clipboard items (${plan.names.len()}) here?", ui.StyleId.none())
         if plan.moving { v.text("warning", "Moving removes the originals from their current folders.", ui.StyleId.none()) }
+        if plan.home_count > 0 {
+            let note = if plan.moving { "Already here · leave in place" } else { "Already here · create numbered copies even with Skip" }
+            v.text("home", "$note (${plan.home_count})", ui.StyleId.none())
+        }
     } else {
         v.text("question", "$verb ${plan.names.len()} selected items to the other pane?", ui.StyleId.none())
         v.text("source", "From  ${plan.source}", ui.StyleId.none())

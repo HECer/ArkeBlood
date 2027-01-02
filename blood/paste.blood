@@ -68,12 +68,13 @@ fn inspect_drop(mut plan: PanePlan, mut r: TransferReport, stop: std.sync.Atomic
     for i in 0..plan.names.len() {
         if stop.load(.Acquire) { return }
         let dst = child_path(plan.destination, plan.names[i])
-        let .Some(proof) = capture_item(plan.sources[i], dst) else {
+        let .Some(proof) = capture_pair(plan.sources[i], dst, true) else {
             r.failed = 1
-            r.problem = "Use different local NTFS folders without links"
+            r.problem = "Use local NTFS folders without links or nested destinations"
             return
         }
         let w = proof.words
+        if same_parent(proof) { plan.home_count += 1 }
         if w.slice(3,6) != plan.target_folder || (plan.moving && w[0] != w[3]) {
             r.failed = 1
             r.problem = "Destination changed or move crosses volumes"
@@ -104,7 +105,9 @@ fn inspect_drop(mut plan: PanePlan, mut r: TransferReport, stop: std.sync.Atomic
 fn finish_cut(plan: PanePlan, mut r: TransferReport) needs { RenameWin } {
     if r.copied == 0 { return }
     if r.copied != plan.names.len() || r.failed != 0 || r.skipped != 0 {
-        r.problem.push(" Select remaining files again before moving")
+        if r.failed != 0 || r.skipped > plan.home_count || r.copied + plan.home_count < plan.names.len() {
+            r.problem.push(" Select remaining files again before moving")
+        } else { r.problem.push(" Items already here were left in place") }
     } else if RenameWin.clear_cut(plan.sequence) != 1 {
         r.problem.push(" Moved files. Clipboard changed or could not be cleared")
     }

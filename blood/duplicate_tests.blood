@@ -1,0 +1,40 @@
+namespace arke
+
+test "duplicate names preserve dotted folders, leading dots and final extensions" {
+    assert sibling_name(".profile", 1, false) == ".profile - Copy"
+    assert sibling_name("archive.tar.gz", 2, false) == "archive.tar - Copy (2).gz"
+    assert sibling_name("folder.v1", 1, true) == "folder.v1 - Copy"
+    let prefix = ""
+    for i in 0..238 { prefix.push("a") }
+    let input = prefix.clone()
+    input.push("😀zz.txt")
+    assert sibling_name(input, 9, false) == "${prefix}😀 - Copy (9).txt"
+    assert sibling_name(input, 10, false) == "$prefix - Copy (10).txt"
+    assert sibling_name("x.${prefix}123456789", 1, false).is_empty()
+}
+
+test "same-folder comparison includes volume and both file ID halves" {
+    let proof = PaneProof { words: Vec.filled<u64>(13, 0) }
+    assert same_parent(proof)
+    for i in 0..3 {
+        proof.words[i] = 4
+        assert !same_parent(proof)
+        proof.words[i+3] = 4
+        assert same_parent(proof)
+    }
+    assert !same_parent(PaneProof { words: [] })
+}
+
+test "stale all-home cuts cannot authorize a move" {
+    let s = transfer_fixture()
+    queue_paste(mut s, 9)
+    let plan = drop_fixture()
+    plan.moving = true
+    plan.names = ["a"]
+    plan.sources = ["C:\\books\\a"]
+    plan.proofs = [PaneProof { words: Vec.filled<u64>(13, 0) }]
+    plan.home_count = 1
+    s.pane.revision += 1
+    pane_terminal(mut s, TransferReport {}, move plan)
+    assert !s.transfer.confirming && s.transfer.message == "Folder changed. Select again."
+}
