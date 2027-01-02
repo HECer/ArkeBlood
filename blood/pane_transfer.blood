@@ -53,6 +53,7 @@ fn ask_other(mut s: Browser, moving: bool, revision: u64, target: u64) {
     if !s.split || s.transfer.busy || s.pane.revision != revision || s.other.revision != target { return }
     if !valid_side(s.pane) || !valid_side(s.other) || s.pane.stamp == s.other.stamp {
         s.transfer.message = "Choose two different, fully loaded local NTFS folders"
+        s.transfer.byte_line = ""
         return
     }
     let plan = PanePlan {
@@ -97,7 +98,7 @@ fn inspect_plan(mut plan: PanePlan, mut r: TransferReport, stop: std.sync.Atomic
 }
 
 fn perform_plan(plan: PanePlan, keep: bool, mut r: TransferReport, stop: std.sync.Atomic<bool>,
-                reports: std.sync.Channel<TransferReport>) needs { RenameWin } {
+                reports: std.sync.Channel<TransferReport>, bytes: std.sync.Atomic<u64>) needs { RenameWin } {
     if plan.names.len() != plan.proofs.len() { r.failed = 1; return }
     for i in 0..plan.names.len() {
         let name = plan.names[i]
@@ -107,7 +108,7 @@ fn perform_plan(plan: PanePlan, keep: bool, mut r: TransferReport, stop: std.syn
         while !stop.load(.Acquire) {
             let target = if number == 0 { name.clone() } else { copy_name(name, number, proof.words[9] == 1) }
             let dst = child_path(plan.destination, target)
-            let code = checked_attempt(proof, src, dst, plan.moving, stop)
+            let code = checked_attempt(proof, src, dst, plan.moving, stop, bytes)
             if code == PANE_OUTPUT_ERROR {
                 r.failed += 1
                 r.problem = "Output cleanup failed. Check for incomplete files at $dst"

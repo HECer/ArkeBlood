@@ -571,11 +571,13 @@ public static class ArkeInput {
         Wait-Control 'Copy and skip conflicts'
         Invoke-Control 'Copy and skip conflicts'
         Wait-Control 'Deselect Left added-right.txt'
+        Wait-Control 'Bytes written · 5'
         if ([IO.File]::ReadAllText($arrival) -ne 'right') { throw 'Incorrect pane copy' }
         Invoke-Control 'Move to other pane'
         Wait-Control 'Move and keep both'
         Invoke-Control 'Move and keep both'
         Wait-Control 'Deselect Left added-right - Copy.txt'
+        if (Find-Control 'Bytes written · 5') { throw 'Copy byte count leaked into move' }
         Wait-Control 'Undo move'
         if ((Test-Path -LiteralPath $rightFile) -or [IO.File]::ReadAllText($duplicate) -ne 'right') {
             throw 'Incorrect pane move'
@@ -847,6 +849,8 @@ public static class ArkeInput {
     Wait-Control 'Paste keeping both'
     Invoke-Control 'Paste (2)'
     Wait-Control 'Finished · 1 copied · 1 skipped · 0 failed'
+    $treeBytes = (Get-ChildItem -LiteralPath $moved -Recurse -File -Force | Measure-Object Length -Sum).Sum
+    Wait-Control "Bytes in completed files · $treeBytes"
     if ([System.IO.File]::ReadAllText($existing) -ne 'keep me') { throw 'Existing file was replaced' }
     if (!(Test-Path -LiteralPath (Join-Path $destination 'renamed/item100.txt'))) { throw 'Tree missing' }
     $copied = Join-Path $destination 'renamed/nested/資料/data.bin'
@@ -855,6 +859,7 @@ public static class ArkeInput {
     }
     Invoke-Control 'Paste keeping both'
     Wait-Control 'Finished · 2 copied · 0 skipped · 0 failed'
+    Wait-Control "Bytes in completed files · $($treeBytes + (Get-Item -LiteralPath $source).Length)"
     Wait-Control 'renamed - Copy  /'
     $duplicate = Join-Path $destination 'résumé - Copy.txt'
     if ([System.IO.File]::ReadAllText($duplicate) -ne 'source bytes') { throw 'Duplicate contents differ' }
@@ -865,6 +870,7 @@ public static class ArkeInput {
     Wait-Control 'Paste (1)'
     Invoke-Control 'Paste (1)'
     Wait-Control 'résumé - Copy (2).txt'
+    Wait-Control 'Bytes in completed files · 7'
     if ([System.IO.File]::ReadAllText((Join-Path $destination 'résumé - Copy (2).txt')) -ne 'keep me') {
         throw 'Same-directory copy failed'
     }
@@ -882,6 +888,7 @@ public static class ArkeInput {
     Wait-Control 'Paste keeping both'
     Invoke-Control 'Paste (1)'
     Wait-Control "Finished · 0 copied · 0 skipped · 1 failed · $inside"
+    Wait-Control 'Bytes in completed files · 0'
     if (Test-Path -LiteralPath (Join-Path $inside 'renamed')) { throw 'Recursive paste was allowed' }
     # Removing a source after Copy must not make Paste act on another row.
     $gone = Join-Path $inside 'gone.txt'

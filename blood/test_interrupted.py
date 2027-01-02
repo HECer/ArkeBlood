@@ -54,7 +54,8 @@ def check(work, exe, nested, fail):
         env["ARKE_TEST_DISCARD_FAILURE"] = "1"
     result = subprocess.run([exe, src, dst, "batch"], check=True, timeout=30, env=env,
                             capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-    report = result.stdout.decode().strip()
+    report, progress = result.stdout.decode().splitlines()
+    assert progress == "Bytes written · 262144", progress
     assert original.read_bytes() == data
     assert Path(str(original) + ":Zone.Identifier").read_bytes() == marker
     assert (dst / "complete").read_bytes() == b"" and not (dst / "later").exists()
@@ -74,9 +75,9 @@ if __name__ == "__main__":
         work = Path(directory)
         copy_package(work)
         # The first item is empty. Stop after the next file's first actual write.
-        anchor = "if result == 0 { return true }"
+        anchor = "count_written(bytes, result.to_u64())"
         inject(work / "checked.blood", anchor,
-               "if result == 1 { stop.store(true, .Release) }\n        " + anchor)
+               anchor + "\n        stop.store(true, .Release)")
         executable = build_host(work, "arke.checked_test.main")
         for nested in (False, True):
             for fail in (False, True):

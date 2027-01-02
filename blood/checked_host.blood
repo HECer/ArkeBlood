@@ -3,6 +3,8 @@ namespace arke
 pub fn arke.checked_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() != 3 && args.len() != 4 { return 2 }
+    let bytes = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move bytes) }
     let stop = std.sync.Atomic.new<bool>(false)
     defer { let _ = std.sync.Atomic.into_inner(move stop) }
     provide { RenameWin } {
@@ -19,7 +21,7 @@ pub fn arke.checked_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
             let reports = std.sync.Channel.new<TransferReport>(4)
             defer std.sync.Channel.release(move reports)
             let r = TransferReport {}
-            perform_plan(plan, false, mut r, stop, reports)
+            perform_plan(plan, false, mut r, stop, reports, bytes)
             r.done = true
             r.stopped = stop.load(.Acquire)
             r.panes = .Some(move plan)
@@ -33,10 +35,10 @@ pub fn arke.checked_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
             s.transfer.busy = true
             s.transfer.operation = .Copy
             s.transfer.across = true
-            process_transfer(mut s, jobs, reports, stop)
+            process_transfer(mut s, jobs, reports, stop, bytes)
             if s.transfer.busy || s.transfer.across || !s.other.selection.names.contains("complete") ||
                 s.other.selection.names.len() != 1 || !s.other.dirty || !s.pane.dirty { return 8 }
-            std.sys.Stdio.write_out("${s.transfer.message}\n")?
+            std.sys.Stdio.write_out("${s.transfer.message}\n${s.transfer.byte_line}\n")?
             return 0
         }
         let .Some(proof) = capture_item(args[0], args[1]) else {
@@ -44,17 +46,19 @@ pub fn arke.checked_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails
             return 0
         }
         if args.len() == 4 {
-            if checked_attempt(proof, args[0], args[1], args[2] == "move", stop) != 2 { return 5 }
+            if checked_attempt(proof, args[0], args[1], args[2] == "move", stop, bytes) != 2 { return 5 }
         }
         std.sys.Stdio.write_out("Ready\n")?
         let input = std.sys.Stdio.read_all_bytes(1)?
         if input.len() != 1 { return 3 }
         if input.byte(0) == 0 { stop.store(true, .Release) }
         let target = if args.len() == 4 { args[3].clone() } else { args[1].clone() }
-        let result = checked_attempt(proof, args[0], target, args[2] != "copy", stop)
+        let moving = args[2] == "move" || args[2] == "undo"
+        let result = checked_attempt(proof, args[0], target, moving, stop, bytes)
         std.sys.Stdio.write_out("$result\n")?
+        if args[2] == "count" { std.sys.Stdio.write_out("${bytes.load(.Acquire)}\n")? }
         if result == 1 && args[2] == "undo" {
-            let undo = checked_attempt(reverse_item(proof), args[1], args[0], true, stop)
+            let undo = checked_attempt(reverse_item(proof), args[1], args[0], true, stop, bytes)
             std.sys.Stdio.write_out("$undo\n")?
         }
     }

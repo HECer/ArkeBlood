@@ -772,7 +772,7 @@ driver against the locked platform crate at `00edfa53` (release, thin LTO,
 16 codegen units, rustc 1.100.0). The retained executable lives under
 `.git/arke-baseline-00edfa53/target/release/transfer.exe`. The app and
 ordinary tests do not need this driver. Then run
-`./test_background.ps1 -Suite TransferBench` with Blood 0.0.26 and Python
+`./test_background.ps1 -Suite TransferBench` at Git `a0fda8ca` with Blood 0.0.26 and Python
 3.11 or later. Both suites use the private desktop.
 
 Rust calls `perform_tracked` with fast copy enabled as in the historical
@@ -1028,3 +1028,25 @@ process launch and result output. They do not measure UI latency or
 isolate the cost of those checks. Two discarded ASCII folding trials
 gave Rust/Blood medians of 80.23/184.45 and 118.01/300.67 ms on the
 same actively used machine. Neither showed a consistent gain.
+
+## Checked copy progress
+
+The current `TransferBench` driver compares the same Rust baseline and
+NTFS workloads described above against Blood `a0fda8ca` and the checked
+worker with byte reporting. Nine rotating trials per host followed
+one warm-up. Each run checked source and destination trees. Times are
+median milliseconds for the whole release process. The second run
+included additional test-host assertions outside the timed operations.
+
+| Case | Rust | Blood before | Blood with counter | Rust repeat | Before repeat | Counter repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small file tree | 57.438 | 86.909 | 84.275 | 110.557 | 161.819 | 152.844 |
+| 32 MiB file | 42.200 | 45.052 | 43.663 | 93.392 | 85.878 | 99.909 |
+| Folder with 32 MiB file | 45.846 | 46.776 | 46.485 | 74.234 | 84.787 | 80.932 |
+| Same-volume move | 31.037 | 28.675 | 34.142 | 56.976 | 58.033 | 57.003 |
+
+The first move slowdown reversed on the repeat. A single large file
+was slower on the repeat, and the many-file workload remained slower
+than Rust both times. Machine load varied substantially. These trials
+do not establish a consistent counter overhead or measure UI repaint
+cost, Stop latency or the separate SDK Paste route.

@@ -1,6 +1,8 @@
 namespace arke
 
 struct Transfer {
+    byte_line: str = "",
+    sampled_bytes: u64 = 0,
     across: bool = false,
     plan: Option<PanePlan> = .None,
     bin: Vec<BinGroup> = [],
@@ -37,6 +39,7 @@ fn transfer_action(mut s: Browser, action: Action) {
             s.transfer.cut = action == .Cut
             s.transfer.source = s.pane.path.clone()
             s.transfer.names = move names
+            s.transfer.byte_line = ""
             s.transfer.message = ""
         }
         .Paste { keep_both } => {
@@ -55,6 +58,18 @@ fn transfer_action(mut s: Browser, action: Action) {
         .StopTransfer => s.transfer.stopping = true
         _ => {}
     }
+}
+
+fn draw_copy_bytes(t: Transfer, mut v: ui.View<Action>) {
+    if !t.byte_line.is_empty() { v.text("copyBytes", t.byte_line, ui.StyleId.none()) }
+}
+
+fn sample_copy(mut t: Transfer, bytes: std.sync.Atomic<u64>) {
+    if t.operation != .Copy { return }
+    let n = bytes.load(.Acquire)
+    if n == t.sampled_bytes && !t.byte_line.is_empty() { return }
+    t.sampled_bytes = n
+    t.byte_line = if t.across { "Bytes written · $n" } else { "Bytes in completed files · $n" }
 }
 
 fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
@@ -89,19 +104,24 @@ fn transfer_bar(s: Browser, mut v: ui.View<Action>) {
         }
     }
     if !t.message.is_empty() { v.text("progress", t.message, ui.StyleId.none()) }
+    draw_copy_bytes(t, mut v)
 }
 
 fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>,
-                stop: std.sync.Atomic<bool>) {
+                stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) {
     if s.transfer.job.take() is .Some(job) {
+        s.transfer.byte_line = ""
+        bytes.store(0, .Release)
         stop.store(false, .Release)
         if jobs.try_send(move job) is .Err(_) {
             s.transfer.across = false
             s.transfer.busy = false
             s.transfer.message = "Transfer unavailable"
+            return
         }
     }
     if s.transfer.stopping { stop.store(true, .Release) }
+    sample_copy(mut s.transfer, bytes)
     while reports.try_recv() is .Ok(r) {
         let verb = match s.transfer.operation {
             .Copy => "copied"
@@ -116,6 +136,7 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
         s.transfer.message = "$label · ${r.copied} $verb · ${r.skipped} skipped · ${r.failed} failed"
         if !r.problem.is_empty() { s.transfer.message.push(" · ${r.problem}") }
         if r.done {
+            sample_copy(mut s.transfer, bytes)
             if r.panes.take() is .Some(plan) {
                 s.transfer.across = false
                 pane_terminal(mut s, move r, move plan)

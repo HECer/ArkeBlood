@@ -25,13 +25,14 @@ fn reverse_item(proof: PaneProof) -> PaneProof {
 }
 
 fn copy_checked_file(a: u64, b: u64, src: u64, dst: u64, name: Vec<u16>, target: Vec<u16>,
-                      stop: std.sync.Atomic<bool>, mut buf: Vec<u8>) -> bool needs { RenameWin } {
+                      stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>, mut buf: Vec<u8>) -> bool needs { RenameWin } {
     if RenameWin.pane_streams(src, dst, a, b, name, target) != 1 { return false }
     while !stop.load(.Acquire) {
         let length = buf.len()
         let result = RenameWin.pane_chunk(src, dst, mut buf.items.slice_mut(0, length))
         if result == 0 { return true }
-        if result != 1 { return false }
+        if result < 0 { return false }
+        count_written(bytes, result.to_u64())
     }
     false
 }
@@ -52,7 +53,7 @@ fn finish_checked_file(dst: u64, ok: bool) -> i32 needs { RenameWin } {
 
 // Never reopen a child by absolute path during descent. Close the current
 // partial file on cancellation and keep already completed output.
-fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Vec<u8>) -> i32 needs { RenameWin } {
+fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>, mut buf: Vec<u8>) -> i32 needs { RenameWin } {
     let stack = Vec.new<DirHandles>()
     defer {
         while stack.try_pop() is .Some(pair) { release_dirs(pair) }
@@ -83,9 +84,9 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
         } else {
             // Size is a hint only. Both paths read through EOF.
             let ok = if info[2] <= 8192 {
-                copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, mut small)
+                copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, bytes, mut small)
             } else {
-                copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, mut buf)
+                copy_checked_file(a, b, info[0], out[0], leaf, leaf, stop, bytes, mut buf)
             }
             let _ = RenameWin.zip_close(info[0], 0)
             let result = finish_checked_file(out[0], ok)
@@ -96,7 +97,7 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, mut buf: Ve
 }
 
 // 1 completed, 2 collision, 0 unavailable or stopped, -1 output close failed.
-fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std.sync.Atomic<bool>) -> i32 needs { RenameWin } {
+fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) -> i32 needs { RenameWin } {
     if stop.load(.Acquire) || proof.words.len() != 13 { return 0 }
     let name = std.path.file_name_in(.Windows, src) ?? return 0
     let target = std.path.file_name_in(.Windows, dst) ?? return 0
@@ -118,10 +119,10 @@ fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std
     let directory = state[9] == 1
     let buf = Vec.filled<u8>(262144, 0)
     if directory {
-        let status = copy_checked_dir(state[12], out[0], stop, mut buf)
+        let status = copy_checked_dir(state[12], out[0], stop, bytes, mut buf)
         if RenameWin.zip_close(out[0], 0) != 1 { return PANE_OUTPUT_ERROR }
         return status
     }
-    let ok = copy_checked_file(state[10], state[11], state[12], out[0], std.sys.utf8_to_utf16_nul(name), leaf, stop, mut buf)
+    let ok = copy_checked_file(state[10], state[11], state[12], out[0], std.sys.utf8_to_utf16_nul(name), leaf, stop, bytes, mut buf)
     finish_checked_file(out[0], ok)
 }

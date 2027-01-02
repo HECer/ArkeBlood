@@ -132,7 +132,7 @@ try {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeTransferBuild-').FullName
         $hostPath = Join-Path $work 'current.exe'
         try {
-            Invoke-Checked git archive --format=zip -o "$work/source.zip" fb5c7fd13f5e0466328a16734caa2aa373c783e7 -- .
+            Invoke-Checked git archive --format=zip -o "$work/source.zip" a0fda8ca86af41d7ecb50652b848670ecefcd23b -- .
             [IO.Compression.ZipFile]::ExtractToDirectory("$work/source.zip", "$work/source")
             if ((Get-FileHash package.lock).Hash -ne (Get-FileHash "$work/source/package.lock").Hash) {
                 throw 'Transfer builds must use the same locked packages'

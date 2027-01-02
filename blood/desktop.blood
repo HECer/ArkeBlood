@@ -796,6 +796,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
         }
         if !s.pane.query.recursive || s.transfer.busy { transfer_bar(s, mut v) }
         else {
+            draw_copy_bytes(s.transfer, mut v)
             v.row("resultSelection", ui.Box { gap: 8.0 }) { mut v =>
                 v.button("all", msg_cmd_select_all(s.language), .SelectAll)
                 v.button("invert", msg_cmd_invert_selection(s.language), .Invert)
@@ -987,6 +988,8 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
     defer { let _ = std.sync.Atomic.into_inner(move index_stop) }
     defer std.sync.Channel.release(move profile_jobs)
     defer std.sync.Channel.release(move profile_results)
+    let copy_bytes = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move copy_bytes) }
     let reports = std.sync.Channel.new<TransferReport>(4)
     let stop = std.sync.Atomic.new<bool>(false)
     defer std.sync.Channel.release(move jobs)
@@ -997,10 +1000,10 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
         let prefs = fork { settings_worker(base, profile_jobs, profile_results) }
         let indexer = fork { index_worker(base, index_jobs, index_results, index_stop) }
         let editor = fork { name_worker(edits, replies) }
-        let copier = fork { transfer_worker(jobs, reports, stop) }
+        let copier = fork { transfer_worker(jobs, reports, stop, copy_bytes) }
         let side_watcher = fork { monitor(side_paths, side_changes) }
         let reader = fork { archive_worker(archives, pages, archive_serial, zip_stop, zip_count, zip_bytes) }
-        code = window_loop(move s, requests, results, current, right, paths, changes, jobs, reports, stop, edits, replies,
+        code = window_loop(move s, requests, results, current, right, paths, changes, jobs, reports, stop, copy_bytes, edits, replies,
             archives, pages, zip_stop, zip_count, zip_bytes, side_paths, side_changes, archive_serial,
             profile_jobs, profile_results, index_jobs, index_results, index_stop, mut timing)
         index_stop.store(true, .Release)
@@ -1029,7 +1032,7 @@ fn run_browser(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
 }
 
 fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results: std.sync.Channel<ReadResult>, current: std.sync.Atomic<u64>, right: std.sync.Atomic<u64>, paths: std.sync.Channel<WatchTarget>, changes: std.sync.Channel<WatchBatch>,
-    jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>,
+    jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>, stop: std.sync.Atomic<bool>, copy_bytes: std.sync.Atomic<u64>,
     edits: std.sync.Channel<NameEdit>, replies: std.sync.Channel<str>,
     archives: std.sync.Channel<ZipJob>, pages: std.sync.Channel<ZipReply>, zip_stop: std.sync.Atomic<bool>,
     zip_count: std.sync.Atomic<u64>, zip_bytes: std.sync.Atomic<u64>, side_paths: std.sync.Channel<WatchTarget>, side_changes: std.sync.Channel<WatchBatch>,
@@ -1073,8 +1076,9 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             if !s.editor.busy { runner.invalidate_all() }
         }
         if s.transfer.busy {
-            process_transfer(mut s, jobs, reports, stop)
-            if !s.transfer.busy { runner.invalidate_all() }
+            let prior_bytes = s.transfer.sampled_bytes
+            process_transfer(mut s, jobs, reports, stop, copy_bytes)
+            if !s.transfer.busy || prior_bytes != s.transfer.sampled_bytes { runner.invalidate_all() }
         }
         let changed = false
         if s.pane.right {

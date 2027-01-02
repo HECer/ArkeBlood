@@ -45,14 +45,14 @@ def check(root):
         held.seek(262144)
         msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
         try:
-            attempt(src, dst, "0")
+            attempt(src, dst, "0\n262144", "count")
             assert not dst.exists()
         finally:
             msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
     assert src.read_bytes() == data
-    attempt(src, dst)
+    attempt(src, dst, f"1\n{len(data)}", "count")
     assert dst.read_bytes() == data
-    attempt(src, dst, "2")
+    attempt(src, dst, "2\n0", "count")
     attempt(src, dst, "2", "move")
     retry = b / "retry.txt"
     first = a / "before.txt"
@@ -71,7 +71,7 @@ def check(root):
     assert src.read_bytes() == data and not dst.exists()
     tag = b"[ZoneTransfer]\r\nZoneId=4\r\n"
     Path(str(src) + ":Zone.Identifier").write_bytes(tag)
-    attempt(src, dst)
+    attempt(src, dst, f"1\n{len(data)}", "count")
     assert Path(str(dst) + ":Zone.Identifier").read_bytes() == tag
     dst.unlink()
     extra = Path(str(src) + ":extra")

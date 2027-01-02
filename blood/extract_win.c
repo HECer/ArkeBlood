@@ -441,7 +441,7 @@ int32_t arke_pane_chunk(uint64_t src, uint64_t dst, uint8_t *buf, size_t n) {
     DWORD got, written;
     if (!ReadFile((HANDLE)(uintptr_t)src,buf,(DWORD)n,&got,NULL)) return -1;
     if (!got) return 0;
-    return WriteFile((HANDLE)(uintptr_t)dst,buf,got,&written,NULL) && written==got ? 1 : -1;
+    return WriteFile((HANDLE)(uintptr_t)dst,buf,got,&written,NULL) && written==got ? (int32_t)written : -1;
 }
 
 // Preserve the download marker byte-for-byte. Refuse files with unhandled

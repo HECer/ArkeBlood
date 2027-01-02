@@ -22,6 +22,7 @@ fn pack_eligible(s: Browser) -> bool {
 
 fn start_pack(mut s: Browser) {
     if !pack_eligible(s) { return }
+    s.transfer.byte_line = ""
     if s.pane.stamp.len() != 3 || s.pane.selection.names.len() > 20000 {
         s.transfer.message = "Select up to 20,000 items on local NTFS"
         return

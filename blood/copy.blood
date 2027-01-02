@@ -31,6 +31,13 @@ struct TransferReport {
     done: bool = false,
 }
 
+// The transfer worker is the sole writer until its terminal report.
+fn count_written(bytes: std.sync.Atomic<u64>, amount: u64) {
+    let previous = bytes.load(.Acquire)
+    let limit: u64 = 18446744073709551615
+    bytes.store(if amount > limit - previous { limit } else { previous + amount }, .Release)
+}
+
 struct FolderPair { source: str, target: str }
 
 fn child_path(parent: str, name: str) -> str {
@@ -59,7 +66,7 @@ fn check_destination(source: std.sys.Stat, destination: str) needs { std.sys.Fs 
 }
 
 // Descend only into newly created folders. Never merge with an existing tree.
-fn copy_tree(source: str, target: str, stop: std.sync.Atomic<bool>)
+fn copy_tree(source: str, target: str, stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>)
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let output = std.sys.Fs.lstat(target)?
     let seen = Set.new<std.sys.FileId>()
@@ -90,7 +97,7 @@ fn copy_tree(source: str, target: str, stop: std.sync.Atomic<bool>)
                     stack.push(FolderPair { source: move src, target: move dst })
                 }
                 .File => {
-                    let _ = std.sys.Fs.copy_file_with(src, dst, std.sys.CopyOptions { overwrite: .FailIfExists })?
+                    count_written(bytes, std.sys.Fs.copy_file_with(src, dst, std.sys.CopyOptions { overwrite: .FailIfExists })?)
                 }
                 _ => fail std.sys.IoError { kind: .Invalid, path: src.clone() }
             }
@@ -98,7 +105,7 @@ fn copy_tree(source: str, target: str, stop: std.sync.Atomic<bool>)
     }
 }
 
-fn copy_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> bool
+fn copy_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) -> bool
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let src = child_path(job.source, name)
     let info = std.sys.Fs.lstat(src)?
@@ -112,7 +119,7 @@ fn copy_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> boo
         let created = try {
             if directory { std.sys.Fs.create_dir(dst)? }
             else {
-                let _ = std.sys.Fs.copy_file_with(src, dst, std.sys.CopyOptions { overwrite: .FailIfExists })?
+                count_written(bytes, std.sys.Fs.copy_file_with(src, dst, std.sys.CopyOptions { overwrite: .FailIfExists })?)
             }
             true
         } catch {
@@ -120,7 +127,7 @@ fn copy_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> boo
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind: kind, path: path.clone() }
         }
         if created {
-            if directory { copy_tree(src, dst, stop)? }
+            if directory { copy_tree(src, dst, stop, bytes)? }
             return true
         }
         if !job.keep_both && number == 0 { return false }
@@ -130,25 +137,25 @@ fn copy_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> boo
 }
 
 fn transfer_worker(jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Channel<TransferReport>,
-               stop: std.sync.Atomic<bool>) needs { std.sys.Fs, RenameWin } {
+               stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
         let report = TransferReport {}
         if job.panes.take() is .Some(plan) {
             if job.operation == .Inspect { inspect_plan(mut plan, mut report, stop) }
-            else { perform_plan(plan, job.keep_both, mut report, stop, reports) }
+            else { perform_plan(plan, job.keep_both, mut report, stop, reports, bytes) }
             report.panes = .Some(move plan)
         } else if job.operation == .Inspect {
             inspect_batch(job, mut report, stop)
         } else if job.operation == .Recycle || job.operation == .Restore {
             bin_batch(job, mut report, stop, reports)
         } else if job.operation != .Copy {
-            move_batch(job, mut report, stop, reports)
+            move_batch(job, mut report, stop, reports, bytes)
         } else {
             for name in job.names {
                 if stop.load(.Acquire) { break }
                 try {
-                    let copied = copy_entry(job, name, stop)?
+                    let copied = copy_entry(job, name, stop, bytes)?
                     if !stop.load(.Acquire) {
                         if copied { report.copied += 1 } else { report.skipped += 1 }
                     }

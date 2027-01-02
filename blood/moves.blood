@@ -57,7 +57,7 @@ fn move_entry(job: TransferBatch, name: str, stop: std.sync.Atomic<bool>) -> Opt
 }
 
 fn move_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<bool>,
-              reports: std.sync.Channel<TransferReport>) needs { std.sys.Fs, RenameWin } {
+              reports: std.sync.Channel<TransferReport>, bytes: std.sync.Atomic<u64>) needs { std.sys.Fs, RenameWin } {
     let fresh = job.operation == .Move
     let count = if fresh { job.names.len() } else { job.records.len() }
     for i in 0..count {
@@ -69,7 +69,7 @@ fn move_batch(job: TransferBatch, mut r: TransferReport, stop: std.sync.Atomic<b
                 move_entry(job, job.names[i], stop)?
             } else if !stopped && job.records[i].proof is .Some(proof) {
                 let record = job.records[i]
-                let code = checked_attempt(proof, record.source, record.target, true, stop)
+                let code = checked_attempt(proof, record.source, record.target, true, stop, bytes)
                 if code == 0 { fail std.sys.IoError { kind: .Invalid, path: record.source.clone() } }
                 if code == 1 { .Some(record.clone()) } else { .None }
             } else if !stopped && run_move(job.records[i])? {

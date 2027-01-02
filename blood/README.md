@@ -96,7 +96,9 @@ This operation requires two different local NTFS folders. Stop keeps
 completed files and any folders already created. Arke attempts to remove
 the current incomplete file. If closing or removing output fails, the
 batch ends and the status shows which destination to check. For a folder
-copy this is the top-level destination folder.
+copy this is the top-level destination folder. **Bytes written** counts
+successful data writes, including the last partial file even if Stop
+later discards it. It excludes alternate streams and folder metadata.
 
 ## Browse ZIP
 
@@ -339,7 +341,9 @@ and choose **Paste** to skip existing destinations or **Paste keeping both** to
 allocate new names. Pasting beside the source creates a numbered copy when
 necessary. Folder copies always start a new tree and never merge into one.
 
-The worker reports totals for top-level items. **Stop copy** takes effect
+The worker reports totals for top-level items. **Bytes in completed files**
+updates when each file finishes, including files inside folders. A single
+large file can take time before the counter changes. **Stop copy** takes effect
 between files. An active file can finish, and a stopped or failed tree can
 leave a partial copy. The last failing path is shown. Links and special files
 are unsupported, and the copy does not promise Windows metadata or alternate

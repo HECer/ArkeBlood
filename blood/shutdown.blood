@@ -50,6 +50,9 @@ fn draw_close(s: Browser, mut v: ui.View<Action>) {
         else if s.closing_name { s.pane.status.clone() }
         else { s.transfer.message.clone() }
     v.text("result", status, ui.StyleId.none())
+    if s.bundle.path.is_empty() && s.editor.error.is_empty() && !s.closing_name {
+        draw_copy_bytes(s.transfer, mut v)
+    }
     v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
         v.button("stay", "Stay", .Stay)
         if !writing(s) { v.button("ack", "Close window", .Acknowledge) }

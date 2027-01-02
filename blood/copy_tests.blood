@@ -40,16 +40,64 @@ test "copy never replaces an existing file and respects cancellation" {
         std.sys.Fs.make_dir_all("/to")?
         std.sys.write_text("/from/data.txt", "incoming")?
         std.sys.write_text("/to/data.txt", "original")?
+        let bytes = std.sync.Atomic.new<u64>(0)
+        defer { let _ = std.sync.Atomic.into_inner(move bytes) }
         let stop = std.sync.Atomic.new<bool>(false)
         defer { let _ = std.sync.Atomic.into_inner(move stop) }
         let job = TransferBatch { source: "/from", destination: "/to", names: ["data.txt"], keep_both: false }
-        assert !copy_entry(job, "data.txt", stop)?
+        assert !copy_entry(job, "data.txt", stop, bytes)?
+        assert bytes.load(.Acquire) == 0
         job.keep_both = true
-        assert copy_entry(job, "data.txt", stop)?
+        assert copy_entry(job, "data.txt", stop, bytes)?
         assert std.sys.Fs.read_text("/to/data.txt")? == "original"
         assert std.sys.Fs.read_text("/to/data - Copy.txt")? == "incoming"
         stop.store(true, .Release)
-        assert !copy_entry(job, "data.txt", stop)?
+        assert !copy_entry(job, "data.txt", stop, bytes)?
         assert !std.sys.Fs.exists("/to/data - Copy (2).txt")?
+        assert bytes.load(.Acquire) == 8
+        count_written(bytes, 18446744073709551615)
+        assert bytes.load(.Acquire) == 18446744073709551615
+    }
+}
+
+test "A full report queue retains final copy bytes and the next job resets them" {
+    let s = transfer_fixture()
+    let jobs = std.sync.Channel.new<TransferBatch>(1)
+    defer std.sync.Channel.release(move jobs)
+    let reports = std.sync.Channel.new<TransferReport>(1)
+    defer std.sync.Channel.release(move reports)
+    let stop = std.sync.Atomic.new<bool>(true)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    let bytes = std.sync.Atomic.new<u64>(262145)
+    defer { let _ = std.sync.Atomic.into_inner(move bytes) }
+    s.transfer.busy = true
+    s.transfer.across = true
+    assert reports.try_send(TransferReport { done: true, stopped: true }) is .Ok(_)
+    assert reports.try_send(TransferReport {}) is .Err(_)
+    process_transfer(mut s, jobs, reports, stop, bytes)
+    assert !s.transfer.busy && s.transfer.byte_line == "Bytes written · 262145"
+    s.transfer.across = false
+    s.transfer.busy = true
+    s.transfer.job = .Some(TransferBatch { source: "a", destination: "b", names: ["one"], keep_both: false })
+    process_transfer(mut s, jobs, reports, stop, bytes)
+    assert !stop.load(.Acquire) && bytes.load(.Acquire) == 0
+    assert s.transfer.byte_line == "Bytes in completed files · 0"
+    count_written(bytes, 1)
+    process_transfer(mut s, jobs, reports, stop, bytes)
+    assert s.transfer.byte_line == "Bytes in completed files · 1"
+    // The undrained job slot forces a dispatch failure.
+    s.transfer.job = .Some(TransferBatch { source: "a", destination: "b", names: ["two"], keep_both: false })
+    process_transfer(mut s, jobs, reports, stop, bytes)
+    assert !s.transfer.busy && s.transfer.byte_line.is_empty()
+    assert s.transfer.message == "Transfer unavailable"
+    let _ = jobs.try_recv()
+}
+
+test "Planning a ZIP clears the previous copy count" {
+    if std.os.target() is .Windows {
+        let s = transfer_fixture()
+        s.transfer.byte_line = "Bytes written · 1"
+        start_pack(mut s)
+        assert s.transfer.byte_line.is_empty()
     }
 }
