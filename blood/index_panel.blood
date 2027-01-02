@@ -63,9 +63,13 @@ fn index_button(mut s: Browser, cmd: IndexButton) {
             if cmd == .Previous && p.first >= PAGE_SIZE { p.first -= PAGE_SIZE }
             if cmd == .Search && !p.draft.trim().is_empty() && !config.roots.is_empty() {
                 reset_index_results(mut p)
-                p.query = p.draft.trim().clone()
-                p.due = 0
-                p.error = ""
+                if clauses(p.draft).content is .Some(_) {
+                    p.error = "Use Filter or Search subfolders to search file contents."
+                } else {
+                    p.query = p.draft.trim().clone()
+                    p.due = 0
+                    p.error = ""
+                }
             }
             if p.writer && p.latest.status != 0 {
                 match cmd {

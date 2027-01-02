@@ -199,6 +199,18 @@ images and video are still pending.
 
 Choose **Search**, enter a query, then choose **Filter** for this folder or
 **Search subfolders** for a recursive scan. Combine terms with spaces.
+
+To find a phrase inside a text file, try `content:"due date" ext:txt`.
+Use **Filter** or **Search subfolders** on a local Windows NTFS drive.
+Only the last content term applies. A blank value gives no results.
+The phrase must occur on one line. Case is ignored and accents matter.
+The app reads UTF-8 and BOM-marked UTF-16 again on every search, even
+when names were previously indexed. It skips links, offline files,
+files open for writing and unsupported binary formats. Close writers
+and choose **Refresh** to retry. Large files can take time because
+the whole file is validated. Saved locations only search metadata.
+
+To search by name, combine the following conditions.
 For example, `^report ext:pdf;txt !draft` finds PDF and text files starting
 with report and excludes draft names. Also supported are `folder:`, `file:`,
 wildcards, a trailing `$` for suffixes and a leading apostrophe for a literal

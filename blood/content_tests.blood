@@ -1,0 +1,19 @@
+namespace arke
+
+test "Content clauses keep quoted spaces and never broaden a blank final query" {
+    for recursive in [false, true] {
+        let terms = parse_clauses("report CONTENT:\"  Due  Date \" ext:txt", recursive)
+        assert (terms.content ?? "missing") == "due  date"
+        assert terms.names.len() == 1
+        assert terms.extensions.len() == 1
+        let empty = parse_clauses("content:secret content:\"\"", recursive)
+        assert (empty.content ?? "missing") == ""
+        assert parse_clauses("\"content:report\"", recursive).content is .None
+        assert parse_clauses("!content:report", recursive).content is .None
+    }
+}
+
+test "Text search permits SVG and unknown text but excludes document containers" {
+    for key in ["file.svg", "test.blood", "readme", "report.log"] { assert searchable_text(key) }
+    for key in ["app.exe", "doc.pdf", "data.zip", "file.docx", "image.png"] { assert !searchable_text(key) }
+}

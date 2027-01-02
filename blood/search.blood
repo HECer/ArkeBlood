@@ -40,6 +40,7 @@ fn predicate(word: str) -> Predicate {
 }
 
 struct Query {
+    content: Option<str> = .None,
     fast_attributes: bool = false,
     relative_term: str = "",
     leaf_term: str = "",
@@ -96,6 +97,10 @@ fn timed_clauses(text: str, recursive: bool, clock: SearchClock) -> Query {
         let negative = token.starts_with("!") && token.len() > 1
         let start: u64 = if negative { 1 } else { 0 }
         let word = token[start..token.len()].clone()
+        if !negative && word.starts_with("content:") {
+            terms.content = .Some(word[8..word.len()].clone().replace("\"", "").trim().clone())
+            continue
+        }
         // Standalone filters constrain the result even before a path term.
         // As in Query::apply_filter, the last explicit kind wins.
         if word == "file:" || word == "folder:" {
@@ -285,6 +290,7 @@ fn skip_tree(key: str) -> bool {
 }
 
 struct SearchResults {
+    unreadable: u64 = 0,
     index: Option<SearchIndex> = .None,
     reused: bool = false,
     unavailable: u64 = 0,
@@ -480,6 +486,9 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: Se
     let terms = timed_clauses(spec.text, spec.recursive, clock)
     terms.fast_attributes = clock.native && local_address(root, .Windows)
     if clock.failed && terms.modified is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: root.clone() } }
+    if terms.content is .Some(needle) {
+        return search_text(root, terms, needle, spec.recursive, options, current, generation)?
+    }
     if current.load(.Acquire) != generation { return SearchResults {} }
     if move prior is .Some(index) {
         let hits = query_index(root, terms, index, current, generation)

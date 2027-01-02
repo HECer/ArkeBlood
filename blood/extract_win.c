@@ -1019,6 +1019,106 @@ int32_t arke_index_next(uint64_t value, WCHAR *leaf, size_t capacity, uint64_t *
     }
 }
 
+// Keep every checked ancestor pinned until enumeration and reads finish.
+// IndexCursor is first so arke_index_next can consume the same buffer.
+typedef struct {
+    IndexCursor cursor;
+    size_t count;
+    HANDLE chain[256];
+} ContentDir;
+
+static int content_regular(HANDLE h, int directory) {
+    FILE_ATTRIBUTE_TAG_INFO info;
+    return regular(h,directory) &&
+        GetFileInformationByHandleEx(h,FileAttributeTagInfo,&info,sizeof(info)) &&
+        !(info.FileAttributes & (INDEX_SKIP_ATTRIBUTES|FILE_ATTRIBUTE_DEVICE));
+}
+
+void arke_content_end(uint64_t value) {
+    ContentDir *dir=(ContentDir*)(uintptr_t)value;
+    while (dir->count) CloseHandle(dir->chain[--dir->count]);
+    free(dir);
+}
+
+uint64_t arke_content_dir(const WCHAR *path, uint64_t low, uint64_t high) {
+    if (!path || !((path[0]>='A' && path[0]<='Z') || (path[0]>='a' && path[0]<='z')) ||
+        path[1]!=':' || path[2]!='\\' || wcspbrk(path+3,L":/")) return 0;
+    WCHAR drive[]={path[0],':',0}, root[]={path[0],':','\\',0}, device[512], fs[32];
+    if (!QueryDosDeviceW(drive,device,512) || wcsncmp(device,L"\\Device\\HarddiskVolume",22) ||
+        GetDriveTypeW(root)!=DRIVE_FIXED) return 0;
+    ContentDir *dir=calloc(1,sizeof(*dir));
+    if (!dir) return 0;
+    const WCHAR *part=path+3;
+    HANDLE h=CreateFileW(root,DIR_ACCESS|(*part ? 0 : FILE_LIST_DIRECTORY),
+        FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS|OPEN_LINK|FILE_FLAG_OPEN_NO_RECALL,NULL);
+    if (h==INVALID_HANDLE_VALUE) goto fail;
+    dir->chain[dir->count++]=h;
+    if (!GetVolumeInformationByHandleW(h,NULL,0,NULL,NULL,NULL,fs,32) ||
+        wcscmp(fs,L"NTFS") || !content_regular(h,1)) goto fail;
+    while (*part) {
+        size_t n=wcscspn(part,L"\\");
+        if (!n || n>255 || part[n-1]=='.' || part[n-1]==' ' || dir->count>=256) goto fail;
+        WCHAR leaf[256];
+        memcpy(leaf,part,n*sizeof(WCHAR));
+        leaf[n]=0;
+        part+=n;
+        if (*part) part++;
+        h=relative(h,leaf,DIR_ACCESS|(*part ? 0 : FILE_LIST_DIRECTORY),
+            FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,0x00400000,NULL);
+        if (!h) goto fail;
+        dir->chain[dir->count++]=h;
+        if (!content_regular(h,1)) goto fail;
+    }
+    uint64_t id[3];
+    if (!exact_path(h,path) || !identity(h,id) ||
+        ((low || high) && (low!=id[1] || high!=id[2]))) goto fail;
+    dir->cursor.directory=h;
+    return (uintptr_t)dir;
+fail:
+    arke_content_end((uintptr_t)dir);
+    return 0;
+}
+
+static int content_info(HANDLE h, uint64_t *info) {
+    FILE_BASIC_INFO basic;
+    LARGE_INTEGER size;
+    if (!content_regular(h,0) || !GetFileSizeEx(h,&size) || size.QuadPart<0 ||
+        !GetFileInformationByHandleEx(h,FileBasicInfo,&basic,sizeof(basic))) return 0;
+    info[0]=size.QuadPart;
+    info[1]=basic.LastWriteTime.QuadPart;
+    info[2]=basic.ChangeTime.QuadPart;
+    return 1;
+}
+
+uint64_t arke_content_open(uint64_t value, const WCHAR *path, uint64_t low, uint64_t high,
+                           uint64_t *info, size_t count) {
+    ContentDir *dir=(ContentDir*)(uintptr_t)value;
+    const WCHAR *leaf=wcsrchr(path,L'\\');
+    if (!leaf || !*++leaf || wcschr(leaf,L':') || count!=3 ||
+        leaf[wcslen(leaf)-1]=='.' || leaf[wcslen(leaf)-1]==' ') return 0;
+    HANDLE h=relative(dir->cursor.directory,leaf,FILE_READ_DATA|FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ,FILE_OPEN,0x00400000|FILE_NON_DIRECTORY_FILE|FILE_SEQUENTIAL_ONLY,NULL);
+    if (!h) return 0;
+    uint64_t id[3];
+    if (content_info(h,info) && identity(h,id) && id[1]==low && id[2]==high &&
+        exact_path(h,path)) return (uintptr_t)h;
+    CloseHandle(h);
+    return 0;
+}
+
+int32_t arke_content_read(uint64_t value, BYTE *buffer, size_t count) {
+    DWORD got;
+    return count<=65536 && ReadFile((HANDLE)(uintptr_t)value,buffer,(DWORD)count,&got,NULL)
+        ? (int32_t)got : -1;
+}
+
+int32_t arke_content_stable(uint64_t value, const uint64_t *info, size_t count) {
+    uint64_t after[3];
+    return count==3 && content_info((HANDLE)(uintptr_t)value,after) &&
+        !memcmp(info,after,sizeof(after));
+}
+
 // Ordinary search only. Never use these path attributes as an identity
 // proof, to authorize access or in place of the persistent index probe.
 typedef struct {

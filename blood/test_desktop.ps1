@@ -323,6 +323,9 @@ public static class ArkeInput {
         }
         Wait-Control 'Search indexed locations'
         if (Find-Control 'Confirm indexing') { throw 'Confirmation remained open after enrolling' }
+        Set-NameField 'content:secret' 'Search indexed locations'
+        Invoke-Control 'Search index'
+        Wait-Control 'Use Filter or Search subfolders to search file contents.'
         Set-NameField 'ext:txt' 'Search indexed locations'
         Invoke-Control 'Search index'
         Wait-Control 'Next'
@@ -818,6 +821,12 @@ public static class ArkeInput {
     Set-NameField 'resume ext:txt' 'Search names'
     Invoke-Control Filter
     Wait-Control '1 item'
+    Wait-Control 'Select résumé.txt'
+    Set-NameField 'content:absent ext:txt' 'Search names'
+    Invoke-Control Filter
+    Wait-Control '0 items'
+    Set-NameField 'content:"source bytes" ext:txt' 'Search names'
+    Invoke-Control Filter
     Wait-Control 'Select résumé.txt'
     Invoke-Control 'Close search'
     Wait-Control 'Select renamed'

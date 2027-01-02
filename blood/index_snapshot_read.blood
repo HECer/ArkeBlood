@@ -95,7 +95,7 @@ fn next_snapshot_row(mut cursor: SnapshotCursor, opts: ListingOptions, terms: Qu
 // configuration. A denied or replaced result invalidates the root query.
 fn query_snapshot(store: IndexCache, revision: u64, root: IndexedRoot, opts: ListingOptions,
                   terms: Query, stop: std.sync.Atomic<bool>) -> Option<IndexMatches> needs { RenameWin } {
-    if stop.load(.Acquire) || !current_enrollment(store, revision, root, false) { return .None }
+    if terms.content is .Some(_) || stop.load(.Acquire) || !current_enrollment(store, revision, root, false) { return .None }
     let file = RenameWin.snapshot_open(store.handles, root.id, 0)
     if file == 0 { return .None }
     defer { let _ = RenameWin.zip_close(file, 0) }

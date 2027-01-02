@@ -11,6 +11,7 @@ Package {
             "arke_snapshot_open", "arke_snapshot_read", "arke_snapshot_write", "arke_snapshot_crc", "arke_snapshot_publish",
             "arke_index_watch", "arke_index_poll", "arke_index_unwatch", "GetTickCount64", "arke_index_pressure",
             "arke_index_dir", "arke_index_next", "arke_index_end",
+            "arke_content_dir", "arke_content_end", "arke_content_open", "arke_content_read", "arke_content_stable",
             "arke_cache_open", "arke_cache_close", "arke_cache_document",
             "arke_zip_parent", "arke_zip_create", "arke_zip_mark", "arke_zip_write",
             "arke_zip_close", "arke_zip_directory", "arke_zip_unique",

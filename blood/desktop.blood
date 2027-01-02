@@ -199,7 +199,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
             .None
         } else if !request.query.text.is_empty() {
             let prior = request.index.take()
-            if !request.branches.is_empty() {
+            if !request.branches.is_empty() && clauses(request.query.text).content is .None {
                 if prior.take() is .Some(index) {
                     prior = update_index(request.path, request.options, request.branches, move index, current, request.generation)
                 }
@@ -213,6 +213,7 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
             if found.capped { notice = "Limited to $SEARCH_LIMIT results" }
             if found.skipped > 0 { notice = "$notice  Skipped ${found.skipped} folders" }
             if found.unavailable > 0 { notice = "$notice  Unavailable sizes: ${found.unavailable}" }
+            if found.unreadable > 0 { notice = "$notice  Skipped ${found.unreadable} unreadable entries. Refresh to retry." }
             .Some(move found.items)
         } else {
             let raw = std.sys.Fs.list(request.path)?

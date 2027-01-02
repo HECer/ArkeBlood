@@ -1,0 +1,152 @@
+namespace arke
+
+fn searchable_text(key: str) -> bool {
+    let ext = std.path.extension(key) ?? ""
+    if ext == "svg" { return true }
+    match file_group(ext) {
+        .Code | .Unknown => true
+        .Document => match ext {
+            "csv" | "log" | "markdown" | "md" | "nfo" | "rst" | "tsv" | "txt" => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+// Keep four bytes of lookahead so a scalar or CRLF can finish on the
+// preceding page. Validate even after a hit to reject malformed tails.
+fn stream_contains(file: u64, size: u64, needle: str, current: std.sync.Atomic<u64>,
+                   generation: u64) -> Option<bool> needs { RenameWin } {
+    let block = Vec.filled<u8>(65540, 0)
+    let remaining = size
+    let used: u64 = 0
+    let first = true
+    let encoding = Encoding.Utf8
+    let suffix = ""
+    let found = false
+    while remaining > 0 || used > 0 {
+        if current.load(.Acquire) != generation { return .None }
+        while used < 65540 && remaining > 0 {
+            let count = 65540 - used
+            if count > 65536 { count = 65536 }
+            if count > remaining { count = remaining }
+            let got = RenameWin.content_read(file, mut block.items.slice_mut(used, used+count))
+            if got <= 0 || current.load(.Acquire) != generation { return .None }
+            used += got.to_u64()
+            remaining -= got.to_u64()
+        }
+        if first {
+            if used >= 2 && block[0] == 255 && block[1] == 254 { encoding = .Little }
+            else if used >= 2 && block[0] == 254 && block[1] == 255 { encoding = .Big }
+            else {
+                let sniff = if used < 8192 { used } else { 8192 }
+                for i in 0..sniff { if block[i] == 0 { return .Some(false) } }
+            }
+        }
+        let end = used
+        if used > 65536 {
+            end = 65536 + crossing(block.view_range(0, 65536), block.view_range(65536, used), encoding)
+        }
+        let page = try { decode_page(block, encoding, first, 0, end)? } catch {
+            std.Malformed { .. } => return .None
+        }
+        if !found {
+            suffix.push(std.text.lower(page))
+            found = suffix.contains(needle)
+            if !found && suffix.len() > needle.len() {
+                let start = suffix.len() - needle.len()
+                while start > 0 && (suffix.byte(start) & 192) == 128 { start -= 1 }
+                suffix = suffix[start..suffix.len()].clone()
+            }
+        }
+        first = false
+        used -= end
+        for i in 0..used { block[i] = block[end+i] }
+    }
+    .Some(found)
+}
+
+struct TextEntry { name: str, low: u64, high: u64, attrs: u64 }
+
+fn check_content(cursor: u64, path: str, entry: TextEntry, terms: Query, needle: str,
+                 current: std.sync.Atomic<u64>, generation: u64) -> Option<bool> needs { RenameWin } {
+    let info = Vec.filled<u64>(3, 0)
+    let file = RenameWin.content_open(cursor, pane_path(path), entry.low, entry.high, mut info.items.slice_mut(0, 3))
+    if file == 0 { return .None }
+    defer { let _ = RenameWin.zip_close(file, 0) }
+    if terms.size is .Some(range) && (info[0] < range.low || info[0] > range.high) { return .Some(false) }
+    if terms.modified is .Some(period) && !date_matches(period, filetime_seconds(info[1])) { return .Some(false) }
+    let found = stream_contains(file, info[0], needle, current, generation)
+    if RenameWin.content_stable(file, info.view_of()) != 1 { return .None }
+    found
+}
+
+fn search_text(root: str, terms: Query, needle: str, recursive: bool, options: ListingOptions,
+               current: std.sync.Atomic<u64>, generation: u64) -> SearchResults
+    needs { RenameWin } fails { std.sys.IoError } {
+    let result = SearchResults {}
+    if needle.is_empty() || needle.contains("\n") || needle.contains("\r") { return result }
+    if !terms.fast_attributes { fail std.sys.IoError { kind: .Invalid, path: root.clone() } }
+    let queue: Vec<TextEntry> = [TextEntry { name: "", low: 0, high: 0, attrs: 16 }]
+    let fallback = Vec.new<Item>()
+    let next: u64 = 0
+    while next < queue.len() && !result.capped {
+        if current.load(.Acquire) != generation { return SearchResults {} }
+        let folder = queue[next].clone()
+        next += 1
+        let path = if folder.name.is_empty() { root.clone() } else { child_path(root, folder.name) }
+        let cursor = RenameWin.content_dir(pane_path(path), folder.low, folder.high)
+        if cursor == 0 {
+            if folder.name.is_empty() { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+            result.skipped += 1
+            continue
+        }
+        defer { RenameWin.content_end(cursor) }
+        let include = terms.folders.is_empty() ||
+            matches_words(terms.folders, std.text.lower(path).replace("\\", "/"), .Dir, false)
+        let inherited = include && parent_hit(terms, folder.name)
+        let name = Vec.filled<u16>(256, 0)
+        let data = Vec.filled<u64>(4, 0)
+        let entries = Vec.new<TextEntry>()
+        loop {
+            if current.load(.Acquire) != generation { return SearchResults {} }
+            let n = RenameWin.index_next(cursor, mut name.items.slice_mut(0, 256), mut data.items.slice_mut(0, 4))
+            if n == 0 { break }
+            if n == -2 { result.unreadable += 1; continue }
+            if n < 0 { result.skipped += 1; break }
+            let leaf = std.sys.utf16_to_utf8(name.slice(0, n.to_u64())) ?? ""
+            if leaf.is_empty() { result.unreadable += 1; continue }
+            entries.push(TextEntry { name: move leaf, low: data[0], high: data[1], attrs: data[3] })
+        }
+        entries.sort_by(|a: TextEntry, b: TextEntry| -> Ordering { a.name.cmp(b.name) })
+        for entry in entries {
+            if current.load(.Acquire) != generation { return SearchResults {} }
+            let hidden = (entry.attrs & 2) != 0 || (options.dot_hidden && entry.name.starts_with("."))
+            if hidden && !options.show_hidden { continue }
+            let key = std.text.lower(entry.name)
+            let relative = if folder.name.is_empty() { entry.name.clone() } else { child_path(folder.name, entry.name) }
+            if (entry.attrs & 16) != 0 {
+                if recursive && !skip_tree(key) {
+                    queue.push(TextEntry { name: move relative, low: entry.low, high: entry.high, attrs: entry.attrs })
+                }
+                continue
+            }
+            if !include || !searchable_text(key) { continue }
+            let exact = accepts_leaf(terms, key, .File, false, inherited)
+            if !exact && (recursive || !result.items.is_empty() || !accepts(terms, key, .File, true)) { continue }
+            let hit = check_content(cursor, child_path(path, entry.name), entry, terms, needle, current, generation)
+            if hit is .None { result.unreadable += 1; continue }
+            if hit is .Some(matched) && !matched { continue }
+            if recursive && result.items.len() == SEARCH_LIMIT { result.capped = true; break }
+            let item = Item { name: move relative, key: move key, kind: .File, hidden: hidden }
+            if exact { result.items.push(move item) } else { fallback.push(move item) }
+        }
+    }
+    if current.load(.Acquire) != generation { return SearchResults {} }
+    if result.items.is_empty() && !fallback.is_empty() {
+        result.similar = true
+        result.items = move fallback
+    }
+    result.items.sort_by(by_name)
+    result
+}

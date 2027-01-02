@@ -29,6 +29,7 @@ fn index_search_all(mut reply: IndexReply, store: IndexCache, latest: ConfigRead
     if latest.status != 1 || text.trim().is_empty() { return }
     let clock = search_clock(text, language)
     let terms = timed_clauses(text, true, clock)
+    if terms.content is .Some(_) { return }
     if clock.failed && terms.modified is .Some(_) { return }
     let merged = IndexMatches {}
     for root in latest.config.roots {

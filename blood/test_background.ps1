@@ -445,10 +445,12 @@ fn main() {
     if ($Suite -in 'SearchBench','SearchPinyin','All') {
         Invoke-Checked blood build arke.search_bench.main --release -o search_bench.exe
         Invoke-Checked python -B test_dates.py
+        Invoke-Checked python -B test_content.py
         if ($Suite -eq 'SearchPinyin') {
             $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
             if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
             Invoke-Checked python -B compare_search.py --pinyin ./search_bench.exe $reference
+            Invoke-Checked python -B test_content.py $reference
         } else {
             Invoke-Checked python -B compare_search.py --pinyin ./search_bench.exe
         }

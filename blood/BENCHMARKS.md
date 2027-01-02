@@ -1005,3 +1005,26 @@ Unicode 2 components: Rust 0 Before and Blood 128
 ASCII 3 components: Rust 128 Before and Blood 128
 ASCII 2 components: Rust 128 Before and Blood 128
 ```
+
+## Windows text content search
+
+Run `SearchBaseline` once for the frozen Rust service at `00edfa53`,
+then `SearchPinyin` in the private desktop driver. The latter also
+runs `test_content.py` against both release hosts. Each measured
+process executes two fresh recursive scans of 128 UTF-8 files across
+eight folders. A quoted phrase spans the 64 KiB boundary in 26 files.
+The second query restricts the extension and has no matches. Verify
+all paths and multiplicities for each query in each run. After one
+warm-up per host, alternate first position for six pairs.
+
+| Host | Six elapsed times in ms | Median ms |
+| --- | --- | ---: |
+| Rust | 62.48, 61.65, 60.03, 66.33, 64.83, 72.17 | 63.65 |
+| Blood | 151.48, 142.55, 135.29, 150.98, 163.46, 146.92 | 148.95 |
+
+Blood took 2.34 times as long on this workload. Blood validates to EOF
+and holds checked handles open during reads. These timings include
+process launch and result output. They do not measure UI latency or
+isolate the cost of those checks. Two discarded ASCII folding trials
+gave Rust/Blood medians of 80.23/184.45 and 118.01/300.67 ms on the
+same actively used machine. Neither showed a consistent gain.
