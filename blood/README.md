@@ -344,6 +344,12 @@ other readers and choose **Retry or rebuild**.
 
 ## Create and rename
 
+With focus in the local file list and search closed, press **Ctrl+Shift+N**
+for a new folder or **F2** to rename one selected item. **Delete** and
+**Ctrl+D** open the Windows Recycle Bin confirmation. **Shift+Delete**
+has no action. **Ctrl+Z** undoes a move and **Ctrl+Y** or **Ctrl+Shift+Z**
+redoes one. These history keys apply only to moves in this session.
+
 Choose **New folder** or select one item and choose **Rename**. The editor
 checks Windows naming rules and the 255 UTF-16 unit limit. Save runs on a
 worker. If the destination already exists, the editor stays open so you can

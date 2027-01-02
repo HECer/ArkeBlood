@@ -83,6 +83,55 @@ fn press_list_key(mut s: Browser, key: ui.KeyIn, mods: ui.Mods) {
     handle(mut s, .ListInput { pane: s.pane.id, revision: s.pane.revision, event: move event })
 }
 
+test "list file commands use the selected name and never bypass recycle confirmation" {
+    let s = transfer_fixture()
+    press_list_key(mut s, .F { n: 2 }, ui.Mods {})
+    assert s.editor.open && s.editor.original == "a"
+    handle(mut s, .Dismiss)
+    press_list_key(mut s, .Char { ch: 110 }, ui.Mods { cmd: true, shift: true })
+    assert s.editor.open && s.editor.original.is_empty()
+    handle(mut s, .Dismiss)
+    press_list_key(mut s, .Delete, ui.Mods { shift: true })
+    assert !s.transfer.busy
+    if std.os.target() is .Windows {
+        press_list_key(mut s, .Delete, ui.Mods {})
+        assert s.transfer.busy && s.transfer.operation == .Inspect
+        assert s.transfer.confirm_names == ["a"]
+    }
+}
+
+test "list shortcuts ignore search, address editing, repeats and stale rows" {
+    let s = transfer_fixture()
+    let rename = ui.KeyIn.F { n: 2 }
+    s.pane.query.recursive = true
+    press_list_key(mut s, rename, ui.Mods {})
+    press_list_key(mut s, .Char { ch: 100 }, ui.Mods { cmd: true })
+    s.pane.query.recursive = false
+    s.pane.editing_path = true
+    press_list_key(mut s, rename, ui.Mods {})
+    s.pane.editing_path = false
+    let held = test_input(.Key { key: rename, repeat: true }, ui.Mods {})
+    handle(mut s, .ListInput { pane: s.pane.id, revision: 8, event: move held })
+    let old = test_input(.Key { key: rename, repeat: false }, ui.Mods {})
+    handle(mut s, .ListInput { pane: s.pane.id, revision: 7, event: move old })
+    assert !s.editor.open && !s.transfer.busy
+}
+
+test "list move shortcuts follow undo and both redo bindings" {
+    let s = transfer_fixture()
+    s.transfer.history_revision = 7
+    s.transfer.undo.push(MoveGroup { records: [example_move("a")] })
+    press_list_key(mut s, .Char { ch: 122 }, ui.Mods { cmd: true })
+    assert s.transfer.busy && s.transfer.operation == .Undo
+    for shift in [true, false] {
+        let r = transfer_fixture()
+        r.transfer.redo.push(MoveGroup { records: [example_move("a")] })
+        let ch: u32 = if shift { 122 } else { 121 }
+        press_list_key(mut r, .Char { ch: ch }, ui.Mods { cmd: true, shift: shift })
+        assert r.transfer.busy && r.transfer.operation == .Redo
+    }
+}
+
 test "local list clicks and keys reverse ranges from a fixed anchor" {
     list_sequence(false)
 }

@@ -4,6 +4,23 @@ fn motion_key(key: ui.KeyIn) -> bool {
     key == .Up || key == .Down || key == .Home || key == .End || key == .PageUp || key == .PageDown
 }
 
+fn file_shortcut(key: ui.KeyIn, mods: ui.Mods, history: u64) -> Option<Action> {
+    if mods.opt { return .None }
+    if mods.cmd {
+        if key is .Char { ch: 122 } {
+            if mods.shift { return .Some(.RedoMove { revision: history }) }
+            return .Some(.UndoMove { revision: history })
+        }
+        if mods.shift && key is .Char { ch: 110 } { return .Some(.NewFolder) }
+        if !mods.shift && key is .Char { ch: 121 } { return .Some(.RedoMove { revision: history }) }
+        if !mods.shift && key is .Char { ch: 100 } && std.os.target() is .Windows { return .Some(.AskRecycle) }
+    } else if !mods.shift && !mods.ctrl {
+        if key is .F { n: 2 } { return .Some(.Rename) }
+        if key == .Delete && std.os.target() is .Windows { return .Some(.AskRecycle) }
+    }
+    .None
+}
+
 fn list_keys(mut v: ui.View<Action>, p: Pane) {
     let id = p.id
     let rev = p.revision
@@ -17,7 +34,8 @@ fn list_keys(mut v: ui.View<Action>, p: Pane) {
         if event.kind is .Key { key, repeat } {
             if event.mods.cmd && (key == .PageUp || key == .PageDown) { return .Pass }
             if event.mods.opt && !(key == .Space && event.mods.cmd) { return .Pass }
-            if motion_key(key) || key == .Escape || key == .Enter || key == .Space ||
+            if file_shortcut(key, event.mods, 0) is .Some(_) ||
+                motion_key(key) || key == .Escape || key == .Enter || key == .Space ||
                 (event.mods.cmd && key is .Char { ch: 97 }) {
                 if repeat && !motion_key(key) { return .Take }
                 return .Send(.ListInput { pane: id, revision: rev, event: move event })
@@ -44,7 +62,14 @@ fn list_input(mut s: Browser, id: u64, revision: u64, event: ui.InputEvent) {
         handle(mut s, .Clear)
         return
     }
-    if event.kind is .Key { key, .. } {
+    if event.kind is .Key { key, repeat } {
+        if file_shortcut(key, event.mods, s.transfer.history_revision) is .Some(action) {
+            if !repeat && s.pane.ready && (!s.pane.loading || s.pane.refreshing) &&
+                !s.transfer.busy && !s.pane.search_open && !s.pane.editing_path && !s.pane.query.recursive {
+                handle(mut s, action)
+            }
+            return
+        }
         if key == .Escape {
             if s.pane.loading && !s.pane.refreshing { handle(mut s, .Cancel) }
             else if s.pane.editing_path { handle(mut s, .EscapePath) }

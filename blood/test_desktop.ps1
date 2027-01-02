@@ -390,6 +390,14 @@ public static class ArkeInput {
         Wait-Control 'Deselect item1.txt'
         Send-BrowserKey 27
         Wait-Control 'Select item1.txt'
+        Send-BrowserKey 36
+        Wait-Control 'Deselect item1.txt'
+        Send-BrowserKey 0x71 # F2 opens the editor for the selected row.
+        Wait-Control 'Rename item1.txt'
+        Invoke-Control Cancel
+        Wait-Control 'Deselect item1.txt'
+        Invoke-Control Clear
+        Wait-Control 'Select item1.txt'
         Invoke-Control Up
         Wait-Control 'Deselect 資料'
         Invoke-Control Clear
