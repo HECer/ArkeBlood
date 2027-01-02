@@ -7,7 +7,7 @@ struct SearchClock { now: i64 = 0, offset: i64 = 0, failed: bool = false, langua
 struct DateRange { low: i64 = std.i64.MIN, high: i64 = std.i64.MAX }
 
 fn search_clock(text: str, lang: Language) -> SearchClock needs { std.sys.Clock } {
-    if !text.contains(":") { return SearchClock {} }
+    if !text.contains(":") { return SearchClock { native: std.os.target() is .Windows } }
     let stamp = std.sys.Clock.wall()
     let offset = try { std.sys.Clock.zone_offset(stamp)? } catch {
         std.sys.IoError { .. } => return SearchClock { failed: true, language: lang }

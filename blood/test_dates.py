@@ -1,11 +1,63 @@
 """Run date predicates over real directory timestamps and a reused name index."""
+import ctypes
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 
+def compare_enumeration():
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp) / "école 資料"
+        root.mkdir()
+        (root / "empty").mkdir()
+        (root / "文档").mkdir()
+        (root / "文档" / "report.txt").touch()
+        for name in ("Z.txt", "a.txt", "résumé2.txt", "résumé10.txt", "🌷.txt", ".dot", "secret.txt"):
+            (root / name).touch()
+        hidden = root / "secret.txt"
+        if not ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 2):
+            raise ctypes.WinError()
+
+        def verify():
+            outputs = []
+            for mode in ("sdk", "scan", "index"):
+                result = subprocess.run([Path(__file__).with_name("search_bench.exe"), root,
+                                         mode, "file:", "folder:", "resume", "ext:txt size:empty"],
+                                        capture_output=True, encoding="utf-8", check=True, timeout=30,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                outputs.append(result.stdout)
+            if len(set(outputs)) != 1:
+                raise AssertionError(outputs)
+            for expected in ("文档\\report.txt", "🌷.txt", ".dot", "empty", "résumé2.txt"):
+                if expected not in outputs[0].splitlines():
+                    raise AssertionError((expected, outputs[0]))
+            if "secret.txt" in outputs[0] or "outside.txt" in outputs[0]:
+                raise AssertionError(outputs[0])
+
+        verify()
+        target = root.parent / "outside"
+        target.mkdir()
+        (target / "outside.txt").touch()
+        link = root / "link"
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except OSError as error:
+            if error.winerror != 1314:
+                raise
+            print("Directory link comparison skipped without symlink privilege")
+        else:
+            try:
+                verify()
+            finally:
+                if link.is_symlink() and link.resolve() == target.resolve():
+                    link.unlink()
+            print("Directory link fallback matched the SDK")
+        print("Windows search enumeration matched the SDK")
+
+
 def main():
+    compare_enumeration()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         folder = root / "archive"

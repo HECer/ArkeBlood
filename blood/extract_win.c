@@ -1038,14 +1038,21 @@ uint64_t arke_search_start(const WCHAR *pattern) {
 
 int32_t arke_search_next(uint64_t cursor, WCHAR *name, size_t capacity, uint64_t *out, size_t words) {
     SearchCursor *search = (SearchCursor *)(uintptr_t)cursor;
-    if (!search || !name || !out || words != 2) return -1;
+    if (!search || !name || !out || (words != 2 && words != 3)) return -1;
     WIN32_FIND_DATAW *data = &search->data;
     if (search->started && !FindNextFileW(search->handle, data))
         return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
     search->started = 1;
-    if (data->dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return -2;
+    if (words == 2) {
+        if (data->dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return -2;
+    } else {
+        if (!wcscmp(data->cFileName, L".") || !wcscmp(data->cFileName, L"..")) return -2;
+        if (data->dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE |
+            FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) return -1;
+        out[2] = data->dwFileAttributes;
+    }
     size_t n = wcslen(data->cFileName);
-    if (!n || n > capacity) return -2;
+    if (!n || n > capacity) return -1;
     memcpy(name, data->cFileName, n * sizeof(WCHAR));
     out[0] = ((uint64_t)data->nFileSizeHigh << 32) | data->nFileSizeLow;
     out[1] = ((uint64_t)data->ftLastWriteTime.dwHighDateTime << 32) | data->ftLastWriteTime.dwLowDateTime;

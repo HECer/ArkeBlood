@@ -88,6 +88,8 @@ pub fn arke.profile_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sy
                             "cache-doc-query-han" => "bg ext:pdf"
                             "cache-doc-query-mixed" => "dir/xing hang"
                             "cache-doc-query-alt" => "dir/hang"
+                            "cache-doc-query-plain" => "resume ext:pdf"
+                            "cache-doc-query-accent" => "résumé ext:pdf"
                             _ => "ext:txt"
                         }
                         code = 0

@@ -1,0 +1,84 @@
+namespace arke
+
+// One lowercase ASCII base per code point. A dot leaves the scalar
+// unchanged. These ranges cover common Latin and Vietnamese diacritics.
+fn latin_base(c: std.text.Char) -> u8 {
+    if c >= 192 && c <= 383 {
+        let latin = "aaaaaa.ceeeeiiiidnooooo.ouuuuy.saaaaaa.ceeeeiiiidnooooo.ouuuuy.yaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii..jjkk.llllll..llnnnnnn.nnoooooo..rrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+        return latin.byte(c.to_u64()-192)
+    }
+    if c >= 7680 && c <= 7935 {
+        let extended = "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwy....s.aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......"
+        return extended.byte(c.to_u64()-7680)
+    }
+    if c == 417 { return 111 } // ơ
+    if c == 432 { return 117 } // ư
+    46
+}
+
+fn plain_term(text: str) -> bool {
+    if std.text.is_ascii(text) { return true }
+    for c in text.chars() {
+        if (c >= 768 && c <= 879) || latin_base(c) != 46 { return false }
+    }
+    true
+}
+
+struct AccentCache { checked: bool = false, plain: str = "" }
+
+// Called only after a direct miss. An empty result means no alternative.
+fn plain_candidate(key: str, mut cache: AccentCache) {
+    if cache.checked { return }
+    cache.checked = true
+    if std.text.is_ascii(key) { return }
+    let latin = false
+    let i: u64 = 0
+    while i < key.len() {
+        let ch = std.text.decode_char(key, i)
+        let c = ch.c
+        let mapped = latin_base(c)
+        let skip = latin && c >= 768 && c <= 879
+        if skip || mapped != 46 {
+            if cache.plain.is_empty() { cache.plain = key[0..i].clone() }
+            if !skip { std.text.push_char(mut cache.plain, std.text.Char(mapped.to_u32())) }
+        } else if !cache.plain.is_empty() { std.text.push_char(mut cache.plain, c) }
+        if !skip { latin = mapped != 46 || (c >= 97 && c <= 122) }
+        i += ch.len
+    }
+}
+
+fn tail_hit(key: str, terms: Query, mut cache: AccentCache) -> bool {
+    if key.contains(terms.leaf_term) { return true }
+    if !terms.plain_tail { return false }
+    plain_candidate(key, mut cache)
+    !cache.plain.is_empty() && cache.plain.contains(terms.leaf_term)
+}
+
+// The two parts of an inherited path have independent accent sensitivity.
+// Require the prefix and suffix to meet at the same separator.
+fn inherited_hit(terms: Query, path: str) -> bool {
+    if path.contains(terms.relative_term) { return true }
+    if std.text.is_ascii(path) { return false }
+    if terms.plain_parent && terms.plain_tail {
+        let cache = AccentCache {}
+        plain_candidate(path, mut cache)
+        return cache.plain.contains(terms.relative_term)
+    }
+    if !terms.plain_parent && !terms.plain_tail { return false }
+    let split = terms.relative_term.len() - terms.leaf_term.len() - 1
+    let parent = terms.relative_term[0..split]
+    for i in 0..path.len() {
+        if path.byte(i) != 47 { continue }
+        let left = path[0..i]
+        let right = path[i+1..path.len()]
+        let cache = AccentCache {}
+        if terms.plain_parent && right.starts_with(terms.leaf_term) {
+            plain_candidate(left, mut cache)
+            if cache.plain.ends_with(parent) { return true }
+        } else if terms.plain_tail && left.ends_with(parent) {
+            plain_candidate(right, mut cache)
+            if cache.plain.starts_with(terms.leaf_term) { return true }
+        }
+    }
+    false
+}

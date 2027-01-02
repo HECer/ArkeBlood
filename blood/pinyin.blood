@@ -8,6 +8,12 @@ namespace arke
 fn spellings(key: str) -> Vec<str> {
     let output = Vec.new<str>()
     if std.text.is_ascii(key) { return output }
+    // A Latin accent or emoji alone must not allocate a row per scalar.
+    let han = false
+    for ch in key.chars() {
+        if ch >= 19968 && ch <= 40959 { han = true; break }
+    }
+    if !han { return output }
     let readings = Vec.new<str>()
     let found = false
     let multiple: u64 = 0
@@ -57,11 +63,12 @@ fn spellings(key: str) -> Vec<str> {
 // have veto power across all readings, even if the leaf matched directly.
 fn leaf_words(terms: Query, key: str, kind: std.sys.FileKind, similar: bool, inherited: bool) -> bool {
     let tail = !inherited && !terms.leaf_term.is_empty()
-    let direct = !tail || key.contains(terms.leaf_term)
+    let cache = AccentCache {}
+    let direct = !tail || tail_hit(key, terms, mut cache)
     let negative = false
     for clause in terms.names {
         let literal = clause.predicate is .Pattern { .. } || clause.predicate is .Kind { .. }
-        let hit = word_hit(clause, key, kind, similar)
+        let hit = word_hit(clause, key, kind, similar, mut cache)
         if literal {
             if hit == clause.negative { return false }
         } else if clause.negative {
@@ -72,10 +79,11 @@ fn leaf_words(terms: Query, key: str, kind: std.sys.FileKind, similar: bool, inh
     if direct && !negative { return true }
     if std.text.is_ascii(key) { return direct }
     for spelling in spellings(key) {
-        let fits = !tail || spelling.contains(terms.leaf_term)
+        let alternative = AccentCache {}
+        let fits = !tail || tail_hit(spelling, terms, mut alternative)
         for clause in terms.names {
             if clause.predicate is .Pattern { .. } || clause.predicate is .Kind { .. } { continue }
-            let hit = word_hit(clause, spelling, kind, similar)
+            let hit = word_hit(clause, spelling, kind, similar, mut alternative)
             if hit && clause.negative { return false }
             if !hit && !clause.negative { fits = false }
         }

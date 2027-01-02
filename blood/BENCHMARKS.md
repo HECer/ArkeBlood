@@ -1,5 +1,37 @@
 # Windows startup, memory and listing
 
+## Windows recursive scans with accented names
+
+Run `./test_background.ps1 -Suite SearchBaseline` once from this directory,
+then `./test_background.ps1 -Suite SearchAccents`. Use the same Blood SDK
+for both Blood revisions. The fixture has 32 folders with 128 empty files
+each, named `résumé-note-000.txt` through `résumé-note-127.txt`. A process
+submits 20 different queries, each returning 32 exact paths. All three
+engines agree on membership and multiplicity. Each gets one warm-up and
+six measurements, one per permutation. Values are median elapsed ms per
+batch including startup, enumeration, matching, sorting and output.
+
+| Query and mode | Rust 00edfa53 | Blood a11dd770 | Blood with accent matching and Windows enumeration |
+| --- | ---: | ---: | ---: |
+| ASCII suffix, fresh scans | 449.02 | 3623.69 | 339.52 |
+| Full accented name, fresh scans | 350.69 | 3091.53 | 209.02 |
+| ASCII suffix, build and reuse | 49.79 | 158.67 | 63.68 |
+| Full accented name, build and reuse | 53.47 | 161.23 | 45.93 |
+
+Avoiding Unicode lowercasing of already lowercase Latin names had little
+effect and was dropped. Reading ordinary Windows entries with the existing
+directory cursor reduced repeated scan time substantially. Preserve SDK
+ordering before capping results. Discard partial enumeration and use the
+SDK for special entries, links, conversion failures and errors. The test
+driver checks identical output on hidden files, Unicode names and a
+directory link where supported. Pinyin expansion also skips allocations
+for names without Han characters.
+
+Rust still led the ASCII suffix case on a reused index. Machine load
+varied during the comparison. The new full-name fresh-scan samples
+ranged from 151 to 319 ms. These are service measurements on one tree.
+They exclude persistent indexes, UI latency and cold starts.
+
 ## Windows modification date search
 
 From `blood`, run `./test_background.ps1 -Suite SearchBaseline` once

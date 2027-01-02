@@ -814,6 +814,13 @@ public static class ArkeInput {
     $source = Join-Path $root 'résumé.txt'
     [System.IO.File]::WriteAllText($source, 'source bytes')
     Wait-Control 'Select résumé.txt'
+    Invoke-Control Search
+    Set-NameField 'resume ext:txt' 'Search names'
+    Invoke-Control Filter
+    Wait-Control '1 item'
+    Wait-Control 'Select résumé.txt'
+    Invoke-Control 'Close search'
+    Wait-Control 'Select renamed'
     Invoke-Control 'Select résumé.txt'
     Wait-Control 'Deselect résumé.txt'
     Invoke-Control 'Select renamed'

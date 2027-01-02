@@ -140,6 +140,44 @@ def compare_dates(rust, before, blood):
             compare(hosts, root, "name+date", narrowed, mode)
 
 
+def time_accents(rust, before, blood):
+    hosts = [("Rust", rust), ("Before", before), ("Blood", blood)]
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        folders = [Path(f"projects-{i:02}") for i in range(32)]
+        for folder in folders:
+            (root / folder).mkdir()
+            for i in range(128):
+                (root / folder / f"résumé-note-{i:03}.txt").touch()
+        names = {q: [str(folder / ("résumé-" + q)) for folder in folders] for q in QUERIES}
+        # All three engines support literal searches for an accented name.
+        strict = {"résumé-" + q: values for q, values in names.items()}
+        for mode in ("scan", "index"):
+            compare(hosts, root, "suffix", names, mode)
+            compare(hosts, root, "literal", strict, mode)
+
+
+def compare_accents(blood, rust=None):
+    with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
+        root = Path(work)
+        accented = "Mon Résumé.pdf"
+        plain = "Mon Resume.pdf"
+        path = str(Path("café") / "résumé" / "data.bin")
+        for name in (accented, plain, "cafe\u0301s.doc", path):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).touch()
+        shared = {"resume ext:pdf": [plain, accented], "résumé ext:pdf": [accented],
+                  "mon !résumé": [plain], "cafes ext:doc": ["cafe\u0301s.doc"]}
+        controls = {"cafe/résumé ext:bin": [path], "café/resume ext:bin": [path],
+                    "ext:bin café/missing": [], "resume !resume": []}
+        for mode in ("scan", "index"):
+            measure(blood, root, mode, shared | controls)
+            if rust:
+                measure(rust, root, mode, shared)
+        print("Accent scan and reused index passed", len(shared), "shared queries and",
+              len(controls), "controls, Rust comparison", bool(rust), flush=True)
+
+
 def compare_pinyin(blood, rust=None):
     with tempfile.TemporaryDirectory(prefix="Arke search ") as work:
         root = Path(work)
@@ -163,8 +201,12 @@ def compare_pinyin(blood, rust=None):
 
 
 def main():
+    if sys.argv[1] == "--accents":
+        time_accents(*sys.argv[2:])
+        return
     if sys.argv[1] == "--pinyin":
         compare_pinyin(*sys.argv[2:])
+        compare_accents(*sys.argv[2:])
         return
     if sys.argv[1] == "--dates":
         compare_dates(*sys.argv[2:])

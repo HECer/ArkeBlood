@@ -24,7 +24,7 @@ enum Predicate {
     Kind { folder: bool },
 }
 
-struct Clause { negative: bool, predicate: Predicate }
+struct Clause { negative: bool, predicate: Predicate, plain: bool }
 
 fn predicate(word: str) -> Predicate {
     if word == "file:" { return .Kind { folder: false } }
@@ -43,6 +43,8 @@ struct Query {
     fast_attributes: bool = false,
     relative_term: str = "",
     leaf_term: str = "",
+    plain_parent: bool = false,
+    plain_tail: bool = false,
     kind: Option<std.sys.FileKind> = .None,
     names: Vec<Clause> = [],
     folders: Vec<Clause> = [],
@@ -174,6 +176,8 @@ fn timed_clauses(text: str, recursive: bool, clock: SearchClock) -> Query {
                 if recursive && plain_parent && !leaf.negative && leaf.predicate is .Term { text: tail } {
                     terms.relative_term = part.clone()
                     terms.leaf_term = tail.clone()
+                    terms.plain_parent = plain_term(part[0..cut-1])
+                    terms.plain_tail = leaf.plain
                 } else { terms.names.push(move leaf) }
             }
         } else { terms.names.push(search_clause(part)) }
@@ -186,9 +190,9 @@ fn search_clause(token: str) -> Clause {
     let start: u64 = if negative { 1 } else { 0 }
     let word = token[start..token.len()].clone()
     if word.starts_with("\"") || word.ends_with("\"") {
-        return Clause { negative: negative, predicate: .Exact { text: word.replace("\"", "") } }
+        return Clause { negative: negative, predicate: .Exact { text: word.replace("\"", "") }, plain: plain_term(word) }
     }
-    Clause { negative: negative, predicate: predicate(word) }
+    Clause { negative: negative, predicate: predicate(word), plain: plain_term(word) }
 }
 
 // Walk scalar values in order. Never match fragments of UTF-8 characters.
@@ -227,7 +231,14 @@ fn accepts_leaf(terms: Query, key: str, kind: std.sys.FileKind, similar: bool, i
     leaf_words(terms, key, kind, similar, inherited)
 }
 
-fn word_hit(clause: Clause, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
+fn word_hit(clause: Clause, key: str, kind: std.sys.FileKind, similar: bool, mut cache: AccentCache) -> bool {
+    if literal_hit(clause, key, kind, similar) { return true }
+    if !clause.plain || clause.predicate is .Kind { .. } || clause.predicate is .Pattern { .. } { return false }
+    plain_candidate(key, mut cache)
+    !cache.plain.is_empty() && literal_hit(clause, cache.plain, kind, similar)
+}
+
+fn literal_hit(clause: Clause, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
     match clause.predicate {
         .Kind { folder } => if folder { kind == .Dir } else { kind == .File }
         .Pattern { glob } => is_match(glob, key)
@@ -240,8 +251,9 @@ fn word_hit(clause: Clause, key: str, kind: std.sys.FileKind, similar: bool) -> 
 }
 
 fn matches_words(words: Vec<Clause>, key: str, kind: std.sys.FileKind, similar: bool) -> bool {
+    let cache = AccentCache {}
     for clause in words {
-        if word_hit(clause, key, kind, similar) == clause.negative { return false }
+        if word_hit(clause, key, kind, similar, mut cache) == clause.negative { return false }
     }
     true
 }
@@ -396,7 +408,7 @@ fn metadata_matches(root: str, name: str, kind: std.sys.FileKind, terms: Query, 
 
 fn parent_hit(terms: Query, relative: str) -> bool {
     !terms.relative_term.is_empty() && !relative.is_empty() &&
-        std.text.lower(relative).replace("\\", "/").contains(terms.relative_term)
+        inherited_hit(terms, std.text.lower(relative).replace("\\", "/"))
 }
 
 fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.Atomic<u64>, generation: u64)
@@ -432,6 +444,36 @@ fn query_index(root: str, terms: Query, index: SearchIndex, current: std.sync.At
     result
 }
 
+// Preserve the SDK's bytewise enumeration order for result caps. Discard
+// partial results on errors, special files or unrepresentable names.
+fn windows_entries(path: str, current: std.sync.Atomic<u64>, generation: u64)
+    -> Option<Vec<std.sys.DirEntry>> needs { RenameWin } {
+    let cursor = RenameWin.search_start(pane_path(child_path(path, "*")))
+    if cursor == 0 { return .None }
+    defer { RenameWin.search_end(cursor) }
+    let name = Vec.filled<u16>(256, 0)
+    let data = Vec.filled<u64>(3, 0)
+    let entries = Vec.new<std.sys.DirEntry>()
+    loop {
+        if current.load(.Acquire) != generation { return .Some([]) }
+        let n = RenameWin.search_next(cursor, mut name.items.slice_mut(0, 256), mut data.items.slice_mut(0, 3))
+        if n == -2 { continue }
+        if n < 0 { return .None }
+        if n == 0 { break }
+        let leaf = std.sys.utf16_to_utf8(name.slice(0, n.to_u64())) ?? return .None
+        let kind: std.sys.FileKind = if (data[2] & 16) != 0 { .Dir } else { .File }
+        entries.push(std.sys.DirEntry { name: move leaf, kind: kind, hidden: (data[2] & 2) != 0 })
+    }
+    entries.sort_by(|a: std.sys.DirEntry, b: std.sys.DirEntry| -> Ordering { a.name.cmp(b.name) })
+    .Some(move entries)
+}
+
+fn search_entries(path: str, native: bool, current: std.sync.Atomic<u64>, generation: u64)
+    -> Vec<std.sys.DirEntry> needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
+    if native && windows_entries(path, current, generation) is .Some(entries) { return move entries }
+    std.sys.Fs.list(path)?
+}
+
 fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: SearchClock,
                  current: std.sync.Atomic<u64>, generation: u64, build_index: bool, move prior: Option<SearchIndex>) -> SearchResults
     needs { std.sys.Fs, RenameWin } fails { std.sys.IoError } {
@@ -461,7 +503,7 @@ fn search_folder(root: str, spec: SearchSpec, options: ListingOptions, clock: Se
         let include = terms.folders.is_empty() ||
             matches_words(terms.folders, std.text.lower(path).replace("\\", "/"), .Dir, false)
         let inherited = include && parent_hit(terms, relative)
-        let raw = try { std.sys.Fs.list(path)? } catch {
+        let raw = try { search_entries(path, terms.fast_attributes, current, generation)? } catch {
             std.sys.IoError { kind, .. } => {
                 if relative.is_empty() { fail std.sys.IoError { kind: kind, path: path.clone() } }
                 result.skipped += 1

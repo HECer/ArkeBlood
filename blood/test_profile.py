@@ -81,7 +81,7 @@ def check_walk(root, books, exe):
 def check_snapshot(root, books, folder, exe):
     # Force multiple pages and retain the independent walk's 512 text hits.
     (books / "dir").mkdir()
-    for leaf in ("报告.pdf", "報告.pdf", "行.bin"):
+    for leaf in ("报告.pdf", "報告.pdf", "行.bin", "résumé.pdf", "resume.pdf"):
         (books / "dir" / leaf).touch()
     walk = subprocess.run([exe, root, "cache-doc-walk"], capture_output=True, timeout=30,
                           creationflags=subprocess.CREATE_NO_WINDOW)
@@ -113,6 +113,8 @@ def check_snapshot(root, books, folder, exe):
     assert sorted(query("cache-doc-query-han")) == sorted(["dir/报告.pdf", "dir/報告.pdf"])
     assert query("cache-doc-query-mixed") == []
     assert query("cache-doc-query-alt") == ["dir/行.bin"]
+    assert sorted(query("cache-doc-query-plain")) == ["dir/resume.pdf", "dir/résumé.pdf"]
+    assert query("cache-doc-query-accent") == ["dir/résumé.pdf"]
     leaf = books / names[12]
     race(exe, root, lambda: leaf.write_bytes(bytes(700)), "cache-doc-build-race", 0)
     assert snapshot.read_bytes() == original and not snapshot.with_suffix(".part").exists()

@@ -8,8 +8,8 @@ pub fn arke.search_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sy
 
 fn run_search_batch() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, RenameWin } fails { std.sys.IoError } {
     let args = std.os.args()
-    if args.len() < 3 || (args[1] != "scan" && args[1] != "index" && args[1] != "update") { return 2 }
-    let enabled = args[1] != "scan"
+    if args.len() < 3 || (args[1] != "scan" && args[1] != "sdk" && args[1] != "index" && args[1] != "update") { return 2 }
+    let enabled = args[1] == "index" || args[1] == "update"
     let current = std.sync.Atomic.new<u64>(1)
     defer { let _ = std.sync.Atomic.into_inner(move current) }
     let index: Option<SearchIndex> = .None
@@ -23,7 +23,9 @@ fn run_search_batch() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.
                 prior = update_index(args[0], ListingOptions {}, changed, move previous, current, 1)
             }
         }
-        let hits = search_folder(args[0], spec, ListingOptions {}, search_clock(spec.text, .English), current, 1, enabled, move prior)?
+        let context = search_clock(spec.text, .English)
+        if args[1] == "sdk" { context.native = false }
+        let hits = search_folder(args[0], spec, ListingOptions {}, context, current, 1, enabled, move prior)?
         if hits.reused != (enabled && i > 2) || hits.skipped > 0 || hits.capped { return 3 }
         for item in hits.items {
             output.push(item.name)

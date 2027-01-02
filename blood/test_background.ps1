@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchAccents','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -54,7 +54,7 @@ try {
         & $program @args *>> $Log
         if ($LASTEXITCODE) { throw "$program exited $LASTEXITCODE" }
     }
-    if ($Suite -eq 'All' -and $env:ARKE_FETCH_LOCKED -eq '1') {
+    if ($Suite -in 'All','SearchCompare','SearchDates','SearchAccents' -and $env:ARKE_FETCH_LOCKED -eq '1') {
         $digest = (Get-FileHash package.lock).Hash
         Invoke-Checked blood pkg fetch
         if ((Get-FileHash package.lock).Hash -ne $digest) { throw 'Package lock changed' }
@@ -399,12 +399,13 @@ fn main() {
         Invoke-Checked python -B bench_index.py $Suite
         return
     }
-    if ($Suite -in 'SearchCompare','SearchDates') {
+    if ($Suite -in 'SearchCompare','SearchDates','SearchAccents') {
         $reference = Join-Path $PSScriptRoot '../.git/arke-baseline-00edfa53/target/release/recursive.exe'
         if (!(Test-Path -LiteralPath $reference)) { throw 'Run SearchBaseline first' }
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeSearchBuild-').FullName
         try {
             $baseline = if ($Suite -eq 'SearchDates') { '112ab4d68a79977a381fff08dbbd15799c414bc3' }
+                        elseif ($Suite -eq 'SearchAccents') { 'a11dd77002e85d1643b4e4fc4febfc5e153a2388' }
                         else { 'd2d712fa66b774586eb80a7e9bf49616b2939e55' }
             Invoke-Checked git archive --format=zip -o "$work/source.zip" $baseline -- .
             [IO.Compression.ZipFile]::ExtractToDirectory("$work/source.zip", "$work/source")
@@ -427,6 +428,8 @@ fn main() {
             } finally { Pop-Location }
             if ($Suite -eq 'SearchDates') {
                 Invoke-Checked python -B compare_search.py --dates $reference "$work/before.exe" "$work/current.exe"
+            } elseif ($Suite -eq 'SearchAccents') {
+                Invoke-Checked python -B compare_search.py --accents $reference "$work/before.exe" "$work/current.exe"
             } else {
                 Invoke-Checked python -B compare_search.py $reference "$work/before.exe" "$work/current.exe"
             }

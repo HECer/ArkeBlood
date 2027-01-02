@@ -1,0 +1,45 @@
+namespace arke
+
+test "Plain Latin searches ignore accents while accented words retain them" {
+    let name = "mon résumé.pdf"
+    for query in ["resume", "mon resume", "\"mon resume\"", "'resume", "^mon res", "resume.pdf$$", "^mon résumé.pdf$$"] {
+        assert accepts(clauses(query), name, .File, false)
+    }
+    assert accepts(clauses("café resume"), "café résumé", .File, false)
+    assert !accepts(clauses("café resume"), "cafe résumé", .File, false)
+    assert !accepts(clauses("résumé"), "resume.pdf", .File, true)
+    assert !accepts(clauses("mon !resume"), name, .File, false)
+    assert accepts(clauses("!résumé"), "resume.pdf", .File, false)
+    assert accepts(clauses("rsme"), name, .File, true)
+    assert accepts(clauses("tieng viet"), "tiếng việt.txt", .File, false)
+    assert accepts(clauses("lodz"), "łódź.txt", .File, false)
+    assert !accepts(clauses("resume*.pdf"), "résumé.pdf", .File, false)
+    assert !accepts(clauses("ext:ete"), "data.été", .File, false)
+    assert accepts(clauses("cafe bg"), "café 报告.txt", .File, false)
+    assert !accepts(clauses("报告 !cafe-bg"), "café-报告.txt", .File, false)
+}
+
+test "Latin combining runs preserve other scripts, isolated marks and typed accents" {
+    let acute = ""
+    std.text.push_char(mut acute, std.text.Char(769))
+    let pair = "${acute}${acute}"
+    assert accepts(clauses("^cafes$$"), "cafe${pair}s", .File, false)
+    assert !accepts(clauses("^cafe$$"), "${acute}cafe", .File, false)
+    assert !accepts(clauses("^αβ$$"), "α${acute}β", .File, false)
+    assert !accepts(clauses(acute), "🌷", .File, false)
+    assert accepts(clauses(acute), "cafe${acute}", .File, false)
+    assert accepts(clauses("🌷cafe"), "🌷café", .File, false)
+}
+
+test "Mixed accent path terms meet at the same separator" {
+    let parent = parse_clauses("café/resume", true)
+    let leaf = parse_clauses("cafe/résumé", true)
+    assert parent_hit(parent, "folder/café/résumé")
+    assert parent_hit(leaf, "folder/café/résumé")
+    assert !parent_hit(parent, "folder/cafe/résumé")
+    assert !parent_hit(leaf, "folder/café/resume")
+    assert !parent_hit(parent, "café/unrelated/résumé")
+    assert accepts_leaf(parent, "résumé.pdf", .File, false, false)
+    assert !accepts_leaf(leaf, "resume.pdf", .File, false, false)
+    assert accepts_leaf(parse_clauses("docs/cafe-bg", true), "café-報告.txt", .File, false, false)
+}

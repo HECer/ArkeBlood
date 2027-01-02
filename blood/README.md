@@ -212,6 +212,13 @@ words must match one spelling together, and negative words exclude any
 matching spelling. Wildcards and extensions use the actual filename.
 Use original directory names in the parent portion of a path query.
 
+Plain Latin words also match common accented forms. For example,
+`resume` finds `résumé.pdf`, while `résumé` requires the accents.
+This applies separately to each word, including negative words.
+Wildcards and extension filters keep their literal accent distinctions.
+Combining marks on Latin letters can be ignored by a plain search.
+Searching for a specific composed accent still requires that spelling.
+
 The lookup is compiled into the application. After reviewing changes
 to the pinned inputs in `blood/data`, use the private `PinyinUpdate`
 suite to regenerate the table. The All suite checks it without writing.
