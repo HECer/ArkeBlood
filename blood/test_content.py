@@ -19,7 +19,8 @@ def expect(root, query, *names):
 
 def run():
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp) / "école"
+        # CI may supply an 8.3 TEMP alias. The reader checks the full path.
+        root = Path(temp).resolve() / "école"
         root.mkdir()
         sub = root / "nested"
         sub.mkdir()
@@ -93,7 +94,7 @@ def benchmark(reference):
     from compare_search import measure
     from statistics import median
     with tempfile.TemporaryDirectory(prefix="Arke search ") as temp:
-        root = Path(temp)
+        root = Path(temp).resolve()
         expected = []
         for i in range(128):
             folder = root / f"group-{i % 8}"
