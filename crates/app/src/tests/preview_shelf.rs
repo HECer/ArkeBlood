@@ -810,6 +810,12 @@ fn missing_shelf_items_are_marked_and_skipped(cx: &mut TestAppContext) {
     );
 }
 
+fn pdf_render_checkpoint(shell: &FakeShell) -> (usize, u32) {
+    let renders = shell.pdf_renders.lock();
+    let (_, _, (width, _)) = renders.last().expect("initial PDF page");
+    (renders.len(), *width)
+}
+
 /// Dragging the preview pane's left edge resizes it (and its PDF page) and saves the width for
 /// every window; double clicking the edge goes back to the automatic width.
 #[gpui::test]
@@ -846,11 +852,7 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     };
     // Automatic: 22 % of the window.
     assert_eq!(width(&view, cx), px(330.));
-    let (before_drag, first_width) = {
-        let renders = shell.pdf_renders.lock();
-        let (_, _, (width, _)) = renders.last().expect("initial PDF page");
-        (renders.len(), *width)
-    };
+    let (before_drag, first_width) = pdf_render_checkpoint(&shell);
 
     // The edge is where the list ends. Grab it 3 px in and drag 100 px to the left.
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();
