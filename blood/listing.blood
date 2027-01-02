@@ -2,6 +2,9 @@ namespace arke
 
 @derive(Copy)
 pub struct ListingOptions {
+    order: ListOrder = ListOrder {},
+    search_order: ListOrder = ListOrder { field: .Default },
+    always_first: bool = false,
     hidden_override: bool = false,
     show_hidden: bool = false,
     dot_hidden: bool = false,
@@ -37,13 +40,18 @@ fn listing_item(move name: str, kind: std.sys.FileKind, hidden: bool) -> Item {
 // The folder worker owns the enumeration. Reuse its names rather than
 // retaining both the raw and sorted strings for the duration of the sort.
 fn folder_items(move entries: Vec<std.sys.DirEntry>, options: ListingOptions) -> Vec<Item> {
+    let items = folder_rows(move entries, options)
+    if options.folders_first { items.sort_by(by_folder) } else { items.sort_by(by_name) }
+    items
+}
+
+fn folder_rows(move entries: Vec<std.sys.DirEntry>, options: ListingOptions) -> Vec<Item> {
     let items = Vec.with_capacity<Item>(entries.len())
     for entry in move entries {
         let hidden = entry.hidden || (options.dot_hidden && entry.name.starts_with("."))
         if hidden && !options.show_hidden { continue }
         items.push(listing_item(move entry.name, entry.kind, hidden))
     }
-    if options.folders_first { items.sort_by(by_folder) } else { items.sort_by(by_name) }
     items
 }
 

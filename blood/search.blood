@@ -290,6 +290,8 @@ fn skip_tree(key: str) -> bool {
 }
 
 struct SearchResults {
+    checked: bool = false,
+    sort_values: Map<str, u64> = Map.new<str, u64>(),
     unreadable: u64 = 0,
     index: Option<SearchIndex> = .None,
     reused: bool = false,

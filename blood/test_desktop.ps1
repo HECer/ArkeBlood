@@ -207,6 +207,8 @@ public static class ArkeInput {
         throw "Editor did not accept $text, got $($value.Current.Value)"
     }
     if ($Locale) {
+        if ($Locale -eq 'de-AT') { Wait-Control 'Name · Aufsteigend'; Wait-Control 'Größe' }
+        else { Wait-Control '名稱 · 遞增'; Wait-Control '大小' }
         $labels = if ($Locale -eq 'de-AT') {
             'Zurück','Nach oben','Öffnen 資料','Suche','1 Element','Registerkarten','Registerkarte duplizieren','Auswahl umkehren','Neue Registerkarte hier'
         } else {
@@ -542,8 +544,15 @@ public static class ArkeInput {
         Invoke-Control Forward
         Wait-Control 'Right pane active'
         Wait-Control 'Right item1.txt'
+        Invoke-Control 'Date modified'
+        Wait-Control 'Date modified · Descending'
+        Invoke-Control Name
+        Wait-Control 'Name · Ascending'
+        Invoke-Control Extension
+        Wait-Control 'Extension · Ascending'
         Invoke-Control 'Focus Left pane'
         Wait-Control 'Left pane active'
+        Wait-Control 'Name · Ascending'
         $leftFile = Join-Path $root 'added-left.txt'
         $rightFile = Join-Path $child 'added-right.txt'
         [IO.File]::WriteAllText($leftFile, 'left')
@@ -552,6 +561,7 @@ public static class ArkeInput {
         Wait-Control 'Right added-right.txt'
         Invoke-Control 'Select Right added-right.txt'
         Wait-Control 'Right pane active'
+        Wait-Control 'Extension · Ascending'
         Wait-Control 'Deselect Right added-right.txt'
         Invoke-Control 'Focus Left pane'
         Wait-Control 'Left pane active'
@@ -618,6 +628,12 @@ public static class ArkeInput {
     Invoke-Control 'Search subfolders'
     Wait-Control '資料\item101.txt'
     Wait-BrowserTitle "Search results in $rootName - Arke"
+    Invoke-Control Location
+    Wait-Control 'Location · Ascending'
+    Invoke-Control 'Location · Ascending'
+    Wait-Control 'Location · Descending'
+    Invoke-Control 'Location · Descending'
+    Wait-Control 'Default'
     Wait-Control "● 1 Search results in $rootName"
     Wait-Control "Search results in $rootName"
     # A nested change must invalidate the index. The next narrower query
@@ -677,6 +693,14 @@ public static class ArkeInput {
     Wait-Control $child
     Wait-Control '1–100 of 101 items'
     Invoke-Control 'Select item1.txt'
+    Wait-Control 'Deselect item1.txt'
+    Invoke-Control 'Name · Ascending'
+    Wait-Control 'Name · Descending'
+    Wait-Control '101–101 of 101 items'
+    Wait-Control 'Deselect item1.txt'
+    Invoke-Control 'Name · Descending'
+    Wait-Control 'Name · Ascending'
+    Wait-Control '1–100 of 101 items'
     Wait-Control 'Deselect item1.txt'
     Invoke-Control Next
     Wait-Control 'item101.txt'
@@ -830,6 +854,11 @@ public static class ArkeInput {
     Set-NameField 'content:"source bytes" ext:txt' 'Search names'
     Invoke-Control Filter
     Wait-Control 'Select résumé.txt'
+    Invoke-Control Size
+    Wait-Control 'Size · Descending'
+    Wait-Control 'Select résumé.txt'
+    Invoke-Control Name
+    Wait-Control 'Name · Ascending'
     Invoke-Control 'Close search'
     Wait-Control 'Select renamed'
     Invoke-Control 'Select résumé.txt'

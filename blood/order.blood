@@ -1,0 +1,146 @@
+namespace arke
+
+@derive(Copy, Eq)
+pub enum SortField { Default, Name, Extension, Size, Modified, Location }
+
+@derive(Copy, Eq)
+pub struct ListOrder { field: SortField = .Name, descending: bool = false }
+
+fn active_order(options: ListingOptions, recursive: bool) -> ListOrder {
+    if recursive { options.search_order } else { options.order }
+}
+
+fn next_order(old: ListOrder, field: SortField, recursive: bool) -> ListOrder {
+    let descending = field == .Size || field == .Modified
+    if old.field != field { return ListOrder { field: field, descending: descending } }
+    if recursive && descending != old.descending { return ListOrder { field: .Default } }
+    ListOrder { field: field, descending: !old.descending }
+}
+
+fn order_button(p: Pane, lang: Language, field: SortField, title: str, mut v: ui.View<Action>) {
+    let order = active_order(p.options, p.query.recursive)
+    let label = if order.field != field { title.clone() }
+        else if order.descending { "$title · ${msg_settings_descending(lang)}" }
+        else { "$title · ${msg_settings_ascending(lang)}" }
+    v.button(title, label, .Sort { pane: p.id, revision: p.revision, field: field })
+}
+
+fn order_bar(p: Pane, lang: Language, mut v: ui.View<Action>) {
+    v.row("sort", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("order", if p.query.recursive && p.options.search_order.field == .Default {
+            msg_sort_default(lang)
+        } else { msg_settings_sort_by(lang) }, ui.StyleId.none())
+        order_button(p, lang, .Name, msg_col_name(lang), mut v)
+        if p.query.recursive { order_button(p, lang, .Location, msg_col_location(lang), mut v) }
+        else { order_button(p, lang, .Extension, msg_col_extension(lang), mut v) }
+        order_button(p, lang, .Size, msg_col_size(lang), mut v)
+        order_button(p, lang, .Modified, msg_col_modified(lang), mut v)
+    }
+}
+
+// Temporary worker keys keep the ordinary listing and name index compact.
+struct OrderedItem {
+    item: Item, position: u64, order: ListOrder, recursive: bool,
+    group: u64 = 0, missing: bool = false, number: u64 = 0, stamp: i64 = 0, text: str = "",
+}
+
+fn compare_ordered(a: OrderedItem, b: OrderedItem) -> Ordering {
+    if a.group != b.group { return compare_size(a.group, b.group) }
+    if a.missing != b.missing { return if a.missing { .Greater } else { .Less } }
+    let direction = match a.order.field {
+        .Size => compare_size(a.number, b.number)
+        .Modified => if a.stamp < b.stamp { Ordering.Less } else if a.stamp > b.stamp { Ordering.Greater }
+            else { compare_size(a.number, b.number) }
+        .Extension => a.text.cmp(b.text)
+        .Location => natural_cmp(a.text, b.text)
+        .Name => natural_cmp(a.item.key, b.item.key)
+        .Default => Ordering.Equal
+    }
+    if direction == .Equal {
+        if a.recursive { return compare_size(a.position, b.position) }
+        direction = by_name(a.item, b.item)
+    }
+    if !a.order.descending || direction == .Equal { return direction }
+    if direction == .Less { .Greater } else { .Less }
+}
+
+fn ordered_items(move items: Vec<Item>, request: ReadRequest, current: std.sync.Atomic<u64>,
+                 checked: bool, values: Map<str, u64>, mut notice: str) -> Vec<Item> needs { std.sys.Fs } {
+    let recursive = request.query.recursive
+    let opts = request.options
+    let order = active_order(opts, recursive)
+    if order.field == .Default || (!recursive && order.field == .Name && !order.descending) { return move items }
+    let rows = Vec.with_capacity<OrderedItem>(items.len())
+    let missing: u64 = 0
+    for item in move items {
+        if current.load(.Acquire) != request.generation { return [] }
+        let folder = item.kind == .Dir
+        let row = OrderedItem { item: move item, order: order, position: rows.len(), recursive: recursive }
+        if !recursive && opts.folders_first && folder != (opts.always_first || !order.descending) { row.group = 1 }
+        if order.field == .Extension && !folder {
+            row.text = std.path.extension(row.item.key) ?? ""
+        } else if order.field == .Location {
+            let parent = std.path.parent_in(std.path.host_flavor(), row.item.name) ?? ""
+            row.text = std.text.lower(parent)
+        } else if order.field == .Modified || (order.field == .Size && !folder) {
+            if checked {
+                // All checked values in a given job use the same units.
+                row.number = try { values.get(row.item.name)? } catch {
+                    std.NotFound {} => { row.missing = true; 0 }
+                }
+            } else {
+                try {
+                    let info = std.sys.Fs.lstat(child_path(request.path, row.item.name))?
+                    if info.kind != row.item.kind { row.missing = true }
+                    else if order.field == .Modified { row.stamp = info.modified.ns }
+                    else { row.number = info.len }
+                } catch { std.sys.IoError { .. } => { row.missing = true } }
+            }
+            if row.missing { missing += 1 }
+        }
+        rows.push(move row)
+    }
+    if missing > 0 { notice.push("  Sort data unavailable for $missing items") }
+    finish_order(move rows)
+}
+
+fn finish_order(move rows: Vec<OrderedItem>) -> Vec<Item> {
+    rows.sort_by(compare_ordered)
+    let sorted = Vec.with_capacity<Item>(rows.len())
+    for row in move rows { sorted.push(move row.item) }
+    sorted
+}
+
+// Use the same Windows cursor as recursive search. An unsupported
+// attribute or incomplete listing invalidates the entire fast path.
+fn windows_order(request: ReadRequest, current: std.sync.Atomic<u64>)
+    -> Option<Vec<Item>> needs { RenameWin } {
+    let opts = request.options
+    let order = opts.order
+    if !request.clock.native || (order.field != .Size && order.field != .Modified) ||
+        !local_address(request.path, .Windows) { return .None }
+    let cursor = RenameWin.search_start(pane_path(child_path(request.path, "*")))
+    if cursor == 0 { return .None }
+    defer { RenameWin.search_end(cursor) }
+    let name = Vec.filled<u16>(256, 0)
+    let data = Vec.filled<u64>(3, 0)
+    let rows = Vec.new<OrderedItem>()
+    loop {
+        if current.load(.Acquire) != request.generation { return .Some([]) }
+        let n = RenameWin.search_next(cursor, mut name.items.slice_mut(0, 256), mut data.items.slice_mut(0, 3))
+        if n == -2 { continue }
+        if n < 0 { return .None }
+        if n == 0 { break }
+        let leaf = std.sys.utf16_to_utf8(name.slice(0, n.to_u64())) ?? return .None
+        let hidden = (data[2] & 2) != 0 || (opts.dot_hidden && leaf.starts_with("."))
+        if hidden && !opts.show_hidden { continue }
+        let folder = (data[2] & 16) != 0
+        let kind: std.sys.FileKind = if folder { .Dir } else { .File }
+        let item = listing_item(move leaf, kind, hidden)
+        let value = if order.field == .Modified { data[1] } else if folder { 0 } else { data[0] }
+        let row = OrderedItem { item: move item, order: order, position: rows.len(), number: value, recursive: false }
+        if opts.folders_first && folder != (opts.always_first || !order.descending) { row.group = 1 }
+        rows.push(move row)
+    }
+    .Some(finish_order(move rows))
+}

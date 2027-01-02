@@ -454,7 +454,7 @@ sample in any updated Blood run was 0.64 ms. Small-folder startup rose
 
 ## Reusing enumerated names in Blood
 
-Run `./test_background.ps1 -Suite ListingBench` from blood with the
+Run `./test_background.ps1 -Suite ListingBench` at `c13373d3` from blood with the
 historical Rust release from RustBaseline, the locked Blood packages
 and the Git history for `db2d0c1a`. The two Blood builds use the same
 compiler and lockfile. The new path moves names from the owned directory
@@ -1050,3 +1050,43 @@ was slower on the repeat, and the many-file workload remained slower
 than Rust both times. Machine load varied substantially. These trials
 do not establish a consistent counter overhead or measure UI repaint
 cost, Stop latency or the separate SDK Paste route.
+
+## Desktop sort controls
+
+`StartupSmoke` runs `test_order.py` on a private Windows desktop.
+Each fresh release process runs the actual folder worker, prepares
+the first page of details, stops the timer and prints every name.
+The driver checks all 4,097 visible entries against independent orders
+and excludes a hidden file. It alternates which route goes first,
+discards the warm-up and takes six samples per route. A directory
+link also exercises the fallback where symlink creation is permitted.
+
+| Median ms | SDK listing and individual metadata reads | Desktop |
+| --- | ---: | ---: |
+| Name ascending | 6.225 | 6.843 |
+| Size descending | 194.161 | 9.731 |
+| Date modified descending | 218.359 | 9.737 |
+| Extension ascending | 11.442 | 11.937 |
+
+The Windows directory cursor supplies size and date during enumeration.
+This reduced elapsed time by about 20× and 22× respectively. Name and
+extension use the same path in both runs. These are Blood comparisons
+on a single local folder. Filtered searches, visible rendering, cold
+caches and mixed cloud or reparse entries may behave differently.
+
+`ListingBench` now uses `c13373d3` as the previous Blood build. Two
+independent 100,000-entry fixtures passed the full default-order check.
+Each run rotates order after warm-up and uses six samples per build.
+Rust `00edfa53` participates in list mode only. Desktop startup uses
+the private WARP desktop and disposable Blood profiles.
+
+| Median | Rust | Previous Blood | Sort controls | Rust repeat | Previous repeat | Controls repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default listing ms | 86.15 | 47.54 | 53.10 | 115.65 | 54.25 | 54.35 |
+| First visible listing ms | — | 409.93 | 328.80 | — | 342.64 | 308.97 |
+| Peak working set MiB | — | 125.60 | 124.87 | — | 124.74 | 123.15 |
+
+The initial default listing slowdown narrowed to 0.10 ms on repeat.
+Both Blood runs had lower median first-listing latency with the controls.
+The slowest new startup took 826 ms on the shared machine, so the
+medians do not establish an improvement across the latency distribution.

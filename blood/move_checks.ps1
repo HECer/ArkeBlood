@@ -1,5 +1,14 @@
 # Called by the isolated desktop driver with a disposable current folder.
 function Test-MoveHistory([string]$base) {
+    # Finish clearing the rename selection before the watcher can replace
+    # the listing and invalidate the next row's revision.
+    if (Find-Control Clear) {
+        Invoke-Control Clear
+        for ($i = 0; $i -lt 60 -and (Find-Control Clear); $i++) {
+            Start-Sleep -Milliseconds 100
+        }
+        if (Find-Control Clear) { throw 'Rename selection remained active' }
+    }
     $target = Join-Path $base 'Move target'
     $folder = Join-Path $base 'Move source'
     $source = Join-Path $base '移動.txt'
@@ -12,7 +21,9 @@ function Test-MoveHistory([string]$base) {
     [System.IO.File]::WriteAllText($source, 'move me')
     [System.IO.File]::WriteAllText($occupied, 'leave me')
     Wait-Control 'Select 移動.txt'
-    if (Find-Control Clear) { Invoke-Control Clear }
+    $row = (Find-Control 'Select 移動.txt').Current.BoundingRectangle
+    $frame = $w.Current.BoundingRectangle
+    Add-Content -LiteralPath $Log -Value "Move selection row $row in $frame"
     Invoke-Control 'Select 移動.txt'
     Wait-Control 'Cut (1)'
     Invoke-Control 'Select Move source'

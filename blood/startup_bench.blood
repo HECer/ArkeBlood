@@ -17,6 +17,32 @@ struct StartupTiming {
 
 pub fn arke.startup_bench.main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let args = std.os.args()
+    if args.len() == 3 && (args[1] == "--order" || args[1] == "--sdk-order") {
+        let current = std.sync.Atomic.new<u64>(1)
+        defer { let _ = std.sync.Atomic.into_inner(move current) }
+        let field: SortField = match args[2] {
+            "size" => .Size
+            "modified" => .Modified
+            "extension" => .Extension
+            "name" => .Name
+            _ => return 2
+        }
+        let opts = ListingOptions { order: ListOrder { field: field, descending: field == .Size || field == .Modified } }
+        let job = ReadRequest { generation: 1, action: .Refresh, path: args[0].clone(), options: opts,
+            clock: SearchClock { native: args[1] == "--order" } }
+        let start = std.sys.Clock.now()
+        provide { RenameWin } {
+            let reply = read_folder(move job, current)
+            let elapsed = std.sys.Clock.now() - start
+            if reply.entries.take() is .Some(items) {
+                let output = "$elapsed\n"
+                for item in items { output.push(item.name); output.push("\n") }
+                std.sys.Stdio.write_out(output)?
+                return 0
+            }
+        }
+        return 3
+    }
     if args.len() == 2 && (args[1] == "--list" || args[1] == "--verify-list") {
         let start = std.sys.Clock.now()
         let entries = std.sys.Fs.list(args[0])?

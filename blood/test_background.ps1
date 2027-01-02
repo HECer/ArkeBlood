@@ -80,7 +80,7 @@ try {
         $work = [IO.Directory]::CreateTempSubdirectory('ArkeWorkspace-').FullName
         try {
             $zip = Join-Path $work 'source.zip'
-            $baseline = if ($Suite -eq 'ListingBench') { 'db2d0c1af76c6cdb6b49631a7d4bc8afb9b92d29' } else { 'f5d6fc863c5610c88a6df3915943c7ff28eddbd5' }
+            $baseline = if ($Suite -eq 'ListingBench') { 'c13373d3ba63dfae4fc6a3228e4c2636c27a7f31' } else { 'f5d6fc863c5610c88a6df3915943c7ff28eddbd5' }
             if ($Suite -eq 'IndexCompare') { $baseline = '507518bd85af0436cb4c97f158c45e76fb9679ac' }
             if ($Suite -eq 'FirstFrame') { $baseline = 'd8557a558e28de28aec77c4b92cda922afacdf76' }
             if ($Suite -eq 'SettingsOverlap') { $baseline = 'd5b2a6d60218705a758cc396cdccf0cc0b32d675' }
@@ -459,6 +459,7 @@ fn main() {
     if ($Suite -in 'StartupSmoke','StartupBench','ResponseBench','All') {
         Invoke-Checked blood build arke.startup_bench.main --release -o startup_bench.exe
         $env:ARKE_TEST_DESKTOP = $IsolatedDesktop
+        Invoke-Checked python -B test_order.py
         if ($Suite -eq 'StartupBench') { Invoke-Checked python bench_startup.py }
         elseif ($Suite -eq 'ResponseBench') { Invoke-Checked python bench_startup.py --response }
         else { Invoke-Checked python bench_startup.py --smoke }

@@ -2,6 +2,7 @@ namespace arke
 
 @derive(Eq)
 enum Action {
+    Sort { pane: u64, revision: u64, field: SortField },
     PlanZip, CancelZip, CreateZip,
     Index { cmd: IndexButton },
     Settings { cmd: Setting }, SettingsFocus,
@@ -97,6 +98,7 @@ struct Pane {
 }
 
 struct ReadRequest {
+    sort_cursor: RowMark = RowMark {},
     clock: SearchClock = SearchClock {},
     origin: Option<IndexOrigin> = .None,
     reveal: str = "",
@@ -142,6 +144,12 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     let incremental = action == .Changed && !s.pane.branches.is_empty() && s.pane.watch_ready && s.pane.query.recursive
     if (action == .Changed && !incremental) || action == .Refresh { s.pane.index = .None }
     let options = s.pane.options
+    let sort_cursor = RowMark {}
+    if action is .Sort { field, .. } {
+        sort_cursor = s.pane.selection.cursor.clone()
+        if s.pane.query.recursive { options.search_order = next_order(options.search_order, field, true) }
+        else { options.order = next_order(options.order, field, false) }
+    }
     if action == .Hidden {
         options.show_hidden = !options.show_hidden
         options.hidden_override = true
@@ -163,6 +171,8 @@ fn navigate(mut s: Browser, path: str, action: Action) {
     } else if action == .Filter || action == .SearchTree {
         let text = s.pane.draft.trim().clone()
         query = SearchSpec { recursive: action == .SearchTree && !text.is_empty(), text: move text }
+    } else if action is .Sort { .. } {
+        query = s.pane.query.clone()
     } else if path == s.pane.path && (action == .Changed || action == .Refresh || action == .Hidden) {
         query = s.pane.query.clone()
         first = s.pane.first
@@ -174,7 +184,7 @@ fn navigate(mut s: Browser, path: str, action: Action) {
         clock: SearchClock { language: s.language },
         index: if reuse || incremental { s.pane.index.take() } else { .None },
         branches: if incremental { s.pane.branches.clone() } else { [] },
-        first: first, query: move query,
+        first: first, query: move query, sort_cursor: move sort_cursor,
         generation: s.pane.generation, path: path.clone(), action: action.clone(), options: options,
     })
 }
@@ -214,11 +224,18 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
             if found.skipped > 0 { notice = "$notice  Skipped ${found.skipped} folders" }
             if found.unavailable > 0 { notice = "$notice  Unavailable sizes: ${found.unavailable}" }
             if found.unreadable > 0 { notice = "$notice  Skipped ${found.unreadable} unreadable entries. Refresh to retry." }
-            .Some(move found.items)
+            .Some(ordered_items(move found.items, request, current, found.checked, found.sort_values, mut notice))
+        } else if windows_order(request, current) is .Some(sorted) {
+            .Some(move sorted)
         } else {
             let raw = std.sys.Fs.list(request.path)?
             if current.load(.Acquire) == request.generation {
-                .Some(folder_items(move raw, request.options))
+                if request.options.order.field == .Name && !request.options.order.descending {
+                    .Some(folder_items(move raw, request.options))
+                } else {
+                    let listed = folder_rows(move raw, request.options)
+                    .Some(ordered_items(move listed, request, current, false, Map.new<str, u64>(), mut notice))
+                }
             } else {
                 .None
             }
@@ -231,6 +248,14 @@ fn read_folder(move request: ReadRequest, current: std.sync.Atomic<u64>) -> Read
     }
     let details = Vec.new<str>()
     if entries is .Some(items) {
+        if !request.sort_cursor.name.is_empty() {
+            for i in 0..items.len() {
+                if same_row(request.sort_cursor, items[i]) {
+                    request.first = (i / PAGE_SIZE) * PAGE_SIZE
+                    break
+                }
+            }
+        }
         if !request.reveal.is_empty() {
             request.reveal_missing = true
             for i in 0..items.len() {
@@ -339,7 +364,7 @@ fn finish_read(mut s: Browser, move result: ReadResult) {
         s.pane.first = page_start(result.request.first, s.pane.entries.len())
         if result.request.action != .Changed { s.pane.scroll_y = 0.0 }
         wheel_list(mut s.pane, 0.0, s.pane.viewport)
-        if !result.request.reveal.is_empty() { reveal_cursor(mut s.pane) }
+        if !result.request.reveal.is_empty() || result.request.action is .Sort { .. } { reveal_cursor(mut s.pane) }
         if move revisit is .Some(visit) {
             s.pane.search_open = true
             s.index_panel = IndexPanel { open: true, busy: s.index_panel.busy,
@@ -600,6 +625,14 @@ fn handle(mut s: Browser, action: Action) {
         }
         return
     }
+    if action is .Sort { pane, revision, field } {
+        if !s.pane.ready || s.pane.loading || s.transfer.busy || s.pane.editing_path ||
+            pane != s.pane.id || revision != s.pane.revision || field == .Default ||
+            (s.pane.query.recursive && field == .Extension) || (!s.pane.query.recursive && field == .Location) { return }
+        let current = s.pane.path.clone()
+        navigate(mut s, current, action)
+        return
+    }
     if s.pane.query.recursive {
         match action {
             .Poll | .Changed | .Cancel | .Up | .Back | .Forward | .Refresh | .Hidden | .ListPage { .. } |
@@ -702,11 +735,11 @@ fn local_address(path: str, flavor: std.path.PathFlavor) -> bool {
 
 fn draw_browser(s: Browser, mut v: ui.View<Action>) {
     let theme = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(20.0) })
+    let root = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(12.0) })
     let count = s.pane.entries.len()
     let end = if count < s.pane.first + PAGE_SIZE { count } else { s.pane.first + PAGE_SIZE }
     let summary = if count > PAGE_SIZE { "${s.pane.first + 1}–$end of $count items" } else { item_count(s.language, count) }
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+    v.col("root", ui.Box { h: .Fill, gap: 7.0, style: root }) { mut v =>
         if s.closing { draw_close(s, mut v); return }
         if s.packing.open { draw_pack(s.packing, mut v); return }
         if s.settings.open { draw_settings(s, mut v); return }
@@ -830,6 +863,7 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                 v.text("path", s.pane.path, ui.StyleId.none())
             }
         }
+        if s.pane.ready && !s.pane.editing_path && !s.transfer.busy { order_bar(s.pane, s.language, mut v) }
         if s.split {
             draw_split(s, mut v)
         } else {
@@ -879,6 +913,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                 v.text("picked", "${s.pane.selection.names.len()} selected", ui.StyleId.none())
             }
             v.text("status", s.pane.status, ui.StyleId.none())
+            if !s.pane.search_open && !s.pane.notice.is_empty() {
+                v.text("orderNotice", s.pane.notice, ui.StyleId.none())
+            }
         }
     }
 }

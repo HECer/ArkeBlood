@@ -1,0 +1,137 @@
+namespace arke
+
+fn request_sort(mut s: Browser, field: SortField) {
+    let action = Action.Sort { pane: s.pane.id, revision: s.pane.revision, field: field }
+    handle(mut s, action)
+}
+
+fn finish_sort(mut s: Browser) needs { std.sys.Fs, RenameWin } {
+    let reply = read_pending(mut s)
+    finish_read(mut s, move reply)
+}
+
+test "Folder sort directions follow First AlwaysFirst and Mixed across a refresh" {
+    provide { std.sys.MemFs, RenameWin } {
+        std.sys.Fs.make_dir_all("/library/m.middle")?
+        std.sys.write_text("/library/a.txt", "a")?
+        std.sys.write_text("/library/z.txt", "z")?
+        std.sys.write_text("/library/b.ZIP", "bbb")?
+        std.sys.write_text("/library/.dot", "")?
+        let s = browser("/library")
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == "m.middle"
+        request_sort(mut s, .Size)
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == "b.ZIP"
+        assert s.pane.entries[1].name == "z.txt"
+        assert s.pane.entries[4].name == "m.middle"
+        apply_defaults(mut s, Defaults { folders: .AlwaysFirst }, false)
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == "m.middle"
+        assert s.pane.entries[1].name == "b.ZIP"
+        apply_defaults(mut s, Defaults { folders: .Mixed }, false)
+        finish_sort(mut s)
+        request_sort(mut s, .Name)
+        finish_sort(mut s)
+        assert s.pane.entries[3].name == "m.middle"
+        request_sort(mut s, .Extension)
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == ".dot"
+        assert s.pane.entries[1].name == "m.middle"
+        assert s.pane.entries[4].name == "b.ZIP"
+        request_sort(mut s, .Size)
+        finish_sort(mut s)
+        std.sys.write_text("/library/a.txt", "longer")?
+        handle(mut s, .Changed)
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == "a.txt"
+        assert s.pane.details[0].starts_with("6 bytes")
+        assert s.pane.history.is_empty()
+    }
+}
+
+test "Sort keeps selection cursor and anchor on the correct page and ignores stale actions" {
+    provide { std.sys.MemFs, RenameWin } {
+        std.sys.Fs.make_dir_all("/library")?
+        for i in 0..102 { std.sys.write_text("/library/file$i", "x")? }
+        let s = browser("/library")
+        finish_sort(mut s)
+        pick_row(mut s.pane.selection, s.pane.entries, 0, .Only)
+        pick_row(mut s.pane.selection, s.pane.entries, 1, .Range)
+        let stale = Action.Sort { pane: s.pane.id, revision: s.pane.revision, field: .Size }
+        request_sort(mut s, .Name)
+        finish_sort(mut s)
+        assert s.pane.selection.cursor.index == 100 && s.pane.selection.anchor.index == 101
+        assert s.pane.first == 100 && s.pane.details.len() == 2 && s.pane.selection.names.len() == 2
+        handle(mut s, stale)
+        assert !s.pane.loading
+        request_sort(mut s, .Modified)
+        let late = read_pending(mut s)
+        handle(mut s, .Cancel)
+        finish_read(mut s, move late)
+        assert s.pane.options.order.field == .Name && s.pane.options.order.descending
+        request_sort(mut s, .Modified)
+        finish_sort(mut s)
+        assert s.pane.options.order.field == .Modified && s.pane.options.order.descending
+        let saved = save_pane(s.pane)
+        assert saved.options.order == s.pane.options.order
+        let failed = Action.Sort { pane: s.pane.id, revision: s.pane.revision, field: .Extension }
+        handle(mut s, failed)
+        if s.pane.queued.take() is .Some(request) {
+            finish_read(mut s, ReadResult { request: move request, entries: .None })
+        }
+        assert !s.pane.loading && s.pane.options.order.field == .Modified
+        assert s.pane.status.starts_with("Cannot read")
+    }
+}
+
+test "Recursive ordering preserves ties and restores the incoming order on third click" {
+    provide { std.sys.MemFs, RenameWin } {
+        for parent in ["folder2", "folder10"] {
+            std.sys.Fs.make_dir_all("/library/$parent")?
+            std.sys.write_text("/library/$parent/file2", "a")?
+        }
+        std.sys.write_text("/library/file10", "a")?
+        let s = browser("/library")
+        finish_sort(mut s)
+        s.pane.draft = "file:"
+        handle(mut s, .SearchTree)
+        finish_sort(mut s)
+        let original = s.pane.entries.clone()
+        assert original.len() == 3
+        s.pane.draft = "content:unsent"
+        request_sort(mut s, .Location)
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == "file10"
+        assert s.pane.entries[1].name.starts_with("folder2")
+        request_sort(mut s, .Name)
+        finish_sort(mut s)
+        assert s.pane.entries[2].name == "file10"
+        request_sort(mut s, .Name)
+        finish_sort(mut s)
+        assert s.pane.entries[0].name == "file10"
+        assert s.pane.entries[1].name.starts_with("folder2")
+        request_sort(mut s, .Name)
+        finish_sort(mut s)
+        assert s.pane.options.search_order.field == .Default
+        assert s.pane.draft == "content:unsent" && s.pane.query.text == "file:"
+        for i in 0..3 { assert s.pane.entries[i].name == original[i].name }
+        request_sort(mut s, .Size)
+        finish_sort(mut s)
+        for i in 0..3 { assert s.pane.entries[i].name == original[i].name }
+    }
+}
+
+test "Unknown metadata stays last and date comparison does not subtract signed timestamps" {
+    for descending in [false, true] {
+        let order = ListOrder { field: .Modified, descending: descending }
+        let a = OrderedItem { item: listing_item("x", .File, false), position: 0, order: order,
+            recursive: false, stamp: -9223372036854775807 }
+        let b = OrderedItem { item: listing_item("y", .File, false), position: 1, order: order,
+            recursive: false, stamp: 9223372036854775807 }
+        assert (compare_ordered(a, b) == .Greater) == descending
+        b.missing = true
+        assert compare_ordered(a, b) == .Less
+        assert compare_ordered(b, a) == .Greater
+    }
+}

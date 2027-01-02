@@ -6,10 +6,10 @@ revision. Keep the final build and test workflow independent of Cargo and rustc.
 
 | Area | Verified in Blood | Outstanding |
 | --- | --- | --- |
-| Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, live directory updates | Windows locale keys, protected attributes, link handling, drive eject and watcher recovery |
+| Names and listing | Wildcards, natural comparator, one-directory CLI, hidden and dot filters, visible-page sizes and UTC timestamps, per-pane name, extension, size and modified ordering, live directory updates | Windows locale keys, type, created, attributes and media sorts, multi-key ordering, grouping, saved folder views, protected attributes, link handling, drive eject and watcher recovery |
 | Explorer UI | Windows native window, editable local paths, Back and Forward history, tabs, pinning, duplicate, reopen, split folder views, independent reads and live updates, cancellation, refresh, hidden toggle, paging, cursor and range selection | Interrupting active OS reads, full rendering, tab gestures, commands, accessibility and settings |
 | File operations | Windows folder creation and single-item rename, background copy, same-volume Windows moves, move undo and redo, Windows Shell recycling and in-session restore, skip or keep both, item counts, completed-file bytes on Paste, per-chunk bytes and cancellation in split copies | System clipboard, metadata parity, cross-volume moves, batch and non-Windows rename, permanent delete, direct bin browsing, fast recycling, cross-session restore, replace and merge, progress within ordinary Paste files, rates, totals and undo for other operations |
-| Search | Filename and parent path filters, Pinyin spellings and initials, common Latin accents, quoted phrases, type groups, byte ranges, localized modified-time periods, ordered-letter fallback, recursive query, relative results, Back, bounded in-memory folder index, incremental branch updates and persistent Windows search in confirmed NTFS subfolders and streamed local text queries | Drive roots, persistent deltas, ranking, Pinyin highlighting, full Unicode normalization, fuzzy path matching, document extraction, snippets, deferred content work and tag predicates |
+| Search | Filename and parent path filters, Pinyin spellings and initials, common Latin accents, quoted phrases, type groups, byte ranges, localized modified-time periods, ordered-letter fallback, recursive query, relative results, stable recursive sorting by name, location, size and date, Back, bounded in-memory folder index, incremental branch updates and persistent Windows search in confirmed NTFS subfolders and streamed local text queries | Drive roots, persistent deltas, ranking, Pinyin highlighting, full Unicode normalization, fuzzy path matching, document extraction, snippets, deferred content work and tag predicates |
 | Content | Read-only paged UTF-8, UTF-16 and hex preview from folders and recursive results, stored and deflated ZIP browsing, member preview, stored ZIP creation and bounded whole-archive extraction to a new local NTFS sibling | Legacy encodings, text selection, preview pane, selected and streaming extraction, other destinations, compression, editing archives, other formats, nested and encrypted archives, thumbnails, image and video previews, notes and remote connections |
 | Distribution | Windows x64 desktop and CLI, unsigned development ZIP, clean package CI without Rust on PATH | Localization, other supported platforms, signing, installers, updates, repository-wide Rust removal and release CI |
 | Validation | Component comparisons and real directory and Windows UI Automation smoke tests | Port remaining tests, exercise desktop workflows, resolve failures and compare end-to-end performance |
@@ -67,10 +67,10 @@ search labels remain open.
 
 The [language registry](language.blood) covers the 17 historical languages,
 their native names, preference IDs, regional aliases and the original
-plural and menu key rules. The first 53 messages have an editable
+plural and menu key rules. The first 62 messages have an editable
 [catalog](messages.json) and a deterministic [converter](messages.py).
 The desktop reads ARKE_LANG for navigation, tab actions, split panes,
-some file commands and unpaged counts. Tab actions use separate rows
+sorting, some file commands and unpaged counts. Tab actions use separate rows
 to allow longer translations. German and Traditional Chinese automation
 checks use translated accessible names, open the tab menu and navigate
 a folder with a literal Unicode name. The five date keywords use the

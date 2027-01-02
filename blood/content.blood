@@ -68,9 +68,8 @@ fn stream_contains(file: u64, size: u64, needle: str, current: std.sync.Atomic<u
 
 struct TextEntry { name: str, low: u64, high: u64, attrs: u64 }
 
-fn check_content(cursor: u64, path: str, entry: TextEntry, terms: Query, needle: str,
+fn check_content(cursor: u64, path: str, entry: TextEntry, terms: Query, needle: str, mut info: Vec<u64>,
                  current: std.sync.Atomic<u64>, generation: u64) -> Option<bool> needs { RenameWin } {
-    let info = Vec.filled<u64>(3, 0)
     let file = RenameWin.content_open(cursor, pane_path(path), entry.low, entry.high, mut info.items.slice_mut(0, 3))
     if file == 0 { return .None }
     defer { let _ = RenameWin.zip_close(file, 0) }
@@ -84,7 +83,9 @@ fn check_content(cursor: u64, path: str, entry: TextEntry, terms: Query, needle:
 fn search_text(root: str, terms: Query, needle: str, recursive: bool, options: ListingOptions,
                current: std.sync.Atomic<u64>, generation: u64) -> SearchResults
     needs { RenameWin } fails { std.sys.IoError } {
-    let result = SearchResults {}
+    let result = SearchResults { checked: true }
+    let order = active_order(options, recursive)
+    let info = Vec.filled<u64>(3, 0)
     if needle.is_empty() || needle.contains("\n") || needle.contains("\r") { return result }
     if !terms.fast_attributes { fail std.sys.IoError { kind: .Invalid, path: root.clone() } }
     let queue: Vec<TextEntry> = [TextEntry { name: "", low: 0, high: 0, attrs: 16 }]
@@ -134,10 +135,13 @@ fn search_text(root: str, terms: Query, needle: str, recursive: bool, options: L
             if !include || !searchable_text(key) { continue }
             let exact = accepts_leaf(terms, key, .File, false, inherited)
             if !exact && (recursive || !result.items.is_empty() || !accepts(terms, key, .File, true)) { continue }
-            let hit = check_content(cursor, child_path(path, entry.name), entry, terms, needle, current, generation)
+            let hit = check_content(cursor, child_path(path, entry.name), entry, terms, needle, mut info, current, generation)
             if hit is .None { result.unreadable += 1; continue }
             if hit is .Some(matched) && !matched { continue }
             if recursive && result.items.len() == SEARCH_LIMIT { result.capped = true; break }
+            if order.field == .Size || order.field == .Modified {
+                result.sort_values.insert(relative.clone(), if order.field == .Size { info[0] } else { info[1] })
+            }
             let item = Item { name: move relative, key: move key, kind: .File, hidden: hidden }
             if exact { result.items.push(move item) } else { fallback.push(move item) }
         }

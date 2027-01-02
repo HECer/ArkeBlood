@@ -2,17 +2,18 @@ namespace arke
 
 fn default_listing(prefs: Defaults) -> ListingOptions {
     ListingOptions { show_hidden: prefs.show_hidden, dot_hidden: prefs.hide_dotfiles,
-        folders_first: prefs.folders != .Mixed }
+        folders_first: prefs.folders != .Mixed, always_first: prefs.folders == .AlwaysFirst }
 }
 
 fn update_listing(mut options: ListingOptions, next: ListingOptions, reset_hidden: bool) -> bool {
     if reset_hidden { options.hidden_override = false }
     let hidden = if options.hidden_override { options.show_hidden } else { next.show_hidden }
     let changed = options.show_hidden != hidden || options.dot_hidden != next.dot_hidden ||
-        options.folders_first != next.folders_first
+        options.folders_first != next.folders_first || options.always_first != next.always_first
     options.show_hidden = hidden
     options.dot_hidden = next.dot_hidden
     options.folders_first = next.folders_first
+    options.always_first = next.always_first
     changed
 }
 

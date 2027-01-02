@@ -8,8 +8,9 @@ its regular title.
 Use **Settings** or **Ctrl+,** to change the language, default visibility
 of hidden and dot-prefixed items, and folder order. Reset changes the
 draft. Save applies it and Cancel or Escape discards it. A pane's Show
-hidden toggle lasts until the corresponding default changes. Both
-folder-first choices currently use ascending order.
+hidden toggle lasts until the corresponding default changes. **Folders
+first** puts folders last when descending. **Always first** keeps them
+above files in both directions. **Mixed** sorts files and folders together.
 
 On Windows, Blood saves preferences in `%LOCALAPPDATA%\ArkeBlood\settings.json`
 on local NTFS. It leaves the original Rust profile alone. Other windows
@@ -21,13 +22,14 @@ it aside before retrying. Saving is disabled while the error persists.
 **ARKE_LANG** takes precedence over the saved language and the Windows UI
 language. For example, `de-AT` uses German and `zh-Hant-CN` uses Traditional
 Chinese. Translation coverage is partial. Navigation, tab and split
-actions, some file commands, settings labels and unpaged counts use
+actions, sorting, some file commands, settings labels and unpaged counts use
 the selected language. Other
 controls and error messages still use English.
 
 Edit `messages.json` and run `./test_background.ps1 -Suite MessagesUpdate`
-to regenerate `messages.blood`. The catalog uses the original message IDs
-from `crates/app/locales` at `00edfa53`. The converter runs offline with
+to regenerate `messages.blood`. The catalog uses the original message IDs where applicable
+from `crates/app/locales` at `00edfa53`. The default sort label reuses the
+translation of `settings.font_default`. The converter runs offline with
 Python's standard library. It checks every language and generates typed
 functions for named arguments. The application uses the checked-in Blood
 source directly.
@@ -53,8 +55,8 @@ Use **Ctrl+L** or **Alt+D** to edit the path, **Ctrl+F** to focus Search,
 **Alt+Left** and **Alt+Right** follow Back and Forward history.
 
 The browser displays up to 100 entries per page. Two workers read and sort
-folders outside the UI thread. Workers look up file size and UTC modification
-time only for the current page. An entry that disappears during the lookup
+folders outside the UI thread. Workers prepare size and UTC modification
+labels for the current page. An entry that disappears during the lookup
 shows as unavailable. A separate worker watches the current folder and groups
 changes into refreshes. Refresh remains available if a filesystem cannot be
 watched. Automatic refresh preserves the page unless that page disappears.
@@ -63,6 +65,21 @@ A newer request replaces any queued request.
 Cancel keeps the current view and ignores late replies. It cannot interrupt an
 OS call or a sort already in progress, so shutdown can still wait for a worker.
 See [MIGRATION.md](MIGRATION.md) for the remaining work.
+
+## Sort a folder or search
+
+Choose **Name**, **Extension**, **Size** or **Date modified** above the
+list. Choose the active column again to reverse it. Text starts in
+ascending order. Size and date start with the largest or newest entry.
+Folders count as zero bytes. Size and date sorts use metadata for the
+whole listing and may take longer on large folders. Cancel keeps the
+previous order. The focused row stays in view after sorting.
+
+Recursive search offers **Location** in place of Extension. Choose the
+same column a third time to restore the default order. Sorting applies
+to the returned matches within the result limit. Each pane remembers
+separate folder and recursive sort choices until the application exits.
+Sorting reruns the committed query. Edits in the search box stay pending.
 
 ## Tabs and split panes
 
