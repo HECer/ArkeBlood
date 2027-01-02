@@ -846,7 +846,11 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     };
     // Automatic: 22 % of the window.
     assert_eq!(width(&view, cx), px(330.));
-    let first = shell.pdf_renders.lock().last().map(|(_, _, size)| *size);
+    let (before_drag, first_width) = {
+        let renders = shell.pdf_renders.lock();
+        let (_, _, (width, _)) = renders.last().expect("initial PDF page");
+        (renders.len(), *width)
+    };
 
     // The edge is where the list ends. Grab it 3 px in and drag 100 px to the left.
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();
@@ -874,12 +878,13 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(saved(cx), Some(430));
     assert_eq!(crate::prefs::preview_width(), Some(px(430.)));
-    // The PDF page is rendered again for the wider frame.
-    wait_until(cx, &view, "pdf re-rendered", |_| {
-        shell.pdf_renders.lock().last().map(|(_, _, size)| *size) != first
+    // Neighboring pages can arrive late at the old width with a different
+    // height. Wait for the wider request itself, independent of worker order.
+    super::kit::draw_until(cx, "PDF rendered for the wider pane", |_| {
+        shell.pdf_renders.lock()[before_drag..]
+            .iter()
+            .any(|(_, _, (width, _))| *width > first_width)
     });
-    let wider = shell.pdf_renders.lock().last().map(|(_, _, size)| size.0);
-    assert!(wider > first.map(|size| size.0), "{first:?} → {wider:?}");
 
     // Way past what the list can give: the list keeps its minimum (its columns scroll).
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();
