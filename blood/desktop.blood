@@ -913,6 +913,10 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
                 v.text("picked", "${s.pane.selection.names.len()} selected", ui.StyleId.none())
             }
             v.text("status", s.pane.status, ui.StyleId.none())
+            if std.os.target() is .Windows && !s.pane.search_open &&
+                (!s.pane.selection.names.is_empty() || !s.transfer.names.is_empty()) {
+                v.text("clipboardHelp", "Toolbar · this window only    Ctrl+C · Windows    Ctrl+Shift+C · paths", ui.StyleId.none())
+            }
             if !s.pane.search_open && !s.pane.notice.is_empty() {
                 v.text("orderNotice", s.pane.notice, ui.StyleId.none())
             }
@@ -1207,6 +1211,9 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 let preview = !state.preview.path.is_empty()
                 let form = state.settings.open
                 let indexed = state.index_panel.open
+                // Discard a pending shortcut if a later action in this UI turn
+                // could change its selection or focus before dispatch.
+                state.transfer.export_request = .None
                 handle(mut state, msg)
                 if !indexed && state.index_panel.open {
                     cmds.focus(ui.Id.root().child("root").child("header").child("back"))
@@ -1243,6 +1250,11 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                     cmds.focus(ui.Id.root().child("root").child("address").child("addressInput"))
                 }
             }) { break }
+        if s.transfer.export_request.take() is .Some(request) && !s.closing && !s.quit &&
+            request.pane == s.pane.id && request.revision == s.pane.revision {
+            queue_export(mut s, request.paths, RenameWin.clipboard_sequence())
+            runner.invalidate_all()
+        }
         if timing.enabled && runner.is_open(1) {
             let now = std.time.wall_ns()
             if timing.frame == 0 { timing.frame = now }

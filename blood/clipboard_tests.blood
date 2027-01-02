@@ -1,0 +1,67 @@
+namespace arke
+
+test "clipboard chords reject repeats, inactive panes and unrelated modifiers" {
+    if std.os.target() is .Windows {
+        let s = transfer_fixture()
+        let ctrl = ui.Mods { cmd: true }
+        let copy = ui.KeyIn.Char { ch: 99 }
+        assert export_key(.Insert, ctrl)
+        assert !export_key(.Insert, ui.Mods { cmd: true, shift: true })
+        assert !export_key(copy, ui.Mods { cmd: true, opt: true })
+        let held = test_input(.Key { key: copy, repeat: true }, ctrl)
+        handle(mut s, .ListInput { pane: s.pane.id, revision: 8, event: move held })
+        let inactive = test_input(.Key { key: copy, repeat: false }, ctrl)
+        handle(mut s, .ListInput { pane: 2, revision: 10, event: move inactive })
+        assert s.transfer.export_request is .None && s.pane.path == "C:/books"
+        press_list_key(mut s, copy, ui.Mods { cmd: true, shift: true })
+        assert s.transfer.export_request is .Some(request) && request.paths
+    }
+}
+
+test "clipboard exports a wide file list or CRLF text from one directory" {
+    let names: Vec<str> = ["資料", "a😀"]
+    for paths in [false, true] {
+        let expected = if paths { "Z:\\dir\\資料\r\nZ:\\dir\\a😀" } else { "Z:\\dir\\資料\0Z:\\dir\\a😀\0" }
+        let wide = std.sys.utf8_to_utf16_nul(expected)
+        assert export_payload("Z:/dir/", names, paths, wide.len()) == wide
+        assert export_payload("Z:/dir/", names, paths, wide.len()-1).is_empty()
+    }
+    assert export_payload("C:\\", ["a"], false, 6) == std.sys.utf8_to_utf16_nul("C:\\a\0")
+}
+
+test "clipboard rejects an entire ambiguous or oversized request" {
+    for name in ["", "a/b", "x\\y", "..", "aux.dat", "NUL", "a\nb", "b\0c", "a.", "lpt¹"] {
+        assert export_payload("C:/books", ["ok", name.clone()], false, 2097152).is_empty()
+    }
+    for path in ["C:rel", "C:/../a", "C:/CON/a", "\\\\host\\x", "\\\\?\\C:\\", "C:/a:b"] {
+        assert export_payload(path, ["a"], true, 2097152).is_empty()
+    }
+    let many = Vec.filled<str>(4097, "a")
+    assert export_payload("C:/", many, true, 2097152).is_empty()
+}
+
+test "clipboard snapshots reject stale selections and preserve the window queue" {
+    let s = transfer_fixture()
+    handle(mut s, .Cut)
+    queue_export(mut s, true, 0)
+    assert !s.transfer.busy
+    s.pane.dirty = true
+    queue_export(mut s, true, 1)
+    assert !s.transfer.busy
+    s.pane.dirty = false
+    let _ = s.pane.selection.names.insert("gone")
+    queue_export(mut s, true, 2)
+    assert !s.transfer.busy
+    handle(mut s, .SelectAll)
+    queue_export(mut s, true, 3)
+    queue_export(mut s, false, 4)
+    assert s.transfer.busy && s.transfer.cut && s.transfer.names == ["a"]
+    assert s.transfer.operation == .Export
+    if s.transfer.job is .Some(job) {
+        assert job.paths && job.sequence == 3 && job.names == ["a"]
+    } else { assert false }
+    handle(mut s, .CloseRequest)
+    assert s.closing && !s.quit
+    handle(mut s, .StopClose)
+    assert s.transfer.stopping
+}

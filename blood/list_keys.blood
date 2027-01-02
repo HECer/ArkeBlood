@@ -34,7 +34,7 @@ fn list_keys(mut v: ui.View<Action>, p: Pane) {
         if event.kind is .Key { key, repeat } {
             if event.mods.cmd && (key == .PageUp || key == .PageDown) { return .Pass }
             if event.mods.opt && !(key == .Space && event.mods.cmd) { return .Pass }
-            if file_shortcut(key, event.mods, 0) is .Some(_) ||
+            if export_key(key, event.mods) || file_shortcut(key, event.mods, 0) is .Some(_) ||
                 motion_key(key) || key == .Escape || key == .Enter || key == .Space ||
                 (event.mods.cmd && key is .Char { ch: 97 }) {
                 if repeat && !motion_key(key) { return .Take }
@@ -46,6 +46,12 @@ fn list_keys(mut v: ui.View<Action>, p: Pane) {
 }
 
 fn list_input(mut s: Browser, id: u64, revision: u64, event: ui.InputEvent) {
+    if event.kind is .Key { key, repeat } && export_key(key, event.mods) {
+        if !repeat && id == s.pane.id && revision == s.pane.revision && !s.transfer.busy {
+            s.transfer.export_request = .Some(ExportRequest { pane: id, revision: revision, paths: event.mods.shift })
+        }
+        return
+    }
     if event.kind is .Wheel { dy, .. } {
         if s.pane.motion is .Some(_) { return }
         if s.pane.id == id && s.pane.revision == revision { wheel_list(mut s.pane, dy, event.rect.h) }

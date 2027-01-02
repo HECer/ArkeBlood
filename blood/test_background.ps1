@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchAccents','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Bin','Portable','Clean','All')]
+    [ValidateSet('Inventory','InventoryUpdate','Messages','MessagesUpdate','PinyinUpdate','SearchPinyin','Profile','Settings','Pack','Check','Native','Release','Delayed','Listing','ListingBench','Comparison','IndexCompare','IndexBench','IndexMillion','IndexBaseline','SearchBaseline','SearchCompare','SearchDates','SearchAccents','SearchBench','StartupSmoke','StartupBench','ResponseBench','FirstFrame','SettingsOverlap','SettingsBench','SelectionBench','WorkspaceBench','WorkspaceStartup','TransferBaseline','TransferBench','RustBaseline','Extract','Checked','Clipboard','Bin','Portable','Clean','All')]
     [string]$Suite = 'All',
     [string]$IsolatedDesktop, [string]$Log
 )
@@ -383,7 +383,17 @@ fn main() {
         Invoke-Checked blood build arke.profile_test.main --release -o profile_test.exe
         Invoke-Checked python -B test_profile.py
     }
+    if ($Suite -in 'Clipboard','All') {
+        Invoke-Checked python -B test_clipboard.py
+    }
     if ($Suite -in 'Checked','All') {
+        $clip = Join-Path $env:TEMP ("arke-clipboard-" + [guid]::NewGuid().ToString("N") + ".exe")
+        try {
+            Invoke-Checked clang tests/clipboard_test.c -o $clip
+            Invoke-Checked $clip
+        } finally {
+            if (Test-Path -LiteralPath $clip -PathType Leaf) { Remove-Item -LiteralPath $clip }
+        }
         Invoke-Checked blood build arke.checked_test.main --release -o checked_test.exe
         Invoke-Checked python test_checked.py
         Invoke-Checked python test_interrupted.py

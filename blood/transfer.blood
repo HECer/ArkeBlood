@@ -1,6 +1,7 @@
 namespace arke
 
 struct Transfer {
+    export_request: Option<ExportRequest> = .None,
     byte_line: str = "",
     sampled_bytes: u64 = 0,
     across: bool = false,
@@ -123,7 +124,14 @@ fn process_transfer(mut s: Browser, jobs: std.sync.Channel<TransferBatch>, repor
     if s.transfer.stopping { stop.store(true, .Release) }
     sample_copy(mut s.transfer, bytes)
     while reports.try_recv() is .Ok(r) {
+        if s.transfer.operation == .Export && r.done {
+            s.transfer.message = move r.problem
+            s.transfer.busy = false
+            s.transfer.stopping = false
+            return
+        }
         let verb = match s.transfer.operation {
+            .Export => "exported"
             .Copy => "copied"
             .Move => "moved"
             .Inspect => "checked"

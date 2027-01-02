@@ -358,6 +358,18 @@ Non-Windows rename and undo for name edits are pending.
 
 ## Copy files and folders
 
+With focus in a Windows folder list, **Ctrl+C** or **Ctrl+Insert** puts
+the selected paths on the Windows clipboard as files for other apps.
+**Ctrl+Shift+C** copies the paths as text, one per line. Wait for the
+Windows clipboard count before pasting. If another app copies something
+during publication, check the status and try again. A failure after Windows
+clears the clipboard can lose its old contents.
+
+Close search and finish loading first. Select up to 4,096 items and 4 MiB
+of UTF-16 paths. Drive letters can refer to mapped drives. Explicit UNC
+and device paths are unsupported. Recipients resolve names at paste time,
+so a renamed or replaced file may be missing or different.
+
 Select individual names or use **Select all** across pages. **Copy** remembers
 the selected source paths inside the application. Navigate to another folder
 and choose **Paste** to skip existing destinations or **Paste keeping both** to
@@ -370,7 +382,7 @@ large file can take time before the counter changes. **Stop copy** takes effect
 between files. An active file can finish, and a stopped or failed tree can
 leave a partial copy. The last failing path is shown. Links and special files
 are unsupported, and the copy does not promise Windows metadata or alternate
-stream parity. The system clipboard and undo are still pending.
+stream parity. Pasting from other applications and copy undo are pending.
 
 ## Move files and folders on Windows
 
@@ -384,7 +396,7 @@ names, during the current session. A conflicting target or changed source
 identity leaves that entry pending. Identity is checked before the native move.
 This check and the move are separate operations, so avoid concurrent external
 renames. Each move disables replacement. Cross-volume moves, links, history
-across restarts and the Windows clipboard are still pending.
+across restarts and Windows clipboard cut are still pending.
 
 ## Windows Recycle Bin
 
