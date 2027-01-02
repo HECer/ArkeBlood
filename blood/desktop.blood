@@ -915,7 +915,9 @@ fn draw_browser(s: Browser, mut v: ui.View<Action>) {
             v.text("status", s.pane.status, ui.StyleId.none())
             if std.os.target() is .Windows && !s.pane.search_open &&
                 (!s.pane.selection.names.is_empty() || !s.transfer.names.is_empty()) {
-                v.text("clipboardHelp", "Toolbar · this window only    Ctrl+C · Windows    Ctrl+Shift+C · paths", ui.StyleId.none())
+                v.text("clipboardHelp", "Toolbar · this window only    Windows · Ctrl+C/X/V    Paths · Ctrl+Shift+C", ui.StyleId.none())
+            } else if std.os.target() is .Windows && valid_side(s.pane) {
+                v.text("pasteHelp", "Ctrl+V · Paste from Windows", ui.StyleId.none())
             }
             if !s.pane.search_open && !s.pane.notice.is_empty() {
                 v.text("orderNotice", s.pane.notice, ui.StyleId.none())
@@ -1211,6 +1213,7 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 let preview = !state.preview.path.is_empty()
                 let form = state.settings.open
                 let indexed = state.index_panel.open
+                let reviewing = state.transfer.confirming && state.transfer.plan is .Some(_)
                 // Discard a pending shortcut if a later action in this UI turn
                 // could change its selection or focus before dispatch.
                 state.transfer.export_request = .None
@@ -1227,7 +1230,8 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
                 if !preview && !state.preview.path.is_empty() {
                     cmds.focus(ui.Id.root().child("root").child("viewer"))
                 }
-                if msg == .FocusList || (msg == .Refresh && !state.pane.ready && !state.pane.editing_path) ||
+                if msg == .FocusList || (reviewing && !state.transfer.confirming) ||
+                    (msg == .Refresh && !state.pane.ready && !state.pane.editing_path) ||
                     (preview && state.preview.path.is_empty()) ||
                     (msg is .RowInput { event, .. } && event.kind is .Up { button: .Left }) {
                     cmds.focus(list_id(state))
@@ -1252,7 +1256,9 @@ fn window_loop(move s: Browser, requests: std.sync.Channel<ReadRequest>, results
             }) { break }
         if s.transfer.export_request.take() is .Some(request) && !s.closing && !s.quit &&
             request.pane == s.pane.id && request.revision == s.pane.revision {
-            queue_export(mut s, request.paths, RenameWin.clipboard_sequence())
+            let sequence = RenameWin.clipboard_sequence()
+            if request.paste { queue_paste(mut s, sequence) }
+            else { queue_export(mut s, request.paths, request.cut, sequence) }
             runner.invalidate_all()
         }
         if timing.enabled && runner.is_open(1) {

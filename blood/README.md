@@ -359,7 +359,8 @@ Non-Windows rename and undo for name edits are pending.
 ## Copy files and folders
 
 With focus in a Windows folder list, **Ctrl+C** or **Ctrl+Insert** puts
-the selected paths on the Windows clipboard as files for other apps.
+the selection on the Windows clipboard for copying. **Ctrl+X** requests
+a move. The originals stay in place until the receiving app moves them.
 **Ctrl+Shift+C** copies the paths as text, one per line. Wait for the
 Windows clipboard count before pasting. If another app copies something
 during publication, check the status and try again. A failure after Windows
@@ -369,6 +370,21 @@ Close search and finish loading first. Select up to 4,096 items and 4 MiB
 of UTF-16 paths. Drive letters can refer to mapped drives. Explicit UNC
 and device paths are unsupported. Recipients resolve names at paste time,
 so a renamed or replaced file may be missing or different.
+
+To paste into Blood, open a different local NTFS folder and press **Ctrl+V**
+or **Shift+Insert** in its file list. Wait for the folder to finish loading.
+Review the source paths and destination, especially for a move. **Cancel**
+or **Escape** leaves the files in place. Choose **Skip conflicts** to keep
+the first file at each name or **Keep both** to give later copies numbered
+names. Stop keeps completed output. After a partial move, select the
+remaining items again. A complete move clears the cut list only if the
+clipboard still contains that request.
+
+Windows paste accepts Unicode file lists from local NTFS folders. It
+rejects links, repeated identities, overlapping source trees, transfers
+within one folder and moves across volumes. Plain text, virtual items and
+network paths cannot be pasted as files. The toolbar's **Copy**, **Cut**
+and **Paste** continue to use an independent list in the current window.
 
 Select individual names or use **Select all** across pages. **Copy** remembers
 the selected source paths inside the application. Navigate to another folder
@@ -382,7 +398,7 @@ large file can take time before the counter changes. **Stop copy** takes effect
 between files. An active file can finish, and a stopped or failed tree can
 leave a partial copy. The last failing path is shown. Links and special files
 are unsupported, and the copy does not promise Windows metadata or alternate
-stream parity. Pasting from other applications and copy undo are pending.
+stream parity. Copy undo is pending.
 
 ## Move files and folders on Windows
 
@@ -396,7 +412,7 @@ names, during the current session. A conflicting target or changed source
 identity leaves that entry pending. Identity is checked before the native move.
 This check and the move are separate operations, so avoid concurrent external
 renames. Each move disables replacement. Cross-volume moves, links, history
-across restarts and Windows clipboard cut are still pending.
+across restarts and virtual clipboard items are still pending.
 
 ## Windows Recycle Bin
 

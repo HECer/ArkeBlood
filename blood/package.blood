@@ -4,6 +4,7 @@ Package {
     entry: "arke.gui.main"
     ffi: Ffi {
         symbols: ["arke_clipboard_sequence", "arke_publish",
+            "arke_read_drop", "arke_clear_cut", "arke_paste_parent",
             "MoveFileExW", "GetLastError", "arke_profile", "arke_bin_operation", "arke_zip_read",
             "arke_profile_path", "arke_ui_locale", "arke_index_probe",
             "arke_search_start", "arke_search_next", "arke_search_end",

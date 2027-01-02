@@ -1,13 +1,13 @@
 namespace arke
 
-struct ExportRequest { pane: u64, revision: u64, paths: bool }
+struct ExportRequest { pane: u64, revision: u64, paths: bool, cut: bool, paste: bool }
 
 fn export_key(key: ui.KeyIn, mods: ui.Mods) -> bool {
     std.os.target() is .Windows && mods.cmd && !mods.opt &&
-        (key is .Char { ch: 99 } || (!mods.shift && key == .Insert))
+        (key is .Char { ch: 99 } || (!mods.shift && (key == .Insert || key is .Char { ch: 120 })))
 }
 
-fn queue_export(mut s: Browser, paths: bool, sequence: u32) {
+fn queue_export(mut s: Browser, paths: bool, cut: bool, sequence: u32) {
     if !s.pane.ready || s.pane.loading || s.pane.refreshing || s.pane.dirty ||
         s.pane.search_open || s.pane.editing_path || s.pane.query.recursive ||
         !s.pane.query.text.is_empty() || s.pane.motion is .Some(_) || s.transfer.busy { return }
@@ -24,7 +24,7 @@ fn queue_export(mut s: Browser, paths: bool, sequence: u32) {
     s.transfer.message = "Copying to Windows clipboard…"
     s.transfer.job = .Some(TransferBatch {
         operation: .Export, source: s.pane.path.clone(), destination: "",
-        names: move names, keep_both: false, paths: paths, sequence: sequence,
+        names: move names, keep_both: false, paths: paths, cut_export: cut, sequence: sequence,
     })
 }
 
@@ -61,10 +61,10 @@ fn publish_export(job: TransferBatch, stop: std.sync.Atomic<bool>) -> str needs 
     let data = export_payload(job.source, job.names, job.paths, 2097152)
     if data.is_empty() { return "Check local names and paths. Clipboard limit is 4 MiB" }
     if stop.load(.Acquire) { return "Clipboard copy stopped" }
-    let files: i32 = if job.paths { 0 } else { 1 }
+    let files: i32 = if job.paths { 0 } else if job.cut_export { 2 } else { 1 }
     let result = RenameWin.publish(data, job.sequence, files)
     if result == 1 {
-        let kind = if job.paths { "Paths" } else { "Items" }
+        let kind = if job.paths { "Paths" } else if job.cut_export { "Cut" } else { "Items" }
         let count = job.names.len()
         return "Windows clipboard · $kind ($count)"
     }

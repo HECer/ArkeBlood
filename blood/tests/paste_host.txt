@@ -1,0 +1,31 @@
+namespace arke
+
+// Installed only in the package with simulated clipboard calls.
+pub fn arke.paste_test.main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 4 { return 2 }
+    let bytes = std.sync.Atomic.new<u64>(0)
+    defer { let _ = std.sync.Atomic.into_inner(move bytes) }
+    let stop = std.sync.Atomic.new<bool>(false)
+    defer { let _ = std.sync.Atomic.into_inner(move stop) }
+    let reports = std.sync.Channel.new<TransferReport>(4)
+    defer std.sync.Channel.release(move reports)
+    provide { RenameWin } {
+        let data = std.sys.utf8_to_utf16_nul("${args[0]}\0${args[1]}\0")
+        let files: i32 = if args[3] == "move" { 2 } else { 1 }
+        if RenameWin.publish(data, 7, files) != 1 { return 3 }
+        let plan = PanePlan { moving: false, sequence: 7, source: "", destination: args[2].clone(),
+            from_id: 0, to_id: 1, from_revision: 1, to_revision: 1,
+            source_folder: [], target_folder: folder_stamp(args[2]) }
+        let r = TransferReport {}
+        inspect_plan(mut plan, mut r, stop)
+        if r.failed != 0 { std.sys.Stdio.write_out("rejected ${r.problem}\n")?; return 0 }
+        if args[3] == "changed" { plan.sequence = 8 }
+        perform_plan(plan, args[3] == "keep", mut r, stop, reports, bytes)
+        if plan.moving { finish_cut(plan, mut r) }
+        let probe = Vec.filled<u16>(32768, 0)
+        let retained = RenameWin.read_drop(7, mut probe.items.slice_mut(0, 32768)) != 0
+        std.sys.Stdio.write_out("${r.copied} ${r.skipped} ${r.failed} $retained ${r.problem}\n")?
+    }
+    0
+}

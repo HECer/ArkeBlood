@@ -1,6 +1,8 @@
 namespace arke
 
 struct PanePlan {
+    sequence: u32 = 0,
+    sources: Vec<str> = [],
     moving: bool,
     source: str, destination: str,
     from_id: u64, to_id: u64,
@@ -42,6 +44,13 @@ fn valid_side(p: Pane) -> bool {
 }
 
 fn current_plan(s: Browser, plan: PanePlan) -> bool {
+    if plan.sequence != 0 {
+        return valid_side(s.pane) && plan.from_revision == s.transfer.paste_id &&
+            s.pane.id == plan.to_id && s.pane.revision == plan.to_revision &&
+            s.pane.path == plan.destination && s.pane.stamp == plan.target_folder &&
+            !plan.names.is_empty() && plan.names.len() == plan.sources.len() &&
+            plan.names.len() == plan.proofs.len()
+    }
     s.split && valid_side(s.pane) && valid_side(s.other) &&
         s.pane.id == plan.from_id && s.other.id == plan.to_id &&
         s.pane.revision == plan.from_revision && s.other.revision == plan.to_revision &&
@@ -78,6 +87,7 @@ fn queue_plan(mut t: Transfer, move plan: PanePlan, op: Operation, keep: bool) {
 }
 
 fn inspect_plan(mut plan: PanePlan, mut r: TransferReport, stop: std.sync.Atomic<bool>) needs { RenameWin } {
+    if plan.sequence != 0 { inspect_drop(mut plan, mut r, stop); return }
     for name in plan.names {
         if stop.load(.Acquire) { return }
         let src = child_path(plan.source, name)
@@ -99,16 +109,19 @@ fn inspect_plan(mut plan: PanePlan, mut r: TransferReport, stop: std.sync.Atomic
 
 fn perform_plan(plan: PanePlan, keep: bool, mut r: TransferReport, stop: std.sync.Atomic<bool>,
                 reports: std.sync.Channel<TransferReport>, bytes: std.sync.Atomic<u64>) needs { RenameWin } {
-    if plan.names.len() != plan.proofs.len() { r.failed = 1; return }
+    if plan.names.len() != plan.proofs.len() ||
+        (plan.sequence != 0 && plan.sources.len() != plan.names.len()) { r.failed = 1; return }
     for i in 0..plan.names.len() {
         let name = plan.names[i]
         let proof = plan.proofs[i]
-        let src = child_path(plan.source, name)
+        let src = if plan.sequence == 0 { child_path(plan.source, name) } else { plan.sources[i].clone() }
         let number: u64 = 0
         while !stop.load(.Acquire) {
             let target = if number == 0 { name.clone() } else { copy_name(name, number, proof.words[9] == 1) }
             let dst = child_path(plan.destination, target)
-            let code = checked_attempt(proof, src, dst, plan.moving, stop, bytes)
+            let sequence: u32 = if r.copied == 0 { plan.sequence } else { 0 }
+            let code = guarded_attempt(proof, src, dst, plan.moving, stop, bytes, sequence)
+            if code == -2 { r.failed += 1; r.problem = "Clipboard changed. Paste again"; return }
             if code == PANE_OUTPUT_ERROR {
                 r.failed += 1
                 r.problem = "Output cleanup failed. Check for incomplete files at $dst"
@@ -154,5 +167,9 @@ fn pane_terminal(mut s: Browser, move r: TransferReport, move plan: PanePlan) {
         s.other.selection = move r.arrivals
     }
     if s.pane.path == plan.source || s.pane.path == plan.destination { s.pane.dirty = true }
+    if plan.sequence != 0 && plan.moving {
+        s.pane.dirty = true
+        if s.split { s.other.dirty = true }
+    }
     if s.split && (s.other.path == plan.source || s.other.path == plan.destination) { s.other.dirty = true }
 }

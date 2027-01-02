@@ -98,6 +98,11 @@ fn copy_checked_dir(src: u64, dst: u64, stop: std.sync.Atomic<bool>, bytes: std.
 
 // 1 completed, 2 collision, 0 unavailable or stopped, -1 output close failed.
 fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>) -> i32 needs { RenameWin } {
+    guarded_attempt(proof, src, dst, moving, stop, bytes, 0)
+}
+
+// -2 means another clipboard command superseded this paste.
+fn guarded_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std.sync.Atomic<bool>, bytes: std.sync.Atomic<u64>, sequence: u32) -> i32 needs { RenameWin } {
     if stop.load(.Acquire) || proof.words.len() != 13 { return 0 }
     let name = std.path.file_name_in(.Windows, src) ?? return 0
     let target = std.path.file_name_in(.Windows, dst) ?? return 0
@@ -112,6 +117,7 @@ fn checked_attempt(proof: PaneProof, src: str, dst: str, moving: bool, stop: std
     }
     let leaf = std.sys.utf8_to_utf16_nul(target)
     if stop.load(.Acquire) { return 0 }
+    if sequence != 0 && RenameWin.clipboard_sequence() != sequence { return -2 }
     if moving { return RenameWin.pane_rename(state[12], state[11], leaf) }
     let out = Vec.filled<u64>(1, 0)
     let result = RenameWin.pane_create(state[11], leaf, state[9].to_i32(), mut out.items.slice_mut(0, 1))

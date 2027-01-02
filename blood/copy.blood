@@ -4,6 +4,7 @@ namespace arke
 enum Operation { Copy, Move, Undo, Redo, Inspect, Recycle, Restore, Export }
 
 struct TransferBatch {
+    cut_export: bool = false,
     sequence: u32 = 0,
     paths: bool = false,
     panes: Option<PanePlan> = .None,
@@ -147,7 +148,10 @@ fn transfer_worker(jobs: std.sync.Channel<TransferBatch>, reports: std.sync.Chan
             report.problem = publish_export(job, stop)
         } else if job.panes.take() is .Some(plan) {
             if job.operation == .Inspect { inspect_plan(mut plan, mut report, stop) }
-            else { perform_plan(plan, job.keep_both, mut report, stop, reports, bytes) }
+            else {
+                perform_plan(plan, job.keep_both, mut report, stop, reports, bytes)
+                if plan.sequence != 0 && plan.moving { finish_cut(plan, mut report) }
+            }
             report.panes = .Some(move plan)
         } else if job.operation == .Inspect {
             inspect_batch(job, mut report, stop)

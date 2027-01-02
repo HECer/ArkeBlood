@@ -34,6 +34,14 @@ static HANDLE publish(UINT fmt, HANDLE h) {
     return h;
 }
 
+static HANDLE lookup(UINT fmt) {
+    for (int i=0; i<2; ++i) if (formats[i] == fmt && owned[i]) return owned[i];
+    return NULL;
+}
+
+#define IsClipboardFormatAvailable(fmt) (lookup(fmt) != NULL)
+#define GetClipboardData lookup
+
 #define GlobalAlloc allocate
 #define GlobalFree release
 #define RegisterClipboardFormatW(name) (wcscmp(name, L"Preferred DropEffect") ? 0 : 50000)
@@ -46,6 +54,7 @@ static HANDLE publish(UINT fmt, HANDLE h) {
 #define EmptyClipboard clear
 #define SetClipboardData publish
 #include "../clipboard_win.c"
+#undef GlobalFree
 
 int main(void) {
     const WCHAR names[] = L"C:\\a\0C:\\\x8cc7\0";
@@ -79,5 +88,38 @@ int main(void) {
     assert(!arke_publish(paths, ARRAYSIZE(paths), 0, 0));
     fail = 7;
     assert(!arke_clipboard_sequence());
+    fail = sets = closes = 0;
+    assert(arke_publish(names, ARRAYSIZE(names), 7, 2) == 1);
+    WCHAR out[128] = {0};
+    int32_t n = (int32_t)ARRAYSIZE(names);
+    assert(!arke_read_drop(8, out, 128));
+    assert(!arke_read_drop(7, out, n-1));
+    assert(arke_read_drop(7, out, 128) == -n);
+    assert(!memcmp(out, names, sizeof(names)));
+    DWORD *effect = GlobalLock(owned[0]);
+    *effect = DROPEFFECT_COPY | DROPEFFECT_LINK;
+    GlobalUnlock(owned[0]);
+    assert(arke_read_drop(7, out, 128) == n);
+    effect = GlobalLock(owned[0]);
+    *effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    GlobalUnlock(owned[0]);
+    assert(!arke_read_drop(7, out, 128));
+    assert(!GlobalFree(owned[0]));
+    owned[0] = NULL;
+    assert(arke_read_drop(7, out, 128) == n);
+    DWORD offsets[] = {0, 1, sizeof(DROPFILES)+1, 0xffffffffu};
+    for (int i=0; i<4; ++i) {
+        DROPFILES *drop = GlobalLock(owned[1]);
+        drop->pFiles = offsets[i];
+        GlobalUnlock(owned[1]);
+        assert(!arke_read_drop(7, out, 128));
+    }
+    DROPFILES *drop = GlobalLock(owned[1]);
+    drop->pFiles = sizeof(*drop);
+    drop->fWide = FALSE;
+    GlobalUnlock(owned[1]);
+    assert(!arke_read_drop(7, out, 128));
+    assert(!arke_clear_cut(8) && owned[1]);
+    assert(arke_clear_cut(7) && !owned[1]);
     puts("Isolated clipboard formats and failure paths passed");
 }

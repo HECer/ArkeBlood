@@ -1,6 +1,7 @@
 namespace arke
 
 struct Transfer {
+    paste_id: u64 = 0,
     export_request: Option<ExportRequest> = .None,
     byte_line: str = "",
     sampled_bytes: u64 = 0,

@@ -60,13 +60,13 @@ static int identity(HANDLE h, uint64_t *id) {
 }
 
 // No UNC, device paths, substituted drives, junctions or case-sensitive parents.
-static HANDLE walk_parent(const WCHAR *path, uint64_t *id, const uint64_t *excluded) {
+static HANDLE walk_parent(const WCHAR *path, uint64_t *id, const uint64_t *excluded, size_t count) {
     if (!path || !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
         path[1] != ':' || path[2] != '\\' || wcspbrk(path+3,L":/")) return NULL;
     WCHAR drive[] = {path[0], ':', 0}, root[] = {path[0], ':', '\\', 0};
     WCHAR device[512], fs[32];
-    if (GetDriveTypeW(root) != DRIVE_FIXED || !QueryDosDeviceW(drive,device,512) ||
-        wcsncmp(device,L"\\Device\\HarddiskVolume",22)) return NULL;
+    if (!QueryDosDeviceW(drive,device,512) || wcsncmp(device,L"\\Device\\HarddiskVolume",22) ||
+        GetDriveTypeW(root) != DRIVE_FIXED) return NULL;
     HANDLE h = CreateFileW(root, DIR_ACCESS, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | OPEN_LINK, NULL);
     if (h == INVALID_HANDLE_VALUE) return NULL;
@@ -85,7 +85,8 @@ static HANDLE walk_parent(const WCHAR *path, uint64_t *id, const uint64_t *exclu
         CloseHandle(h);
         h = child;
         if (!regular(h,1)) goto fail;
-        if (excluded && (!identity(h,id) || !memcmp(id,excluded,24))) goto fail;
+        if (count && !identity(h,id)) goto fail;
+        for (size_t i=0; i<count; i+=3) if (!memcmp(id,excluded+i,24)) goto fail;
         part = end+1;
     }
     if (!*part || !identity(h,id)) goto fail;
@@ -95,7 +96,17 @@ fail:
     return NULL;
 }
 
-static HANDLE parent(const WCHAR *path, uint64_t *id) { return walk_parent(path,id,NULL); }
+static HANDLE parent(const WCHAR *path, uint64_t *id) { return walk_parent(path,id,NULL,0); }
+
+int32_t arke_paste_parent(const WCHAR *path, const uint64_t *excluded, size_t count,
+                          const uint64_t *proof, size_t n) {
+    if (!count || count%3 || count > 4096*3 || n != 13) return 0;
+    uint64_t id[3];
+    HANDLE h = walk_parent(path,id,excluded,count);
+    if (!h) return 0;
+    CloseHandle(h);
+    return !memcmp(id,proof,24);
+}
 
 static HANDLE zone_stream(HANDLE dir, const WCHAR *name, HANDLE file, int create, NTSTATUS *status) {
     WCHAR leaf[280];
@@ -285,7 +296,7 @@ int32_t arke_pane_open(const WCHAR *src, const WCHAR *dst, uint64_t *proof, size
     if (!a) return 0;
     item = checked_input(a,wcsrchr(src,L'\\')+1,op == 2,actual+6,actual+9,NULL);
     if (!item) goto fail;
-    b = walk_parent(dst,actual+3,actual[9] ? actual+6 : NULL);
+    b = walk_parent(dst,actual+3,actual+6,actual[9] ? 3 : 0);
     if (!b || !memcmp(actual,actual+3,24) || !safe_leaf(wcsrchr(dst,L'\\')+1)) goto fail;
     if (!op) {
         memcpy(proof,actual,sizeof(actual));

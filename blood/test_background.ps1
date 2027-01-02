@@ -391,6 +391,8 @@ fn main() {
         try {
             Invoke-Checked clang tests/clipboard_test.c -o $clip
             Invoke-Checked $clip
+            Invoke-Checked clang tests/clipboard_station.c -luser32 -lshell32 -o $clip
+            Invoke-Checked $clip
         } finally {
             if (Test-Path -LiteralPath $clip -PathType Leaf) { Remove-Item -LiteralPath $clip }
         }

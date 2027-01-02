@@ -1,0 +1,61 @@
+namespace arke
+
+fn drop_fixture() -> PanePlan {
+    let s = transfer_fixture()
+    PanePlan { moving: false, sequence: 9, from_id: 0, to_id: s.pane.id,
+        from_revision: 1, to_revision: s.pane.revision, source: "",
+        destination: s.pane.path.clone(), source_folder: [], target_folder: s.pane.stamp.clone() }
+}
+
+test "Windows paste rejects malformed path lists and keeps mixed parent order" {
+    let plan = drop_fixture()
+    let data = std.sys.utf8_to_utf16_nul("C:\\α\\a.txt\0D:\\資料\\a.txt\0")
+    assert decode_drop(mut plan, data, data.len())
+    assert plan.names == ["a.txt", "a.txt"]
+    assert plan.sources == ["C:\\α\\a.txt", "D:\\資料\\a.txt"]
+    assert !decode_drop(mut plan, data, data.len()-1)
+    assert !decode_drop(mut plan, [67, 58, 92, 55296, 0, 0], 6)
+    assert !decode_drop(mut plan, [0, 0], 2)
+    for path in ["C:/a", "C:\\", "C:\\..\\x", "C:\\x.", "C:\\x:stream",
+        "C:\\a\\\\b", "C:\\con", "\\\\host\\x", "\\\\?\\C:\\x", "C:\\a\nb"] {
+        assert !paste_path(path)
+    }
+}
+
+test "Windows paste uses the reviewed destination and rejects superseded confirmation" {
+    let s = transfer_fixture()
+    queue_paste(mut s, 0)
+    assert !s.transfer.busy
+    s.pane.dirty = true
+    queue_paste(mut s, 2)
+    assert !s.transfer.busy
+    s.pane.dirty = false
+    s.pane.query.recursive = true
+    queue_paste(mut s, 2)
+    assert !s.transfer.busy
+    s.pane.query.recursive = false
+    queue_paste(mut s, 9)
+    assert s.transfer.busy && s.transfer.operation == .Inspect
+    let plan = drop_fixture()
+    plan.names = ["a"]
+    plan.sources = ["C:\\src\\a"]
+    plan.proofs = [PaneProof { words: Vec.filled<u64>(13, 0) }]
+    assert current_plan(s, plan)
+    s.transfer.paste_id += 1
+    assert !current_plan(s, plan)
+    s.transfer.paste_id -= 1
+    s.pane.stamp[1] += 1
+    assert !current_plan(s, plan)
+}
+
+test "Windows paste accepts only unambiguous list shortcuts" {
+    if std.os.target() is .Windows {
+        let ctrl = ui.Mods { cmd: true }
+        assert paste_key(.Char { ch: 118 }, ctrl)
+        assert paste_key(.Insert, ui.Mods { shift: true })
+        assert !paste_key(.Insert, ctrl)
+        assert !paste_key(.Char { ch: 118 }, ui.Mods { cmd: true, shift: true })
+        assert export_key(.Char { ch: 120 }, ctrl)
+        assert !export_key(.Char { ch: 120 }, ui.Mods { cmd: true, shift: true })
+    }
+}

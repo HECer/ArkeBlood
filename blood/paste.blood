@@ -1,0 +1,111 @@
+namespace arke
+
+fn paste_key(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    std.os.target() is .Windows && !mods.opt &&
+        ((mods.cmd && !mods.shift && key is .Char { ch: 118 }) ||
+         (!mods.cmd && !mods.ctrl && mods.shift && key == .Insert))
+}
+
+fn queue_paste(mut s: Browser, sequence: u32) {
+    if s.transfer.busy || s.pane.search_open || s.pane.editing_path ||
+        s.pane.query.recursive || s.pane.motion is .Some(_) { return }
+    s.transfer.byte_line = ""
+    if !valid_side(s.pane) { s.transfer.message = "Choose a fully loaded local NTFS folder"; return }
+    if sequence == 0 { s.transfer.message = "Windows clipboard unavailable"; return }
+    s.transfer.paste_id += 1
+    let plan = PanePlan {
+        sequence: sequence, moving: false, source: "", destination: s.pane.path.clone(),
+        from_id: 0, to_id: s.pane.id, from_revision: s.transfer.paste_id,
+        to_revision: s.pane.revision, source_folder: [], target_folder: s.pane.stamp.clone(),
+    }
+    queue_plan(mut s.transfer, move plan, .Inspect, false)
+}
+
+fn paste_path(path: str) -> bool {
+    if path.len() <= 3 || !local_address(path, .Windows) || path.contains("/") ||
+        path.ends_with("\\") || path.contains("\\\\") { return false }
+    for c in path.chars() {
+        if c == 1564 || c == 8206 || c == 8207 || (c >= 8232 && c <= 8238) ||
+            (c >= 8294 && c <= 8297) { return false }
+    }
+    let parts = path[3..path.len()].clone()
+    for part in parts.split("\\") {
+        if !extract_name(part) { return false }
+    }
+    true
+}
+
+fn decode_drop(mut plan: PanePlan, data: Vec<u16>, n: u64) -> bool {
+    if n < 3 || n > data.len() || n > 2097152 || data[n-1] != 0 || data[n-2] != 0 { return false }
+    let start: u64 = 0
+    for i in 0..n-1 {
+        if data[i] != 0 { continue }
+        if i == start || i-start > 32766 || plan.names.len() >= 4096 { return false }
+        let path = try { std.utf16.utf16_to_utf8_strict(data.slice(start, i))? }
+            catch { std.Malformed { .. } => return false }
+        if !paste_path(path) { return false }
+        let name = std.path.file_name_in(.Windows, path) ?? return false
+        plan.names.push(name.clone())
+        plan.sources.push(move path)
+        start = i+1
+    }
+    start == n-1 && !plan.names.is_empty()
+}
+
+fn inspect_drop(mut plan: PanePlan, mut r: TransferReport, stop: std.sync.Atomic<bool>) needs { RenameWin } {
+    if stop.load(.Acquire) { return }
+    let data = Vec.filled<u16>(2097152, 0)
+    let count = RenameWin.read_drop(plan.sequence, mut data.items.slice_mut(0, 2097152))
+    plan.moving = count < 0
+    let length = if count < 0 { 0-count } else { count }
+    if count == 0 || !decode_drop(mut plan, data, length.to_u64()) {
+        r.failed = 1
+        r.problem = "Check Windows clipboard files and copy again"
+        return
+    }
+    let seen = Set.new<str>()
+    let dirs = Vec.new<u64>()
+    for i in 0..plan.names.len() {
+        if stop.load(.Acquire) { return }
+        let dst = child_path(plan.destination, plan.names[i])
+        let .Some(proof) = capture_item(plan.sources[i], dst) else {
+            r.failed = 1
+            r.problem = "Use different local NTFS folders without links"
+            return
+        }
+        let w = proof.words
+        if w.slice(3,6) != plan.target_folder || (plan.moving && w[0] != w[3]) {
+            r.failed = 1
+            r.problem = "Destination changed or move crosses volumes"
+            return
+        }
+        let id = "${w[6]}-${w[7]}-${w[8]}"
+        if seen.contains(id) { r.failed = 1; r.problem = "Duplicate clipboard item"; return }
+        let _ = seen.insert(move id)
+        if w[9] == 1 { for j in 6..9 { dirs.push(w[j]) } }
+        plan.proofs.push(proof.clone())
+    }
+    if !dirs.is_empty() {
+        for i in 0..plan.sources.len() {
+            if stop.load(.Acquire) { return }
+            if RenameWin.paste_parent(pane_path(plan.sources[i]), dirs, plan.proofs[i].words) != 1 {
+                r.failed = 1
+                r.problem = "Source changed or selection contains overlapping folders"
+                return
+            }
+        }
+    }
+    if RenameWin.clipboard_sequence() != plan.sequence {
+        r.failed = 1
+        r.problem = "Clipboard changed. Paste again"
+    }
+}
+
+fn finish_cut(plan: PanePlan, mut r: TransferReport) needs { RenameWin } {
+    if r.copied == 0 { return }
+    if r.copied != plan.names.len() || r.failed != 0 || r.skipped != 0 {
+        r.problem.push(" Select remaining files again before moving")
+    } else if RenameWin.clear_cut(plan.sequence) != 1 {
+        r.problem.push(" Moved files. Clipboard changed or could not be cleared")
+    }
+}
